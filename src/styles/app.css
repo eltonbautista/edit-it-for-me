@@ -108,6 +108,12 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 .opt__num { width: 70px; text-align: right; }
 .opt__text { width: 150px; }
 
+.plan { display: flex; flex-direction: column; gap: 8px; }
+.plan__text { width: 100%; min-height: 110px; resize: vertical; border: 1px solid var(--ln); border-radius: 10px; background: var(--pn); padding: 8px 10px; font: 13px/1.5 var(--font-ui); color: inherit; }
+.plan__text:disabled { opacity: 0.6; }
+.plan__status { margin: 0; font: 12px/1.4 var(--font-ui); color: var(--t2); }
+.plan__status--error { font-weight: 600; color: var(--warn-ink); }
+
 .cmd { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; }
 .cmd__text { display: block; width: 100%; background: var(--ink); color: #f6f5f2; border-radius: 10px; padding: 10px; font: 12px/1.5 ui-monospace, monospace; word-break: break-all; }
 .cmd__error { margin: 0; font: 600 12px var(--font-ui); color: var(--warn-ink); }

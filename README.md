@@ -43,7 +43,8 @@ To produce a summary and a render, run the scripts from the repo root:
 # 1. Summarize the clips (add --no-transcript to skip Whisper)
 python3 assets/script/summarize.py /path/to/clips
 
-# 2. Ask Claude to read /path/to/clips/summary.txt and write /path/to/clips/cuts.txt
+# 2. Write your editing plan in the app's "Editing plan" box (it saves plan.txt), then ask Claude to
+#    read /path/to/clips/summary.txt and plan.txt and write /path/to/clips/cuts.txt
 
 # 3. Render (the app shows this command, with your current options, and can copy it)
 python3 assets/script/reel_maker.py /path/to/clips -o /path/to/clips/reel.mp4 --cuts /path/to/clips/cuts.txt
@@ -69,6 +70,7 @@ The app works with these files in the folder you open:
 | --- | --- | --- |
 | `cuts.txt` | Claude, or you in the app | Which parts of which clips, in order |
 | `summary.txt`, `summary.json` | `summarize.py` | What's in each clip |
+| `plan.txt` | you, in the app | Your editing plan, for Claude to read |
 | `reel.settings.json` | the app | Your options (fit, music, cap, ...) |
 | `reel.mp4` | `reel_maker.py` | The latest render |
 

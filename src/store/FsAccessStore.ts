@@ -5,6 +5,9 @@ import type { ChangeKind, FileRead, ProjectStore } from './ProjectStore'
 
 const READ_WRITE = { mode: 'readwrite' } as const
 
+/** The user's editing plan for Claude. Not a watched file: only the app writes it. */
+const PLAN_FILE = 'plan.txt'
+
 /** What each watcher last saw: file name -> lastModified (null = missing). Undefined until its first poll. */
 type Seen = Map<string, number | null>
 
@@ -48,6 +51,15 @@ export class FsAccessStore implements ProjectStore {
 
   async writeSettings(settings: ReelSettings): Promise<void> {
     await this.writeOwn(WATCHED_FILES.settings, JSON.stringify(settings, null, 2) + '\n')
+  }
+
+  async readPlan(): Promise<FileRead | null> {
+    const file = await this.getFile(PLAN_FILE)
+    return file ? { text: await file.text(), modified: file.lastModified } : null
+  }
+
+  async writePlan(text: string): Promise<number> {
+    return this.writeOwn(PLAN_FILE, text)
   }
 
   async listClips(): Promise<string[]> {

@@ -99,6 +99,7 @@ my-trip/
   summary.txt             compact, for Claude (written by summarize.py)
   summary.json            same data, structured, for the app
   cuts.txt                the edit (Claude and the app both write it)
+  plan.txt                the user's editing plan (the app writes it, Claude reads it)
   reel.settings.json      fit, removeSilence, silenceDb, minSilence,
                           music, musicVolume, duck, normalize, maxLength
   reel.mp4                latest render (written by reel_maker.py)
