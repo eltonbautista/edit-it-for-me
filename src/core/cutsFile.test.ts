@@ -107,3 +107,51 @@ describe('serializeCuts', () => {
     expect(first.doc.cuts[0].note).toBe("hook\nriver's on fire")
   })
 })
+
+describe('matching reel_maker.py', () => {
+  it('reads "end" as a start time as 0, like reel_maker.py', () => {
+    const { doc, errors } = parseCuts('a.mov end 0:04')
+    expect(errors).toEqual([])
+    expect(doc.cuts[0]).toMatchObject({ start: 0, end: 4 })
+  })
+
+  it('reads .5 and 5. times', () => {
+    const { doc, errors } = parseCuts('a.mov .5 5.')
+    expect(errors).toEqual([])
+    expect(doc.cuts[0]).toMatchObject({ start: 0.5, end: 5 })
+  })
+})
+
+describe('keeping the file as Claude wrote it', () => {
+  const claude = '#hook\r\nriver  day.mov\t1   0:12\r\n\r\n# boat\r\nboat.mov .5 end\r\n\r\n#todo: more sunset\r\n'
+
+  it('writes an untouched file back byte for byte: CRLF, spacing, blank lines and comment style', () => {
+    expect(serializeCuts(parseCuts(claude).doc)).toBe(claude)
+  })
+
+  it('keeps a file without a final newline that way', () => {
+    const text = 'a.mov 1 2\nb.mov 3 4'
+    expect(serializeCuts(parseCuts(text).doc)).toBe(text)
+  })
+
+  it('rewrites only the cut that changed, in the app format, keeping the line ending', () => {
+    const { doc } = parseCuts(claude)
+    const edited = { ...doc, cuts: [doc.cuts[0], { ...doc.cuts[1], start: 2 }] }
+    expect(serializeCuts(edited)).toBe('#hook\r\nriver  day.mov\t1   0:12\r\n\r\n# boat\r\nboat.mov 0:02.00 end\r\n\r\n#todo: more sunset\r\n')
+  })
+
+  it('keeps a cut line whose times are written differently but mean the same', () => {
+    const { doc } = parseCuts('a.mov 0:01 0:02\n')
+    expect(serializeCuts({ ...doc, cuts: [{ ...doc.cuts[0] }] })).toBe('a.mov 0:01 0:02\n')
+  })
+
+  it('writes the comments again when the note changed', () => {
+    const { doc } = parseCuts('#old\n\na.mov 1 2\n')
+    expect(serializeCuts({ ...doc, cuts: [{ ...doc.cuts[0], note: 'new' }] })).toBe('# new\na.mov 1 2\n')
+  })
+
+  it('moves a cut together with its comments', () => {
+    const { doc } = parseCuts('# A\na.mov 1 2\n# B\nb.mov 3 4\n')
+    expect(serializeCuts({ ...doc, cuts: [doc.cuts[1], doc.cuts[0]] })).toBe('# B\nb.mov 3 4\n# A\na.mov 1 2\n')
+  })
+})

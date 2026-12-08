@@ -23,13 +23,14 @@ export function ProjectList() {
         Projects
         <button type="button" className="plist__new" aria-label="Open folder" onClick={() => void openFolder()}>+</button>
       </h2>
+      {state.openError && <p className="plist__error" role="alert">{state.openError}</p>}
       {recents.length === 0 && <p className="plist__empty">Folders you open will show up here.</p>}
       {recents.map((recent, i) => (
         <button
           key={`${i}-${recent.name}`}
           type="button"
           className={`pcard${recent.name === state.storeName ? ' pcard--on' : ''}`}
-          onClick={() => void reopenRecent(recent.name)}
+          onClick={() => void reopenRecent(recent)}
         >{recent.name}</button>
       ))}
     </aside>

@@ -62,6 +62,11 @@ export class FakeDirectoryHandle {
     this.setEntry(file, text)
   }
 
+  /** Test helper: someone else deletes a file. */
+  externalDelete(file: string): void {
+    this.files.delete(file)
+  }
+
   entryOf(file: string): Entry | undefined {
     return this.files.get(file)
   }

@@ -29,7 +29,7 @@ export function Welcome() {
         <div className="welcome__recents">
           <p>Recent</p>
           {recents.map((recent, i) => (
-            <button key={`${i}-${recent.name}`} type="button" className="btn" onClick={() => void reopenRecent(recent.name)}>{recent.name}</button>
+            <button key={`${i}-${recent.name}`} type="button" className="btn" onClick={() => void reopenRecent(recent)}>{recent.name}</button>
           ))}
         </div>
       )}

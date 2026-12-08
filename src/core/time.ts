@@ -1,12 +1,13 @@
 /**
- * Reads a time the way reel_maker.py does: seconds, mm:ss or hh:mm:ss ("0:03.20" is fine).
+ * Reads a time the way reel_maker.py does: seconds, mm:ss or hh:mm:ss ("0:03.20", ".5" and "5." are fine).
+ * Stricter than Python's float() on purpose: no signs, exponents or more than three parts.
  * Returns null for "end" (any case). Throws on anything else it can't read.
  */
 export function parseTime(text: string): number | null {
   const s = text.trim()
   if (s.toLowerCase() === 'end') return null
   const parts = s.split(':')
-  if (parts.length > 3 || !parts.every((p) => /^\d+(\.\d+)?$/.test(p))) {
+  if (parts.length > 3 || !parts.every((p) => /^(\d+\.?\d*|\.\d+)$/.test(p))) {
     throw new Error(`Can't read the time "${text}"`)
   }
   return parts.reduce((total, p) => total * 60 + Number(p), 0)

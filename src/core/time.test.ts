@@ -9,6 +9,11 @@ describe('parseTime', () => {
     expect(parseTime('end')).toBeNull()
     expect(parseTime('END')).toBeNull()
   })
+  it('reads ".5" and "5." like reel_maker.py (Python float) does', () => {
+    expect(parseTime('.5')).toBe(0.5)
+    expect(parseTime('5.')).toBe(5)
+    expect(parseTime('0:.5')).toBe(0.5)
+  })
   it('ignores surrounding whitespace', () => expect(parseTime(' 0:03 ')).toBe(3))
   it.each(['x', '', '-1', '1:2:3:4', '1::2', '0:-3', '1e3'])('throws on %j', (bad) => {
     expect(() => parseTime(bad)).toThrow()

@@ -17,12 +17,13 @@ import { Welcome } from './Welcome'
 function Project() {
   const { state } = useProject()
   const [previewClip, setPreviewClip] = useState<string | null>(null)
+  const cutsUnsaved = state.saveError?.what === 'cuts'
   return (
     <div className="project">
       <header className="main__head">
         <h1>{state.storeName}</h1>
-        <span className={`main__status${state.dirty || state.saveError ? ' main__status--dirty' : ''}`}>
-          {state.saveError ? 'Not saved' : state.dirty ? 'Saving…' : 'Saved'}
+        <span className={`main__status${state.dirty || cutsUnsaved ? ' main__status--dirty' : ''}`}>
+          {cutsUnsaved ? 'Not saved' : state.dirty ? 'Saving…' : 'Saved'}
         </span>
       </header>
       <div className="project__board">

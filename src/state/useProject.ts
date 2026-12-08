@@ -1,6 +1,7 @@
 import { createContext, useContext } from 'react'
 import type { Dispatch } from 'react'
 import type { ProjectStore } from '../store/ProjectStore'
+import type { Recent } from '../store/recents'
 import type { ProjectAction, ProjectState } from './projectReducer'
 
 export interface ProjectApi {
@@ -10,8 +11,11 @@ export interface ProjectApi {
   store: ProjectStore | null
   /** Shows the browser's folder picker (call from a click). */
   openFolder(): Promise<void>
-  /** Reopens a folder from the recent list, asking for permission again if it lapsed (call from a click). */
-  reopenRecent(name: string): Promise<void>
+  /**
+   * Reopens a folder from the recent list, asking for permission again if it lapsed (call from a click).
+   * Does nothing for the folder already open. Failures show as state.openError.
+   */
+  reopenRecent(recent: Recent): Promise<void>
 }
 
 export const ProjectContext = createContext<ProjectApi | null>(null)

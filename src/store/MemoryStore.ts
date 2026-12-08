@@ -30,6 +30,11 @@ export class MemoryStore implements ProjectStore {
     this.put(file, text)
   }
 
+  /** Someone other than the store deletes a file. */
+  externalDelete(file: string): void {
+    this.files.delete(file)
+  }
+
   /** One poll of every watcher, synchronously (a real store would poll on a timer). */
   tick(): void {
     for (const watcher of this.watchers) {

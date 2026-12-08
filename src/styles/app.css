@@ -17,6 +17,7 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 .plist__new { width: 32px; height: 32px; border-radius: 9px; background: var(--ac); color: #fff; border: 0; font-size: 18px; }
 .pcard { background: var(--pn); border: 1px solid var(--ln); border-radius: 14px; padding: 12px; text-align: left; font-size: 15px; font-weight: 700; width: 100%; }
 .pcard--on { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+.plist__error { margin: 0; font: 600 12px var(--font-ui); color: var(--warn-ink); }
 .plist__empty { font: 13px var(--font-ui); color: var(--t3); margin: 0; }
 
 /* main column */

@@ -78,7 +78,7 @@ export function OptionsPanel() {
           value={settings.maxLength === null ? 'none' : String(settings.maxLength)}
           onChange={(e) => update({ maxLength: e.target.value === 'none' ? null : Number(e.target.value) })}
         >
-          {CAPS.map((cap) => (
+          {(settings.maxLength === null || CAPS.includes(String(settings.maxLength)) ? CAPS : [...CAPS, String(settings.maxLength)]).map((cap) => (
             <option key={cap} value={cap}>{cap === 'none' ? 'No cap' : `${cap} s`}</option>
           ))}
         </select>

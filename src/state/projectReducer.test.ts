@@ -243,3 +243,66 @@ describe('files that exist but are invalid', () => {
     expect(state.settingsError).toBeNull()
   })
 })
+
+describe('own writes and external reloads', () => {
+  it('is not a conflict when the disk already holds exactly what we show', () => {
+    const dirty = projectReducer(loaded(two, 100), { type: 'edit', edit: { op: 'remove', index: 0 } })
+    const state = projectReducer(dirty, { type: 'externalCuts', text: 'b.mp4 3 4\n', modified: 300 })
+    expect(state).toMatchObject({ conflict: null, dirty: false, lastModified: 300 })
+  })
+
+  it('keeps the ids, and the selection, of cuts that are still there after a reload', () => {
+    const base = loaded(two, 100)
+    const selected = projectReducer(base, { type: 'select', id: base.doc.cuts[1].id })
+    const state = projectReducer(selected, { type: 'externalCuts', text: 'z.mp4 9 10\nb.mp4 3 4\na.mp4 1 2\n', modified: 200 })
+    expect(state.doc.cuts[1].id).toBe(base.doc.cuts[1].id)
+    expect(state.doc.cuts[2].id).toBe(base.doc.cuts[0].id)
+    expect(state.selectedId).toBe(base.doc.cuts[1].id)
+  })
+
+  it('carries an id to a cut whose times changed but whose clip and position did not', () => {
+    const base = loaded(two, 100)
+    const state = projectReducer(base, { type: 'externalCuts', text: 'a.mp4 1 3\nb.mp4 3 4\n', modified: 200 })
+    expect(state.doc.cuts.map((c) => c.id)).toEqual(base.doc.cuts.map((c) => c.id))
+  })
+})
+
+describe('cuts.txt deleted by someone else', () => {
+  it('shows an empty document when there are no unsaved edits', () => {
+    const state = projectReducer(loaded(two, 100), { type: 'externalCuts', text: '', modified: null })
+    expect(state.doc.cuts).toEqual([])
+    expect(state).toMatchObject({ lastModified: null, conflict: null })
+  })
+
+  it('raises a conflict when there are unsaved edits; keeping them writes a new file', () => {
+    const dirty = projectReducer(loaded(two, 100), { type: 'edit', edit: { op: 'remove', index: 0 } })
+    const state = projectReducer(dirty, { type: 'externalCuts', text: '', modified: null })
+    expect(state.conflict).toEqual({ diskText: '', diskModified: null })
+    expect(projectReducer(state, { type: 'resolveConflict', choice: 'keep' })).toMatchObject({ lastModified: null, dirty: true })
+  })
+})
+
+describe('refreshed clips', () => {
+  it('returns the same state when the clip list did not change', () => {
+    const state = projectReducer(loaded(two), { type: 'refreshed', clips: ['a.mp4'] })
+    expect(projectReducer(state, { type: 'refreshed', clips: ['a.mp4'] })).toBe(state)
+  })
+})
+
+describe('opening a folder fails', () => {
+  it('goes back to the welcome screen with the reason when it fails while loading', () => {
+    const state = projectReducer(projectReducer(initialState, { type: 'loading' }), { type: 'openFailed', message: 'The folder is gone' })
+    expect(state).toMatchObject({ phase: 'welcome', openError: 'The folder is gone' })
+  })
+
+  it('keeps the open project and shows the reason when reopening another one fails', () => {
+    const state = projectReducer(loaded(two), { type: 'openFailed', message: 'No permission' })
+    expect(state).toMatchObject({ phase: 'ready', openError: 'No permission' })
+    expect(state.doc.cuts).toHaveLength(2)
+  })
+
+  it('clears the reason once a folder opens', () => {
+    const failed = projectReducer(initialState, { type: 'openFailed', message: 'x' })
+    expect(projectReducer(failed, { type: 'loading' }).openError).toBeNull()
+  })
+})

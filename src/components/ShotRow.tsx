@@ -7,6 +7,9 @@ import type { Cut } from '../core/types'
 import { useProject } from '../state/useProject'
 import { SummaryNotes } from './SummaryNotes'
 
+/** Drag data type for a cut's index, so drops of files or text from elsewhere are ignored. */
+const CUT_DRAG_TYPE = 'application/x-edit-it-cut'
+
 const WARNING_TEXT: Record<Warning['kind'], string> = {
   'unknown-clip': 'Clip not found in folder',
   'past-end': "Ends after the clip's end",
@@ -77,12 +80,14 @@ export function ShotRow({ cut, index, total, warnings, previewFailed = false }: 
   }
 
   const onDragStart = (event: DragEvent) => {
-    event.dataTransfer.setData('text/plain', String(index))
+    event.dataTransfer.setData(CUT_DRAG_TYPE, String(index))
     event.dataTransfer.effectAllowed = 'move'
   }
   const onDrop = (event: DragEvent) => {
     event.preventDefault()
-    const from = Number(event.dataTransfer.getData('text/plain'))
+    const data = event.dataTransfer.getData(CUT_DRAG_TYPE)
+    if (data === '') return // not one of our rows: a file from Finder, some text
+    const from = Number(data)
     if (Number.isInteger(from) && from !== index) dispatch({ type: 'edit', edit: { op: 'move', from, to: index } })
   }
 

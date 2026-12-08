@@ -6,12 +6,22 @@ export interface Cut {
   end: number | null
   /** Comment lines (without the leading "# ") that sat directly above this cut; joined with "\n". */
   note?: string
+  /** The line exactly as read from cuts.txt. Written back unchanged while file, start and end still match it. */
+  line?: string
+  /** The blank and comment lines exactly as read above this cut. Written back unchanged while `note` still matches. */
+  lead?: string[]
 }
 
 export interface CutsDoc {
   cuts: Cut[]
   /** Comment lines after the last cut, without the leading "# ". */
   trailingComments: string[]
+  /** The lines after the last cut exactly as read (blank lines and comment style kept). */
+  trailingRaw?: string[]
+  /** The file used Windows line endings; new and edited lines use them too. */
+  eol?: '\r\n'
+  /** The file did not end with a line break, so it is written back without one. */
+  noFinalNewline?: true
 }
 
 /** reel_maker.py refuses a segment this short or shorter, so no cut may be. */

@@ -27,7 +27,7 @@ describe('Welcome', () => {
     await saveRecent({ name: 'kampot-trip' } as FileSystemDirectoryHandle)
     const { api } = renderWithProject(<Welcome />, loadedState(null))
     await userEvent.click(await screen.findByRole('button', { name: 'kampot-trip' }))
-    expect(api.reopenRecent).toHaveBeenCalledWith('kampot-trip')
+    expect(api.reopenRecent).toHaveBeenCalledWith(expect.objectContaining({ name: 'kampot-trip' }))
   })
 
   it('works inside the real provider before any folder is open', () => {

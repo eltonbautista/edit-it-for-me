@@ -1,5 +1,5 @@
 import { duplicateCut, moveCut, removeCut, splitCut, trimCut } from '../core/cutOps'
-import { parseCuts } from '../core/cutsFile'
+import { parseCuts, serializeCuts } from '../core/cutsFile'
 import { DEFAULT_SETTINGS } from '../core/types'
 import type { Cut, CutsDoc, ParseError, ReelSettings, Summary } from '../core/types'
 import type { FileRead } from '../store/ProjectStore'
@@ -16,8 +16,8 @@ export interface ProjectState {
   settings: ReelSettings
   summary: Summary | null
   clips: string[]
-  /** The disk changed under unsaved edits. Nothing is written until the person picks a side. */
-  conflict: { diskText: string; diskModified: number } | null
+  /** The disk changed under unsaved edits. Nothing is written until the person picks a side. diskModified null = deleted. */
+  conflict: { diskText: string; diskModified: number | null } | null
   dirty: boolean
   /** `modified` of cuts.txt as of our last read or write; null when the file does not exist. */
   lastModified: number | null
@@ -29,6 +29,8 @@ export interface ProjectState {
   /** reel.settings.json / summary.json exist but are not valid. Settings are not written while the first is set. */
   settingsError: string | null
   summaryError: string | null
+  /** Why the last attempt to open a folder failed, shown until another folder opens. */
+  openError: string | null
 }
 
 export type EditOp =
@@ -52,7 +54,8 @@ export type ProjectAction =
       settingsError?: string | null
       summaryError?: string | null
     }
-  | { type: 'externalCuts'; text: string; modified: number }
+  /** cuts.txt as someone else left it; modified null (and text '') means it was deleted. */
+  | { type: 'externalCuts'; text: string; modified: number | null }
   | { type: 'edit'; edit: EditOp }
   | { type: 'select'; id: string | null }
   | { type: 'setSettings'; settings: ReelSettings }
@@ -62,6 +65,7 @@ export type ProjectAction =
   | { type: 'saveFailed'; what: 'cuts' | 'settings'; message: string }
   | { type: 'retrySave' }
   | { type: 'clearSettingsError' }
+  | { type: 'openFailed'; message: string }
   | { type: 'saved'; doc: CutsDoc; modified: number }
   | {
       type: 'refreshed'
@@ -94,6 +98,7 @@ export const initialState: ProjectState = {
   saveError: null,
   settingsError: null,
   summaryError: null,
+  openError: null,
 }
 
 function durationsFrom(summary: Summary | null): Record<string, number> {
@@ -105,6 +110,39 @@ function docFields(text: string | null): Pick<ProjectState, 'doc' | 'parseErrors
   if (text === null) return { doc: EMPTY_DOC, parseErrors: [], readOnly: false }
   const { doc, errors } = parseCuts(text)
   return { doc, parseErrors: errors, readOnly: errors.length > 0 }
+}
+
+/**
+ * Gives cuts read again from disk the ids they had before, so rows stay mounted and the selection survives:
+ * first the same clip and times anywhere in the list, then the same clip at the same position (times edited).
+ */
+function carryIds(before: Cut[], after: Cut[]): Cut[] {
+  const used = new Set<string>()
+  const take = (cut: Cut, from: Cut | undefined): Cut => {
+    if (!from) return cut
+    used.add(from.id)
+    return { ...cut, id: from.id }
+  }
+  const exact = after.map((cut) =>
+    take(cut, before.find((old) => !used.has(old.id) && old.file === cut.file && old.start === cut.start && old.end === cut.end)),
+  )
+  return exact.map((cut, i) => {
+    if (used.has(cut.id)) return cut
+    const old = before[i]
+    return old && !used.has(old.id) && old.file === cut.file ? take(cut, old) : cut
+  })
+}
+
+/** Doc fields for text read from disk that replaces what is shown, keeping ids and the selection where possible. */
+function reloaded(state: ProjectState, text: string): Pick<ProjectState, 'doc' | 'parseErrors' | 'readOnly' | 'selectedId'> {
+  const fields = docFields(text)
+  const cuts = carryIds(state.doc.cuts, fields.doc.cuts)
+  const selectedId = cuts.some((cut) => cut.id === state.selectedId) ? state.selectedId : null
+  return { ...fields, doc: { ...fields.doc, cuts }, selectedId }
+}
+
+function sameList(a: string[], b: string[]): boolean {
+  return a.length === b.length && a.every((item, i) => item === b[i])
 }
 
 /** Runs one edit; cutOps throw RangeError for impossible edits, which means "no change". */
@@ -149,8 +187,12 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
 
     case 'externalCuts':
       if (action.modified === state.lastModified) return state // our own write coming back
-      if (state.dirty) return { ...state, conflict: { diskText: action.text, diskModified: action.modified } }
-      return { ...state, ...docFields(action.text), lastModified: action.modified, conflict: null }
+      if (state.dirty) {
+        // The disk already says exactly what we show (e.g. our write, seen before its answer): nothing to resolve.
+        if (action.text === serializeCuts(state.doc)) return { ...state, dirty: false, lastModified: action.modified, conflict: null }
+        return { ...state, conflict: { diskText: action.text, diskModified: action.modified } }
+      }
+      return { ...state, ...reloaded(state, action.text), lastModified: action.modified, conflict: null }
 
     case 'edit': {
       if (state.readOnly) return state
@@ -174,14 +216,15 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
       return { ...state, selectedId: action.id }
 
     case 'setSettings':
-      return state.settingsError ? state : { ...state, settings: action.settings }
+      if (state.settingsError) return state
+      return { ...state, settings: action.settings, saveError: state.saveError?.what === 'settings' ? null : state.saveError }
 
     case 'resolveConflict': {
       if (!state.conflict) return state
       // Keeping ours means replacing the disk version we just saw, so the write is allowed to go through.
       if (action.choice === 'keep') return { ...state, conflict: null, lastModified: state.conflict.diskModified }
       const { diskText, diskModified } = state.conflict
-      return { ...state, ...docFields(diskText), lastModified: diskModified, dirty: false, conflict: null }
+      return { ...state, ...reloaded(state, diskText), lastModified: diskModified, dirty: false, conflict: null }
     }
 
     case 'durationFound':
@@ -192,6 +235,9 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
 
     case 'retrySave':
       return { ...state, saveError: null }
+
+    case 'openFailed':
+      return { ...state, openError: action.message, phase: state.phase === 'loading' ? 'welcome' : state.phase }
 
     case 'clearSettingsError':
       return { ...state, settingsError: null }
@@ -204,6 +250,9 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
       return { ...state, lastModified: action.modified, dirty: state.doc !== action.doc, saveError: null }
 
     case 'refreshed': {
+      const clipsSame = action.clips === undefined || sameList(action.clips, state.clips)
+      const onlyClips = Object.keys(action).every((key) => key === 'type' || key === 'clips')
+      if (onlyClips && clipsSame) return state // the periodic clip check found nothing new
       const next = { ...state }
       if (action.summary !== undefined) {
         next.summary = action.summary
@@ -212,7 +261,7 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
       if (action.settings !== undefined) next.settings = action.settings ?? DEFAULT_SETTINGS
       if (action.settingsError !== undefined) next.settingsError = action.settingsError
       if (action.summaryError !== undefined) next.summaryError = action.summaryError
-      if (action.clips !== undefined) next.clips = action.clips
+      if (!clipsSame && action.clips !== undefined) next.clips = action.clips
       if (action.renderUrl !== undefined) next.renderUrl = action.renderUrl
       return next
     }

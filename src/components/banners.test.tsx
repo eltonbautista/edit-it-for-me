@@ -19,6 +19,11 @@ describe('ConflictBanner', () => {
     expect(screen.getByRole('alert')).toHaveTextContent('cuts.txt changed on disk')
   })
 
+  it('says when cuts.txt was deleted rather than changed', () => {
+    renderWithProject(<ConflictBanner />, loadedState('a.mp4 1 2\n', { conflict: { diskText: '', diskModified: null }, dirty: true }))
+    expect(screen.getByRole('alert')).toHaveTextContent('cuts.txt was deleted on disk')
+  })
+
   it('reloads the disk version', async () => {
     const { dispatch } = renderWithProject(<ConflictBanner />, conflicted)
     await userEvent.click(screen.getByRole('button', { name: 'Reload' }))

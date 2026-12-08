@@ -16,6 +16,7 @@ runStoreContract(async (files) => {
   return {
     store: new FsAccessStore(asHandle(dir)),
     externalWrite: async (file, text) => dir.externalWrite(file, text),
+    externalDelete: async (file) => dir.externalDelete(file),
     tick: async () => {
       await vi.advanceTimersByTimeAsync(60)
     },

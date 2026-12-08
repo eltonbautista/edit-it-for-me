@@ -96,7 +96,7 @@ describe('ShotRow', () => {
     it('drops another row onto this one as a move', () => {
       const { dispatch } = show({ index: 2, total: 3 })
       const row = screen.getByRole('listitem')
-      fireEvent.drop(row, { dataTransfer: { getData: () => '0' } })
+      fireEvent.drop(row, { dataTransfer: { getData: (type: string) => (type === 'application/x-edit-it-cut' ? '0' : '') } })
       expect(dispatch).toHaveBeenCalledWith({ type: 'edit', edit: { op: 'move', from: 0, to: 2 } })
     })
 
@@ -104,7 +104,13 @@ describe('ShotRow', () => {
       show({ index: 1, total: 3 })
       const setData = vi.fn()
       fireEvent.dragStart(screen.getByRole('listitem'), { dataTransfer: { setData } })
-      expect(setData).toHaveBeenCalledWith('text/plain', '1')
+      expect(setData).toHaveBeenCalledWith('application/x-edit-it-cut', '1')
+    })
+
+    it('ignores a drop that is not a cut (a file from Finder, some text)', () => {
+      const { dispatch } = show({ index: 2, total: 3 })
+      fireEvent.drop(screen.getByRole('listitem'), { dataTransfer: { getData: (type: string) => (type === 'text/plain' ? 'hello' : '') } })
+      expect(dispatch).not.toHaveBeenCalled()
     })
 
     it('cannot be dragged while read-only', () => {

@@ -6,6 +6,8 @@ export interface Harness {
   store: ProjectStore
   /** Simulates someone else (Claude, a script) writing a file in the project folder. */
   externalWrite(file: string, text: string): Promise<void>
+  /** Simulates someone else deleting a file. */
+  externalDelete(file: string): Promise<void>
   /** Lets the store's watch poll run once. */
   tick(): Promise<void>
 }
@@ -182,6 +184,13 @@ export function runStoreContract(make: MakeHarness): void {
         const seen: ChangeKind[] = []
         harness.store.watch((kind) => seen.push(kind), 50, { cuts: read!.modified })
         await harness.tick()
+        expect(seen).toEqual(['cuts'])
+      })
+
+      it('reports cuts.txt being deleted by someone else', async () => {
+        const { externalDelete, tick, seen } = await watching()
+        await externalDelete('cuts.txt')
+        await tick()
         expect(seen).toEqual(['cuts'])
       })
 

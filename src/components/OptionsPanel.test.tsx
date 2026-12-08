@@ -51,6 +51,12 @@ describe('OptionsPanel', () => {
     expect(dispatch).toHaveBeenLastCalledWith(changed({ maxLength: null }))
   })
 
+  it('shows a length cap that is not one of the presets, such as 45 from the file', () => {
+    show({ ...DEFAULT_SETTINGS, maxLength: 45 })
+    expect(screen.getByLabelText('Length cap')).toHaveValue('45')
+    expect(screen.getByRole('option', { name: '45 s' })).toBeInTheDocument()
+  })
+
   it('switches fit to blur', async () => {
     const { dispatch } = show()
     await userEvent.selectOptions(screen.getByLabelText('Fit'), 'blur')
