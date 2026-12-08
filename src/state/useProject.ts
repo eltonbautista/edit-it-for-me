@@ -1,10 +1,13 @@
 import { createContext, useContext } from 'react'
 import type { Dispatch } from 'react'
+import type { ProjectStore } from '../store/ProjectStore'
 import type { ProjectAction, ProjectState } from './projectReducer'
 
 export interface ProjectApi {
   state: ProjectState
   dispatch: Dispatch<ProjectAction>
+  /** The open folder, or null on the welcome screen. Components that need files (clip URLs) go through it. */
+  store: ProjectStore | null
   /** Shows the browser's folder picker (call from a click). */
   openFolder(): Promise<void>
   /** Reopens a folder from the recent list, asking for permission again if it lapsed (call from a click). */

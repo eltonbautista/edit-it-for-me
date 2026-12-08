@@ -112,6 +112,6 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
     if (result !== 'needs-permission') setOpened(result)
   }, [])
 
-  const api = useMemo<ProjectApi>(() => ({ state, dispatch, openFolder, reopenRecent }), [state, dispatch, openFolder, reopenRecent])
+  const api = useMemo<ProjectApi>(() => ({ state, dispatch, store, openFolder, reopenRecent }), [state, dispatch, store, openFolder, reopenRecent])
   return <ProjectContext.Provider value={api}>{children}</ProjectContext.Provider>
 }

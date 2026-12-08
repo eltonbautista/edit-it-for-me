@@ -180,3 +180,13 @@ describe('other updates', () => {
     expect(state.durations['a.mp4']).toBe(9)
   })
 })
+
+describe('previewFailed', () => {
+  it('remembers each clip the browser cannot play, once', () => {
+    let state = loaded(two)
+    state = projectReducer(state, { type: 'previewFailed', file: 'a.mp4' })
+    const again = projectReducer(state, { type: 'previewFailed', file: 'a.mp4' })
+    expect(state.unplayable).toEqual(['a.mp4'])
+    expect(again).toBe(state)
+  })
+})

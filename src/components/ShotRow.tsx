@@ -5,6 +5,7 @@ import type { Warning } from '../core/cutOps'
 import { formatTime, parseTime } from '../core/time'
 import type { Cut } from '../core/types'
 import { useProject } from '../state/useProject'
+import { SummaryNotes } from './SummaryNotes'
 
 const WARNING_TEXT: Record<Warning['kind'], string> = {
   'unknown-clip': 'Clip not found in folder',
@@ -104,6 +105,7 @@ export function ShotRow({ cut, index, total, warnings, previewFailed = false }: 
         {warnings.map((warning) => (
           <p key={warning.kind} className="shot__warn">{WARNING_TEXT[warning.kind]}</p>
         ))}
+        {selectedId === cut.id && <SummaryNotes cut={cut} summary={state.summary} />}
         {previewFailed && <p className="shot__warn">Can't preview in this browser · times typed by hand</p>}
         {duration !== undefined && (
           <div className="shot__mini">

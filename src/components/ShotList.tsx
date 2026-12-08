@@ -27,7 +27,7 @@ export function ShotList() {
       ) : (
         <ul className="board__list">
           {doc.cuts.map((cut, index) => (
-            <ShotRow key={cut.id} cut={cut} index={index} total={count} warnings={warnings.filter((w) => w.cutId === cut.id)} />
+            <ShotRow key={cut.id} cut={cut} index={index} total={count} warnings={warnings.filter((w) => w.cutId === cut.id)} previewFailed={state.unplayable.includes(cut.file)} />
           ))}
         </ul>
       )}

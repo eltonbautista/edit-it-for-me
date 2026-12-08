@@ -1,10 +1,40 @@
+import { useState } from 'react'
 import { useProject } from '../state/useProject'
+import { CommandBox } from './CommandBox'
 import { ConflictBanner } from './ConflictBanner'
 import { ErrorBanner } from './ErrorBanner'
+import { MediaPanel } from './MediaPanel'
+import { OptionsPanel } from './OptionsPanel'
+import { PhonePreview } from './PhonePreview'
 import { ProjectList } from './ProjectList'
 import { Rail } from './Rail'
 import { ShotList } from './ShotList'
 import { Welcome } from './Welcome'
+
+/** One open folder. Rendered with key={storeName}, so the clip chosen for preview resets when another folder opens. */
+function Project() {
+  const { state } = useProject()
+  const [previewClip, setPreviewClip] = useState<string | null>(null)
+  return (
+    <div className="project">
+      <header className="main__head">
+        <h1>{state.storeName}</h1>
+        <span className={`main__status${state.dirty ? ' main__status--dirty' : ''}`}>{state.dirty ? 'Saving…' : 'Saved'}</span>
+      </header>
+      <div className="project__board">
+        <ConflictBanner />
+        <ErrorBanner errors={state.parseErrors} />
+        <ShotList />
+      </div>
+      <aside className="aside">
+        <PhonePreview key={previewClip ?? 'none'} clip={previewClip} />
+        <MediaPanel selected={previewClip} onSelect={setPreviewClip} />
+        <OptionsPanel />
+        <CommandBox />
+      </aside>
+    </div>
+  )
+}
 
 export function Shell() {
   const { state } = useProject()
@@ -15,17 +45,7 @@ export function Shell() {
       <main className="main">
         {state.phase === 'welcome' && <Welcome />}
         {state.phase === 'loading' && <p className="main__notice">Opening folder…</p>}
-        {state.phase === 'ready' && (
-          <>
-            <header className="main__head">
-              <h1>{state.storeName}</h1>
-              <span className={`main__status${state.dirty ? ' main__status--dirty' : ''}`}>{state.dirty ? 'Saving…' : 'Saved'}</span>
-            </header>
-            <ConflictBanner />
-            <ErrorBanner errors={state.parseErrors} />
-            <ShotList />
-          </>
-        )}
+        {state.phase === 'ready' && <Project key={state.storeName} />}
       </main>
     </div>
   )

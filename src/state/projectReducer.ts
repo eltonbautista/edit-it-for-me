@@ -22,6 +22,8 @@ export interface ProjectState {
   /** `modified` of cuts.txt as of our last read or write; null when the file does not exist. */
   lastModified: number | null
   renderUrl: string | null
+  /** Clips this browser could not decode (no preview), so their rows say the times are typed by hand. */
+  unplayable: string[]
 }
 
 export type EditOp =
@@ -49,6 +51,7 @@ export type ProjectAction =
   | { type: 'setSettings'; settings: ReelSettings }
   | { type: 'resolveConflict'; choice: 'reload' | 'keep' }
   | { type: 'durationFound'; file: string; duration: number }
+  | { type: 'previewFailed'; file: string }
   | { type: 'saved'; doc: CutsDoc; modified: number }
   | { type: 'refreshed'; summary?: Summary | null; settings?: ReelSettings | null; clips?: string[]; renderUrl?: string | null }
 
@@ -69,6 +72,7 @@ export const initialState: ProjectState = {
   dirty: false,
   lastModified: null,
   renderUrl: null,
+  unplayable: [],
 }
 
 function durationsFrom(summary: Summary | null): Record<string, number> {
@@ -158,6 +162,9 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
 
     case 'durationFound':
       return { ...state, durations: { ...state.durations, [action.file]: action.duration } }
+
+    case 'previewFailed':
+      return state.unplayable.includes(action.file) ? state : { ...state, unplayable: [...state.unplayable, action.file] }
 
     case 'saved':
       // Edits made while the write ran produced a newer doc object: those still need saving.
