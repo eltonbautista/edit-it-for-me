@@ -1,0 +1,70 @@
+import type { ReelSettings, Summary } from '../core/types'
+
+/** What changed on disk. Maps to cuts.txt, summary.json, reel.settings.json and reel.mp4. */
+export type ChangeKind = 'cuts' | 'summary' | 'settings' | 'render'
+
+/** File name behind each kind of change. */
+export const WATCHED_FILES: Record<ChangeKind, string> = {
+  cuts: 'cuts.txt',
+  summary: 'summary.json',
+  settings: 'reel.settings.json',
+  render: 'reel.mp4',
+}
+
+export const VIDEO_EXTENSIONS = ['.mp4', '.mov', '.m4v', '.mkv', '.avi', '.webm', '.mts']
+
+/** writeCuts refused because cuts.txt is not the version the caller last saw: someone else wrote it. */
+export class WriteConflictError extends Error {
+  constructor() {
+    super('cuts.txt changed on disk since it was loaded')
+    this.name = 'WriteConflictError'
+  }
+}
+
+export interface FileRead {
+  text: string
+  /** lastModified in ms. Changes whenever the file is written, by anyone. */
+  modified: number
+}
+
+/**
+ * Everything the app knows about a project folder. This is the ONLY place that touches the file system:
+ * the browser implementation (FsAccessStore) uses the File System Access API, a later one can talk to a server.
+ */
+export interface ProjectStore {
+  /** The folder's name, e.g. "kampot-trip". */
+  readonly name: string
+  /** null when cuts.txt does not exist yet. */
+  readCuts(): Promise<FileRead | null>
+  /**
+   * Creates or overwrites cuts.txt. Returns the new `modified`, which equals what readCuts reports next.
+   * With `expectedModified` (the `modified` the caller last read, or null if there was no file) the write is
+   * refused with a WriteConflictError when the file on disk is a different version, so it never overwrites silently.
+   */
+  writeCuts(text: string, expectedModified?: number | null): Promise<number>
+  /** null when summary.json does not exist. Rejects with an Error when it exists but is not valid. */
+  readSummary(): Promise<Summary | null>
+  /** null when reel.settings.json does not exist; otherwise the file merged over DEFAULT_SETTINGS. Rejects when invalid. */
+  readSettings(): Promise<ReelSettings | null>
+  writeSettings(settings: ReelSettings): Promise<void>
+  /** Video file names in the folder, sorted, skipping hidden files and reel.mp4 (the render, not a source clip). */
+  listClips(): Promise<string[]>
+  /** An object URL a <video> can play, or null if the clip is not in the folder. The caller revokes it. */
+  getClipUrl(file: string): Promise<string | null>
+  /** reel.mp4 as an object URL plus its `modified`, or null when there is no render yet. The caller revokes it. */
+  getRenderUrl(): Promise<{ url: string; modified: number } | null>
+  /**
+   * Calls onChange(kind) when a watched file is created or changed by someone else. The store's own writes are
+   * not reported. Returns a function that stops watching.
+   * `known` holds the `modified` the caller already read for a file (null = it did not exist): a file that
+   * differs from that at the first poll is reported, so a change made between the read and the watch is not lost.
+   */
+  watch(onChange: (kind: ChangeKind) => void, intervalMs?: number, known?: Partial<Record<ChangeKind, number | null>>): () => void
+}
+
+/** True for a source video clip: a video extension (any case), not hidden, and not the render (reel.mp4). */
+export function isClipName(name: string): boolean {
+  if (name.startsWith('.') || name === WATCHED_FILES.render) return false
+  const dot = name.lastIndexOf('.')
+  return dot >= 0 && VIDEO_EXTENSIONS.includes(name.slice(dot).toLowerCase())
+}

@@ -1,0 +1,399 @@
+import { useEffect } from 'react'
+import { act, render, screen } from '@testing-library/react'
+import { FakeDirectoryHandle, asHandle } from '../test/fakeFs'
+import { MemoryStore } from '../store/MemoryStore'
+import { ProjectProvider } from './ProjectProvider'
+import { useProject } from './useProject'
+import type { ProjectApi } from './useProject'
+
+let api: ProjectApi
+function Probe() {
+  const current = useProject()
+  useEffect(() => {
+    api = current // updated after each commit, so tests always read the latest state
+  })
+  return <p data-testid="phase">{current.state.phase}</p>
+}
+
+async function mount(files: Record<string, string>, prepare: (store: MemoryStore) => void = () => {}) {
+  const store = new MemoryStore({ name: 'trip', files })
+  prepare(store)
+  const writeCuts = vi.spyOn(store, 'writeCuts')
+  render(
+    <ProjectProvider store={store}>
+      <Probe />
+    </ProjectProvider>,
+  )
+  await screen.findByText('ready')
+  vi.useFakeTimers() // after loading, so waiting for the screen uses real time
+  return { store, writeCuts }
+}
+
+const settle = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms) })
+const external = async (store: MemoryStore, text: string) => {
+  store.externalWrite('cuts.txt', text)
+  await act(async () => {
+    store.tick()
+    await vi.advanceTimersByTimeAsync(0) // let the re-read resolve
+  })
+}
+
+afterEach(() => vi.useRealTimers())
+
+describe('ProjectProvider', () => {
+  it('opens a folder without cuts.txt as an empty doc and writes nothing', async () => {
+    const { writeCuts } = await mount({})
+    expect(api.state.doc.cuts).toEqual([])
+    await settle(1000)
+    expect(writeCuts).not.toHaveBeenCalled()
+  })
+
+  it('loads cuts, clips and settings from the store', async () => {
+    await mount({ 'cuts.txt': 'a.mp4 1 2\n', 'a.mp4': 'x', 'reel.settings.json': '{"fit":"blur"}' })
+    expect(api.state.doc.cuts).toHaveLength(1)
+    expect(api.state.clips).toEqual(['a.mp4'])
+    expect(api.state.settings.fit).toBe('blur')
+  })
+
+  it('writes an edit once, 400 ms after the last change', async () => {
+    const { store, writeCuts } = await mount({ 'cuts.txt': 'a.mp4 1 2\nb.mp4 3 4\n' })
+    act(() => api.dispatch({ type: 'edit', edit: { op: 'move', from: 0, to: 1 } }))
+    await settle(399)
+    expect(writeCuts).not.toHaveBeenCalled()
+    act(() => api.dispatch({ type: 'edit', edit: { op: 'move', from: 0, to: 1 } })) // restarts the timer
+    await settle(399)
+    expect(writeCuts).not.toHaveBeenCalled()
+    await settle(1)
+    expect(writeCuts).toHaveBeenCalledTimes(1)
+    expect(writeCuts).toHaveBeenCalledWith('a.mp4 1 2\nb.mp4 3 4\n', expect.any(Number))
+    expect(api.state.dirty).toBe(false)
+    expect(api.state.lastModified).toBe((await store.readCuts())?.modified)
+  })
+
+  it('does not treat its own write as an external change', async () => {
+    const { store } = await mount({ 'cuts.txt': 'a.mp4 1 2\nb.mp4 3 4\n' })
+    act(() => api.dispatch({ type: 'edit', edit: { op: 'remove', index: 0 } }))
+    await settle(400)
+    await act(async () => { store.tick(); await vi.advanceTimersByTimeAsync(0) })
+    expect(api.state.conflict).toBeNull()
+    expect(api.state.doc.cuts).toHaveLength(1)
+  })
+
+  it('writes settings changes after the same debounce', async () => {
+    const { store } = await mount({})
+    const writeSettings = vi.spyOn(store, 'writeSettings')
+    act(() => api.dispatch({ type: 'setSettings', settings: { ...api.state.settings, maxLength: 45 } }))
+    await settle(400)
+    expect(writeSettings).toHaveBeenCalledTimes(1)
+    expect((await store.readSettings())?.maxLength).toBe(45)
+  })
+
+  it('shows an external change straight away while there are no unsaved edits', async () => {
+    const { store, writeCuts } = await mount({ 'cuts.txt': 'a.mp4 1 2\n' })
+    await external(store, 'z.mp4 5 6\n')
+    expect(api.state.doc.cuts.map((c) => c.file)).toEqual(['z.mp4'])
+    await settle(1000)
+    expect(writeCuts).not.toHaveBeenCalled()
+  })
+
+  it('goes read-only, with the error line, when cuts.txt is invalid, and never writes', async () => {
+    const { store, writeCuts } = await mount({ 'cuts.txt': 'a.mp4 1 2\n' })
+    await external(store, 'a.mov 0:01\n')
+    expect(api.state.readOnly).toBe(true)
+    expect(api.state.parseErrors[0].line).toBe(1)
+    act(() => api.dispatch({ type: 'edit', edit: { op: 'remove', index: 0 } }))
+    await settle(1000)
+    expect(writeCuts).not.toHaveBeenCalled()
+  })
+
+  it('raises a conflict, and writes nothing, when the disk changes under unsaved edits', async () => {
+    const { store, writeCuts } = await mount({ 'cuts.txt': 'a.mp4 1 2\nb.mp4 3 4\n' })
+    act(() => api.dispatch({ type: 'edit', edit: { op: 'remove', index: 0 } }))
+    await external(store, 'z.mp4 5 6\n')
+    expect(api.state.conflict?.diskText).toBe('z.mp4 5 6\n')
+    await settle(1000)
+    expect(writeCuts).not.toHaveBeenCalled()
+  })
+
+  it("keeping my version after a conflict writes it", async () => {
+    const { store, writeCuts } = await mount({ 'cuts.txt': 'a.mp4 1 2\nb.mp4 3 4\n' })
+    act(() => api.dispatch({ type: 'edit', edit: { op: 'remove', index: 0 } }))
+    await external(store, 'z.mp4 5 6\n')
+    act(() => api.dispatch({ type: 'resolveConflict', choice: 'keep' }))
+    await settle(400)
+    expect(writeCuts).toHaveBeenCalledWith('b.mp4 3 4\n', expect.any(Number))
+  })
+
+  it('refreshes the summary when summarize.py writes a new one', async () => {
+    const { store } = await mount({ 'a.mp4': 'x' })
+    const summary = { version: 1, clips: [{ file: 'a.mp4', duration: 6, width: 1, height: 1, hdr: false, hasAudio: true, scenes: [], transcript: [] }] }
+    store.externalWrite('summary.json', JSON.stringify(summary))
+    await act(async () => { store.tick(); await vi.advanceTimersByTimeAsync(0) })
+    expect(api.state.summary?.clips).toHaveLength(1)
+    expect(api.state.durations['a.mp4']).toBe(6)
+  })
+
+  it('stops watching when it unmounts', async () => {
+    const store = new MemoryStore({ name: 'trip', files: {} })
+    const stop = vi.fn()
+    vi.spyOn(store, 'watch').mockReturnValue(stop)
+    const { unmount } = render(<ProjectProvider store={store}><Probe /></ProjectProvider>)
+    await screen.findByText('ready')
+    unmount()
+    expect(stop).toHaveBeenCalled()
+  })
+
+  describe('fixes from the final review', () => {
+    it('sees a rewrite by Claude that lands right after the first read, before watching begins', async () => {
+      const { store } = await mount({ 'cuts.txt': 'a.mp4 1 2\n' }, (store) => {
+        const read = store.readCuts.bind(store)
+        vi.spyOn(store, 'readCuts').mockImplementationOnce(async () => {
+          const result = await read()
+          store.externalWrite('cuts.txt', 'z.mp4 5 6\n') // Claude writes just after we read
+          return result
+        })
+      })
+      expect(api.state.doc.cuts.map((c) => c.file)).toEqual(['a.mp4'])
+      await act(async () => { store.tick(); await vi.advanceTimersByTimeAsync(0) })
+      expect(api.state.doc.cuts.map((c) => c.file)).toEqual(['z.mp4'])
+    })
+
+    it('raises a conflict instead of overwriting when Claude writes between an edit and its save', async () => {
+      const { store, writeCuts } = await mount({ 'cuts.txt': 'a.mp4 1 2\nb.mp4 3 4\n' })
+      act(() => api.dispatch({ type: 'edit', edit: { op: 'remove', index: 0 } }))
+      store.externalWrite('cuts.txt', 'z.mp4 5 6\n') // before the poll has noticed
+      await settle(400)
+      expect(api.state.conflict?.diskText).toBe('z.mp4 5 6\n')
+      expect((await store.readCuts())?.text).toBe('z.mp4 5 6\n')
+      await settle(2000)
+      expect(writeCuts).toHaveBeenCalledTimes(1) // no retry loop
+    })
+
+    it('shows a failed save, keeps the edits, does not loop, and writes again on Retry', async () => {
+      const { writeCuts } = await mount({ 'cuts.txt': 'a.mp4 1 2\nb.mp4 3 4\n' })
+      writeCuts.mockRejectedValueOnce(new Error('disk full'))
+      act(() => api.dispatch({ type: 'edit', edit: { op: 'remove', index: 0 } }))
+      await settle(400)
+      expect(api.state.saveError).toEqual({ what: 'cuts', message: 'disk full' })
+      expect(api.state.dirty).toBe(true)
+      await settle(3000)
+      expect(writeCuts).toHaveBeenCalledTimes(1)
+      act(() => api.dispatch({ type: 'retrySave' }))
+      await settle(400)
+      expect(writeCuts).toHaveBeenCalledTimes(2)
+      expect(api.state).toMatchObject({ dirty: false, saveError: null })
+    })
+
+    it('asks the browser to confirm closing the tab while edits are unsaved', async () => {
+      await mount({ 'cuts.txt': 'a.mp4 1 2\nb.mp4 3 4\n' })
+      const closing = () => {
+        const event = new Event('beforeunload', { cancelable: true })
+        window.dispatchEvent(event)
+        return event.defaultPrevented
+      }
+      expect(closing()).toBe(false)
+      act(() => api.dispatch({ type: 'edit', edit: { op: 'remove', index: 0 } }))
+      expect(closing()).toBe(true)
+      await settle(400)
+      expect(closing()).toBe(false)
+    })
+
+    it('ignores a save that finishes after another folder was opened', async () => {
+      const first = new MemoryStore({ name: 'first', files: { 'cuts.txt': 'a.mp4 1 2\nb.mp4 3 4\n' } })
+      let finish: (modified: number) => void = () => {}
+      vi.spyOn(first, 'writeCuts').mockReturnValue(new Promise<number>((resolve) => (finish = resolve)))
+      const second = new MemoryStore({ name: 'second', files: {} })
+      const secondWrite = vi.spyOn(second, 'writeCuts')
+      const { rerender } = render(<ProjectProvider store={first}><Probe /></ProjectProvider>)
+      await screen.findByText('ready')
+      vi.useFakeTimers()
+      act(() => api.dispatch({ type: 'edit', edit: { op: 'remove', index: 0 } }))
+      await settle(400) // the first folder's write is now in flight
+      rerender(<ProjectProvider store={second}><Probe /></ProjectProvider>)
+      await settle(50)
+      expect(api.state.storeName).toBe('second')
+      finish(999)
+      await settle(2000)
+      expect(api.state).toMatchObject({ storeName: 'second', lastModified: null, dirty: false })
+      expect(secondWrite).not.toHaveBeenCalled()
+    })
+
+    it('shows an invalid reel.settings.json as a problem and does not overwrite it until told to', async () => {
+      const { store } = await mount({ 'reel.settings.json': '{"fit":"stretch"}' })
+      const writeSettings = vi.spyOn(store, 'writeSettings')
+      expect(api.state.settingsError).toMatch(/reel\.settings\.json/)
+      act(() => api.dispatch({ type: 'setSettings', settings: { ...api.state.settings, maxLength: 45 } }))
+      await settle(1000)
+      expect(writeSettings).not.toHaveBeenCalled()
+      act(() => api.dispatch({ type: 'clearSettingsError' }))
+      await settle(400)
+      expect(writeSettings).toHaveBeenCalledTimes(1)
+      expect(api.state.settingsError).toBeNull()
+    })
+
+    it('clears the settings problem when the file is fixed from outside', async () => {
+      const { store } = await mount({ 'reel.settings.json': '{"fit":"stretch"}' })
+      store.externalWrite('reel.settings.json', '{"fit":"blur"}')
+      await act(async () => { store.tick(); await vi.advanceTimersByTimeAsync(0) })
+      expect(api.state.settingsError).toBeNull()
+      expect(api.state.settings.fit).toBe('blur')
+    })
+
+    it('mentions an invalid summary.json', async () => {
+      await mount({ 'summary.json': '{"version": 1, "cli' })
+      expect(api.state.summaryError).toMatch(/summary\.json/)
+    })
+  })
+
+  describe('fixes for the deferred minors', () => {
+    it("does not mistake its own write for someone else's while the person keeps editing", async () => {
+      const { store, writeCuts } = await mount({ 'cuts.txt': 'a.mp4 1 2\nb.mp4 3 4\nc.mp4 5 6\n' })
+      let finish: (modified: number) => void = () => {}
+      writeCuts.mockImplementationOnce(async (text: string) => {
+        store.externalWrite('cuts.txt', text) // the write lands on disk, but the store has not answered yet
+        return new Promise<number>((resolve) => (finish = resolve))
+      })
+      act(() => api.dispatch({ type: 'edit', edit: { op: 'remove', index: 0 } }))
+      await settle(400)
+      act(() => api.dispatch({ type: 'edit', edit: { op: 'remove', index: 0 } })) // edits again meanwhile
+      await act(async () => { store.tick(); await vi.advanceTimersByTimeAsync(0) })
+      expect(api.state.conflict).toBeNull()
+      finish((await store.readCuts())!.modified)
+      await settle(0) // 'saved' lands; React starts the next pause when act() ends
+      await settle(400)
+      expect(writeCuts).toHaveBeenCalledTimes(2)
+      expect((await store.readCuts())?.text).toBe('c.mp4 5 6\n')
+      expect(api.state).toMatchObject({ conflict: null, dirty: false })
+    })
+
+    it('empties the shot list when cuts.txt is deleted and nothing is unsaved', async () => {
+      const { store, writeCuts } = await mount({ 'cuts.txt': 'a.mp4 1 2\n' })
+      store.externalDelete('cuts.txt')
+      await act(async () => { store.tick(); await vi.advanceTimersByTimeAsync(0) })
+      expect(api.state.doc.cuts).toEqual([])
+      await settle(1000)
+      expect(writeCuts).not.toHaveBeenCalled()
+    })
+
+    it('drops a pending options change, and says so, when reel.settings.json changes on disk first', async () => {
+      const { store } = await mount({})
+      const writeSettings = vi.spyOn(store, 'writeSettings')
+      act(() => api.dispatch({ type: 'setSettings', settings: { ...api.state.settings, maxLength: 45 } }))
+      store.externalWrite('reel.settings.json', '{"fit":"blur"}')
+      await act(async () => { store.tick(); await vi.advanceTimersByTimeAsync(0) })
+      await settle(1000)
+      expect(writeSettings).not.toHaveBeenCalled()
+      expect(api.state.settings).toMatchObject({ fit: 'blur', maxLength: null })
+      expect(api.state.saveError?.what).toBe('settings')
+      const closing = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(closing)
+      expect(closing.defaultPrevented).toBe(false) // nothing is waiting to be saved
+    })
+
+    it('picks up clips added to the folder within a few seconds', async () => {
+      vi.useFakeTimers({ shouldAdvanceTime: true }) // before render, so the periodic check runs on fake time
+      const store = new MemoryStore({ name: 'trip', files: { 'a.mp4': 'v' } })
+      render(<ProjectProvider store={store}><Probe /></ProjectProvider>)
+      await screen.findByText('ready')
+      store.externalWrite('new.mp4', 'v')
+      await settle(4000)
+      expect(api.state.clips).toEqual(['a.mp4'])
+      await settle(1000)
+      expect(api.state.clips).toEqual(['a.mp4', 'new.mp4'])
+    })
+
+    it('checks for new clips when the window gets focus', async () => {
+      const { store } = await mount({ 'a.mp4': 'v' })
+      store.externalWrite('new.mp4', 'v')
+      await act(async () => {
+        window.dispatchEvent(new Event('focus'))
+        await vi.advanceTimersByTimeAsync(0)
+      })
+      expect(api.state.clips).toEqual(['a.mp4', 'new.mp4'])
+    })
+
+    it('waits for reel.mp4 to stop changing before showing it (ffmpeg writes it bit by bit)', async () => {
+      const { store } = await mount({})
+      const getRenderUrl = vi.spyOn(store, 'getRenderUrl')
+      for (let i = 0; i < 3; i++) {
+        store.externalWrite('reel.mp4', `part ${i}`)
+        await act(async () => { store.tick(); await vi.advanceTimersByTimeAsync(1000) })
+      }
+      expect(getRenderUrl).not.toHaveBeenCalled()
+      expect(api.state.renderUrl).toBeNull()
+      await settle(1500)
+      expect(getRenderUrl).toHaveBeenCalledTimes(1)
+      expect(api.state.renderUrl).toMatch(/^blob:/)
+    })
+
+    it('revokes a render URL that arrives after the provider has gone', async () => {
+      const store = new MemoryStore({ name: 'trip', files: { 'reel.mp4': 'r' } })
+      let answer: (value: { url: string; modified: number }) => void = () => {}
+      vi.spyOn(store, 'getRenderUrl').mockReturnValue(new Promise((resolve) => (answer = resolve)))
+      const revoke = vi.spyOn(URL, 'revokeObjectURL')
+      const { unmount } = render(<ProjectProvider store={store}><Probe /></ProjectProvider>)
+      unmount()
+      answer({ url: 'blob:late', modified: 1 })
+      await act(async () => { await Promise.resolve() })
+      await vi.waitFor(() => expect(revoke).toHaveBeenCalledWith('blob:late'))
+    })
+
+    it('goes back to the welcome screen with the reason when the folder cannot be read', async () => {
+      const store = new MemoryStore({ name: 'gone', files: {} })
+      vi.spyOn(store, 'listClips').mockRejectedValue(new DOMException('The folder is gone', 'NotFoundError'))
+      render(<ProjectProvider store={store}><Probe /></ProjectProvider>)
+      await vi.waitFor(() => expect(api.state.openError).toBe('The folder is gone'))
+      expect(api.state.phase).toBe('welcome')
+    })
+
+    describe('recent folders', () => {
+      const recent = (dir: FakeDirectoryHandle) => ({ name: dir.name, handle: asHandle(dir), openedAt: 1 })
+      const phases: string[] = []
+      function PhaseLog() {
+        const { state } = useProject()
+        useEffect(() => { phases.push(state.phase) }, [state.phase])
+        return null
+      }
+      beforeEach(() => { phases.length = 0 })
+
+      it('says so when the person does not allow access', async () => {
+        render(<ProjectProvider><Probe /></ProjectProvider>)
+        const dir = new FakeDirectoryHandle('trip')
+        dir.permission = 'prompt'
+        dir.permissionAfterRequest = 'denied'
+        await act(async () => { await api.reopenRecent(recent(dir)) })
+        expect(api.state.openError).toMatch(/trip/)
+        expect(api.state.phase).toBe('welcome')
+      })
+
+      it('says so when asking for access throws', async () => {
+        render(<ProjectProvider><Probe /></ProjectProvider>)
+        const dir = new FakeDirectoryHandle('trip')
+        dir.permission = 'prompt'
+        vi.spyOn(dir, 'requestPermission').mockRejectedValue(new DOMException('Not allowed now', 'SecurityError'))
+        await act(async () => { await api.reopenRecent(recent(dir)) })
+        expect(api.state.openError).toBe('Not allowed now')
+      })
+
+      it('does nothing when the folder clicked is the one already open', async () => {
+        render(<ProjectProvider><Probe /><PhaseLog /></ProjectProvider>)
+        const dir = new FakeDirectoryHandle('trip', { 'cuts.txt': 'a.mp4 1 2\n' })
+        await act(async () => { await api.reopenRecent(recent(dir)) })
+        await screen.findByText('ready')
+        await act(async () => { await api.reopenRecent(recent(dir)) })
+        expect(phases).toEqual(['welcome', 'loading', 'ready'])
+      })
+
+      it('saves edits still waiting for the pause before switching to another folder', async () => {
+        render(<ProjectProvider><Probe /></ProjectProvider>)
+        const first = new FakeDirectoryHandle('first', { 'cuts.txt': 'a.mp4 1 2\nb.mp4 3 4\n' })
+        await act(async () => { await api.reopenRecent(recent(first)) })
+        await screen.findByText('ready')
+        act(() => api.dispatch({ type: 'edit', edit: { op: 'remove', index: 0 } }))
+        await act(async () => { await api.reopenRecent(recent(new FakeDirectoryHandle('second'))) })
+        expect(first.entryOf('cuts.txt')?.text).toBe('b.mp4 3 4\n')
+        await vi.waitFor(() => expect(api.state.storeName).toBe('second'))
+      })
+    })
+  })
+})

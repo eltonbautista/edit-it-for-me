@@ -1,0 +1,16 @@
+/* Design tokens from mockup B ("Storyboard"). Fonts are bundled from npm (@fontsource), so nothing is fetched at runtime. */
+:root {
+  --bg: #f6f5f2;
+  --pn: #ffffff;
+  --ln: #e3e0da;
+  --tx: #1c1b19;
+  --t2: #5b5852;
+  --t3: #7c786f;
+  --ac: #e8552d;
+  --acs: #fde6de;
+  --ink: #1c1b19;
+  --ok: #2f7d4f;
+  --warn-ink: #b23b18;
+  --font-display: 'Bricolage Grotesque Variable', system-ui, sans-serif;
+  --font-ui: 'Figtree Variable', system-ui, sans-serif;
+}

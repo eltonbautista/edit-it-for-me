@@ -1,0 +1,194 @@
+#!/usr/bin/env python3
+"""
+summarize.py - write a short text summary of a folder of clips for Claude to read.
+
+Step 1 of the reel workflow: this runs locally (ffmpeg, optional Whisper), so Claude can pick the best
+moments from a few hundred tokens of text instead of watching footage. It writes two files into the folder:
+
+  summary.txt   compact text, one block per clip: name, length, size, HDR/audio flags,
+                scene-change times and a timestamped transcript of what you say
+  summary.json  the same data, structured, for the Edit It For Me app
+
+Requirements: Python 3.8+, ffmpeg (includes ffprobe) on your PATH, and for transcripts
+  pip install faster-whisper     (or pass --no-transcript)
+
+Examples
+  python summarize.py clips/
+  python summarize.py clips/ --no-transcript --scene-threshold 0.3
+"""
+
+import argparse
+import json
+import sys
+from pathlib import Path
+from typing import Callable, Dict, List, Optional, Tuple
+
+from reel_maker import HDR_TRANSFERS, VIDEO_EXTS, run
+
+SUMMARY_VERSION = 1
+CACHE_NAME = ".summary-cache.json"
+
+Transcriber = Callable[[Path], List[dict]]
+
+
+# ---------------------------------------------------------------- probing
+
+def display_size(stream: dict) -> Tuple[int, int]:
+    """Width and height as the clip is shown: phone clips stored sideways carry a rotation flag."""
+    width, height = int(stream["width"]), int(stream["height"])
+    for side_data in stream.get("side_data_list", []):
+        if "rotation" in side_data and abs(int(side_data["rotation"])) % 180 == 90:
+            return height, width
+    return width, height
+
+
+def probe_clip(path: Path) -> dict:
+    out = run(["ffprobe", "-v", "error",
+               "-show_entries",
+               "format=duration:stream=codec_type,width,height,color_transfer:stream_side_data=rotation",
+               "-of", "json", str(path)]).stdout
+    data = json.loads(out)
+    streams = data.get("streams", [])
+    video = next((s for s in streams if s.get("codec_type") == "video"), None)
+    if video is None:
+        raise RuntimeError(f"{path.name} has no video stream")
+    width, height = display_size(video)
+    return {
+        "duration": round(float(data["format"].get("duration", 0)), 2),
+        "width": width,
+        "height": height,
+        "hdr": video.get("color_transfer") in HDR_TRANSFERS,
+        "hasAudio": any(s.get("codec_type") == "audio" for s in streams),
+    }
+
+
+def detect_scenes(path: Path, threshold: float) -> List[float]:
+    """Times (seconds) where the picture changes a lot between frames."""
+    cmd = ["ffmpeg", "-hide_banner", "-nostats", "-i", str(path),
+           "-vf", f"select='gt(scene,{threshold})',showinfo", "-an", "-f", "null", "-"]
+    times = []
+    for line in run(cmd).stderr.splitlines():
+        if "showinfo" in line and "pts_time:" in line:
+            times.append(round(float(line.split("pts_time:")[1].split()[0]), 2))
+    return times
+
+
+def make_whisper_transcriber(model_name: str) -> Transcriber:
+    """Whisper is imported and the model loaded only when a clip actually needs transcribing."""
+    holder: Dict[str, object] = {}
+
+    def transcribe(path: Path) -> List[dict]:
+        if "model" not in holder:
+            try:
+                from faster_whisper import WhisperModel
+            except ImportError:
+                sys.exit("faster-whisper is not installed. Run: pip install faster-whisper "
+                         "(or pass --no-transcript to skip transcripts).")
+            holder["model"] = WhisperModel(model_name, compute_type="int8")
+        segments, _ = holder["model"].transcribe(str(path))  # type: ignore[attr-defined]
+        return [{"start": round(s.start, 2), "end": round(s.end, 2), "text": s.text.strip()}
+                for s in segments]
+
+    return transcribe
+
+
+def summarize_clip(path: Path, scene_threshold: float, transcribe: Optional[Transcriber]) -> dict:
+    info = probe_clip(path)
+    return {
+        "file": path.name,
+        **info,
+        "scenes": detect_scenes(path, scene_threshold),
+        "transcript": transcribe(path) if transcribe and info["hasAudio"] else [],
+    }
+
+
+# ---------------------------------------------------------------- text output
+
+def fmt_time(seconds: float) -> str:
+    whole = int(seconds)
+    return f"{whole // 60}:{whole % 60:02d}"
+
+
+def format_summary_txt(clips: List[dict]) -> str:
+    blocks = []
+    for clip in clips:
+        head = [clip["file"], fmt_time(clip["duration"]), f"{clip['width']}x{clip['height']}"]
+        if clip["hdr"]:
+            head.append("HDR")
+        if clip["hasAudio"]:
+            head.append("audio")
+        lines = ["# " + " · ".join(head)]
+        if clip["scenes"]:
+            lines.append("scenes: " + " ".join(fmt_time(t) for t in clip["scenes"]))
+        lines += [f'{fmt_time(seg["start"])} "{seg["text"]}"' for seg in clip["transcript"]]
+        blocks.append("\n".join(lines))
+    return "\n\n".join(blocks)
+
+
+# ---------------------------------------------------------------- cache and run
+
+def cache_key(path: Path) -> str:
+    stat = path.stat()
+    return f"{path.name}:{stat.st_size}:{stat.st_mtime_ns}"
+
+
+def load_cache(folder: Path) -> dict:
+    try:
+        return json.loads((folder / CACHE_NAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+def save_cache(folder: Path, cache: dict) -> None:
+    (folder / CACHE_NAME).write_text(json.dumps(cache), encoding="utf-8")
+
+
+def run_summary(folder: Path, scene_threshold: float, transcribe: Optional[Transcriber]) -> List[dict]:
+    paths = sorted(f for f in folder.iterdir()
+                   if f.is_file() and f.suffix.lower() in VIDEO_EXTS and not f.name.startswith("."))
+    if not paths:
+        sys.exit(f"No video clips found in {folder}")
+
+    cache, fresh, clips = load_cache(folder), {}, []
+    for i, path in enumerate(paths, 1):
+        key = cache_key(path)
+        entry = cache.get(key)
+        # A cached clip is reused only if it was made with the same threshold and transcript choice.
+        if entry and entry.get("threshold") == scene_threshold and entry.get("transcribed") == (transcribe is not None):
+            clip = entry["clip"]
+        else:
+            try:
+                clip = summarize_clip(path, scene_threshold, transcribe)
+            except RuntimeError as err:
+                print(f"warning: skipping {path.name}: {err}", file=sys.stderr)
+                continue
+        fresh[key] = {"threshold": scene_threshold, "transcribed": transcribe is not None, "clip": clip}
+        clips.append(clip)
+        print(f"[{i}/{len(paths)}] {path.name}")
+
+    save_cache(folder, fresh)
+    (folder / "summary.json").write_text(
+        json.dumps({"version": SUMMARY_VERSION, "clips": clips}, indent=2, ensure_ascii=False) + "\n",
+        encoding="utf-8")
+    (folder / "summary.txt").write_text(format_summary_txt(clips) + "\n", encoding="utf-8")
+    return clips
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(description="Write summary.txt and summary.json for a folder of clips.")
+    p.add_argument("folder", type=Path, help="folder with your clips")
+    p.add_argument("--no-transcript", action="store_true", help="skip the Whisper transcript")
+    p.add_argument("--scene-threshold", type=float, default=0.4,
+                   help="how big a picture change counts as a scene change, 0-1 (default 0.4)")
+    p.add_argument("--model", default="small", help="Whisper model size (default small)")
+    args = p.parse_args()
+
+    if not args.folder.is_dir():
+        sys.exit(f"{args.folder} is not a folder")
+    transcribe = None if args.no_transcript else make_whisper_transcriber(args.model)
+    clips = run_summary(args.folder, args.scene_threshold, transcribe)
+    print(f"Done: {len(clips)} clip(s) -> {args.folder / 'summary.txt'}")
+
+
+if __name__ == "__main__":
+    main()

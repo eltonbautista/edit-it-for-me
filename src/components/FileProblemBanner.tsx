@@ -1,0 +1,21 @@
+import { useProject } from '../state/useProject'
+
+/** reel.settings.json or summary.json exists but cannot be read. Said out loud instead of silently showing defaults. */
+export function FileProblemBanner() {
+  const { state, dispatch } = useProject()
+  const { settingsError, summaryError } = state
+  if (!settingsError && !summaryError) return null
+  return (
+    <div className="banner" role="alert">
+      <div>
+        {settingsError && <p>{`${settingsError}. The options show defaults and changes are not saved, so the file is not overwritten.`}</p>}
+        {summaryError && <p>{`${summaryError}. Summary notes are hidden until summarize.py writes a valid one.`}</p>}
+      </div>
+      {settingsError && (
+        <div className="banner__actions">
+          <button type="button" className="btn" onClick={() => dispatch({ type: 'clearSettingsError' })}>Use defaults and overwrite</button>
+        </div>
+      )}
+    </div>
+  )
+}

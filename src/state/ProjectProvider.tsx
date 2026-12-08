@@ -1,0 +1,271 @@
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
+import type { ReactNode } from 'react'
+import { serializeCuts } from '../core/cutsFile'
+import { DEFAULT_SETTINGS } from '../core/types'
+import type { ReelSettings } from '../core/types'
+import { FsAccessStore, grantPermission, openProjectFolder, reopen } from '../store/FsAccessStore'
+import { WriteConflictError } from '../store/ProjectStore'
+import type { ChangeKind, ProjectStore } from '../store/ProjectStore'
+import { saveRecent } from '../store/recents'
+import type { Recent } from '../store/recents'
+import { initialState, projectReducer } from './projectReducer'
+import type { ProjectAction } from './projectReducer'
+import { ProjectContext } from './useProject'
+import type { ProjectApi } from './useProject'
+
+/** How long after the last edit before cuts.txt / settings are written. */
+const WRITE_DELAY_MS = 400
+/** reel.mp4 is shown only once it has stopped changing for this long (ffmpeg writes it bit by bit). */
+const RENDER_SETTLE_MS = 1500
+/** How often the folder is checked for added or removed clips (also checked when the window gets focus). */
+const CLIPS_CHECK_MS = 5000
+
+/** The message of an Error or DOMException (jsdom's DOMException is not an Error), or the value as text. */
+const messageOf = (error: unknown) =>
+  typeof error === 'object' && error !== null && 'message' in error ? String((error as { message: unknown }).message) : String(error)
+
+/** A read that may find an invalid file: gives the value, or the reason it could not be read. Never throws. */
+async function attempt<T>(read: Promise<T | null>): Promise<{ value: T | null; error: string | null }> {
+  try {
+    return { value: await read, error: null }
+  } catch (error) {
+    return { value: null, error: messageOf(error) }
+  }
+}
+
+export function ProjectProvider({ store: injected, children }: { store?: ProjectStore; children: ReactNode }) {
+  const [state, baseDispatch] = useReducer(projectReducer, initialState)
+  const [opened, setOpened] = useState<ProjectStore | null>(null)
+  const store = injected ?? opened
+  const settingsTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const settingsPending = useRef(false)
+  /** Text of the cuts.txt write in flight: seeing it on disk before the write answers is our own echo, not a change. */
+  const writing = useRef<string | null>(null)
+  // The latest store and state, for async work that finishes later (a write, a folder switch).
+  const currentStore = useRef(store)
+  const latest = useRef(state)
+  useEffect(() => {
+    currentStore.current = store
+    latest.current = state
+  })
+
+  // Load the folder, then watch it. The cleanup is Vue's onUnmounted: it runs when `store` changes or we unmount.
+  useEffect(() => {
+    if (!store) return
+    let cancelled = false
+    let stopWatching: (() => void) | undefined
+    let renderTimer: ReturnType<typeof setTimeout> | undefined
+    let clipsTimer: ReturnType<typeof setInterval> | undefined
+
+    const dispatchLive = (action: ProjectAction) => {
+      if (!cancelled) baseDispatch(action)
+    }
+
+    const refreshRender = () => {
+      clearTimeout(renderTimer)
+      renderTimer = setTimeout(() => {
+        store
+          .getRenderUrl()
+          .then((render) => {
+            if (cancelled) {
+              if (render) URL.revokeObjectURL(render.url)
+              return
+            }
+            baseDispatch({ type: 'refreshed', renderUrl: render?.url ?? null })
+          })
+          .catch(console.error)
+      }, RENDER_SETTLE_MS)
+    }
+
+    const refreshClips = () => {
+      store.listClips().then((clips) => dispatchLive({ type: 'refreshed', clips }), () => {})
+    }
+
+    const onChange = async (kind: ChangeKind) => {
+      if (kind === 'cuts') {
+        const file = await store.readCuts()
+        if (file && file.text === writing.current) return // our own write, seen before the store answered
+        dispatchLive({ type: 'externalCuts', text: file?.text ?? '', modified: file?.modified ?? null })
+      } else if (kind === 'summary') {
+        const summary = await attempt(store.readSummary())
+        dispatchLive({ type: 'refreshed', summary: summary.value, summaryError: summary.error, clips: await store.listClips() })
+      } else if (kind === 'settings') {
+        const settings = await attempt(store.readSettings())
+        dispatchLive({ type: 'refreshed', settings: settings.value, settingsError: settings.error })
+        if (settingsPending.current) {
+          // The file changed under an options change we had not written yet: the file wins, and we say so.
+          clearTimeout(settingsTimer.current)
+          settingsPending.current = false
+          dispatchLive({ type: 'saveFailed', what: 'settings', message: 'reel.settings.json changed on disk, so your last change was not saved' })
+        }
+      } else {
+        refreshRender()
+      }
+    }
+
+    baseDispatch({ type: 'loading' })
+    Promise.all([store.readCuts(), attempt(store.readSettings()), attempt(store.readSummary()), store.listClips(), store.getRenderUrl()])
+      .then(([cuts, settings, summary, clips, render]) => {
+        if (cancelled) {
+          if (render) URL.revokeObjectURL(render.url)
+          return
+        }
+        baseDispatch({
+          type: 'loaded',
+          storeName: store.name,
+          cuts,
+          settings: settings.value,
+          summary: summary.value,
+          clips,
+          renderUrl: render?.url ?? null,
+          settingsError: settings.error,
+          summaryError: summary.error,
+        })
+        // Tell the watcher which cuts.txt we read, so a rewrite that landed right after that read is reported.
+        stopWatching = store.watch((kind) => void onChange(kind).catch(console.error), undefined, { cuts: cuts?.modified ?? null })
+        clipsTimer = setInterval(refreshClips, CLIPS_CHECK_MS)
+        window.addEventListener('focus', refreshClips)
+        if (store instanceof FsAccessStore) void saveRecent(store.handle).catch(console.error)
+      })
+      .catch((error: unknown) => dispatchLive({ type: 'openFailed', message: messageOf(error) }))
+
+    return () => {
+      cancelled = true
+      stopWatching?.()
+      clearTimeout(renderTimer)
+      clearInterval(clipsTimer)
+      window.removeEventListener('focus', refreshClips)
+    }
+  }, [store])
+
+  // Save edits to cuts.txt after a pause. Never while read-only (the file has lines we can't parse), in conflict
+  // (the person has not chosen yet) or after a failed save (they retry, or edit again). Each new edit restarts the timer.
+  useEffect(() => {
+    if (!store || !state.dirty || state.readOnly || state.conflict || state.saveError?.what === 'cuts') return
+    const doc = state.doc
+    const expected = state.lastModified
+    const timer = setTimeout(() => {
+      const text = serializeCuts(doc)
+      writing.current = text
+      store
+        // Passing the version we last saw makes the store refuse to overwrite a cuts.txt someone else changed since.
+        .writeCuts(text, expected)
+        .then((modified) => {
+          if (currentStore.current === store) baseDispatch({ type: 'saved', doc, modified })
+        })
+        .catch(async (error: unknown) => {
+          if (currentStore.current !== store) return
+          if (error instanceof WriteConflictError) {
+            const disk = await store.readCuts().catch(() => null)
+            if (currentStore.current === store) {
+              baseDispatch({ type: 'externalCuts', text: disk?.text ?? '', modified: disk?.modified ?? null })
+            }
+            return
+          }
+          baseDispatch({ type: 'saveFailed', what: 'cuts', message: messageOf(error) })
+        })
+        .finally(() => {
+          if (writing.current === text) writing.current = null
+        })
+    }, WRITE_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, [store, state.dirty, state.doc, state.readOnly, state.conflict, state.saveError, state.lastModified])
+
+  // While cuts.txt has anything unsaved, closing the tab asks first. (A settings notice does not hold anything back.)
+  const unsaved = state.dirty || state.saveError?.what === 'cuts'
+  useEffect(() => {
+    if (!unsaved) return
+    const warn = (event: BeforeUnloadEvent) => event.preventDefault()
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [unsaved])
+
+  // The render's object URL is released when it is replaced or the app closes.
+  useEffect(() => {
+    const url = state.renderUrl
+    return () => {
+      if (url) URL.revokeObjectURL(url)
+    }
+  }, [state.renderUrl])
+
+  // Settings are saved through the same pause, as a side effect of the action itself.
+  const writeSettingsSoon = useCallback(
+    (settings: ReelSettings) => {
+      if (!store) return
+      clearTimeout(settingsTimer.current)
+      settingsPending.current = true
+      settingsTimer.current = setTimeout(() => {
+        settingsPending.current = false
+        store.writeSettings(settings).catch((error: unknown) => {
+          if (currentStore.current === store) baseDispatch({ type: 'saveFailed', what: 'settings', message: messageOf(error) })
+        })
+      }, WRITE_DELAY_MS)
+    },
+    [store],
+  )
+  const dispatch = useCallback(
+    (action: ProjectAction) => {
+      baseDispatch(action)
+      // An invalid reel.settings.json is never overwritten by a stray click: the reducer ignores the change,
+      // and only "Use defaults and overwrite" (clearSettingsError) lets the next write through.
+      if (action.type === 'setSettings' && !state.settingsError) writeSettingsSoon(action.settings)
+      if (action.type === 'clearSettingsError') writeSettingsSoon(DEFAULT_SETTINGS)
+    },
+    [writeSettingsSoon, state.settingsError],
+  )
+  useEffect(() => () => clearTimeout(settingsTimer.current), [])
+
+  /**
+   * Writes edits still waiting for the pause, before another folder replaces this one.
+   * Returns false when the person would rather stay (the save failed, or there is an unresolved conflict).
+   */
+  const flushCuts = useCallback(async (): Promise<boolean> => {
+    const current = currentStore.current
+    const now = latest.current
+    if (!current || !now.dirty || now.readOnly) return true
+    if (now.conflict) return window.confirm('cuts.txt has unsaved edits in conflict with the file on disk. Open the other folder and lose them?')
+    try {
+      await current.writeCuts(serializeCuts(now.doc), now.lastModified)
+      return true
+    } catch (error) {
+      return window.confirm(`Your last edits to ${current.name} could not be saved (${messageOf(error)}). Open the other folder anyway and lose them?`)
+    }
+  }, [])
+
+  const switchTo = useCallback(
+    async (next: ProjectStore) => {
+      if (await flushCuts()) setOpened(next)
+    },
+    [flushCuts],
+  )
+
+  const openFolder = useCallback(async () => {
+    try {
+      const next = await openProjectFolder()
+      if (next) await switchTo(next)
+    } catch (error) {
+      baseDispatch({ type: 'openFailed', message: messageOf(error) })
+    }
+  }, [switchTo])
+
+  const reopenRecent = useCallback(
+    async (recent: Recent) => {
+      try {
+        if (store instanceof FsAccessStore && (await store.handle.isSameEntry(recent.handle))) return // already open
+        let result = await reopen(recent.handle)
+        if (result === 'needs-permission') result = (await grantPermission(recent.handle)) ?? result
+        if (result === 'needs-permission') {
+          baseDispatch({ type: 'openFailed', message: `Access to "${recent.name}" was not allowed, so it can't be opened.` })
+          return
+        }
+        await switchTo(result)
+      } catch (error) {
+        baseDispatch({ type: 'openFailed', message: messageOf(error) })
+      }
+    },
+    [store, switchTo],
+  )
+
+  const api = useMemo<ProjectApi>(() => ({ state, dispatch, store, openFolder, reopenRecent }), [state, dispatch, store, openFolder, reopenRecent])
+  return <ProjectContext.Provider value={api}>{children}</ProjectContext.Provider>
+}
