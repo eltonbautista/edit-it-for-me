@@ -25,3 +25,6 @@ dist-ssr
 
 # Executor scratch workspace
 .superpowers
+.venv
+__pycache__
+.pytest_cache

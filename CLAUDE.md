@@ -15,7 +15,7 @@ Scripts: `assets/script/reel_maker.py` (do not modify), `assets/script/summarize
 - `npm run dev` start the app (use a Chromium browser)
 - `npm test` run Vitest once (`npx vitest run path/to/file.test.ts` for one file)
 - `npm run build` typecheck (`tsc -b`) and build
-- `python -m pytest assets/script/tests -v` test `summarize.py`
+- `.venv/bin/python -m pytest assets/script/tests -v` test `summarize.py` (one-time: `python3 -m venv .venv && .venv/bin/pip install pytest`)
 
 ## Constraints
 
