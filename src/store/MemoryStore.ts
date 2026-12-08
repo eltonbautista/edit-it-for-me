@@ -1,0 +1,113 @@
+import type { ReelSettings, Summary } from '../core/types'
+import { parseSettings, parseSummary } from './parse'
+import { WATCHED_FILES, isClipName } from './ProjectStore'
+import type { ChangeKind, FileRead, ProjectStore } from './ProjectStore'
+
+interface Watcher {
+  onChange: (kind: ChangeKind) => void
+  /** The `modified` each watched file had when this watcher last looked (null = file missing). */
+  seen: Map<string, number | null>
+}
+
+/**
+ * A project folder held in memory. Used by tests and for developing the UI without a real folder.
+ * `externalWrite` plays the part of Claude editing a file; `tick` runs one watch poll.
+ */
+export class MemoryStore implements ProjectStore {
+  readonly name: string
+  private readonly files = new Map<string, { text: string; modified: number }>()
+  private readonly watchers = new Set<Watcher>()
+  private clock = 1000
+
+  constructor(init: { name: string; files: Record<string, string> }) {
+    this.name = init.name
+    for (const [file, text] of Object.entries(init.files)) this.put(file, text)
+  }
+
+  /** Someone other than the store changes a file. The next `tick` reports it. */
+  externalWrite(file: string, text: string): void {
+    this.put(file, text)
+  }
+
+  /** One poll of every watcher, synchronously (a real store would poll on a timer). */
+  tick(): void {
+    for (const watcher of this.watchers) {
+      for (const kind of Object.keys(WATCHED_FILES) as ChangeKind[]) {
+        const file = WATCHED_FILES[kind]
+        const current = this.modifiedOf(file)
+        if (current !== watcher.seen.get(file)) {
+          watcher.seen.set(file, current)
+          watcher.onChange(kind)
+        }
+      }
+    }
+  }
+
+  async readCuts(): Promise<FileRead | null> {
+    return this.read('cuts.txt')
+  }
+
+  async writeCuts(text: string): Promise<number> {
+    return this.writeOwn('cuts.txt', text)
+  }
+
+  async readSummary(): Promise<Summary | null> {
+    const file = this.read('summary.json')
+    return file ? parseSummary(file.text) : null
+  }
+
+  async readSettings(): Promise<ReelSettings | null> {
+    const file = this.read('reel.settings.json')
+    return file ? parseSettings(file.text) : null
+  }
+
+  async writeSettings(settings: ReelSettings): Promise<void> {
+    this.writeOwn('reel.settings.json', JSON.stringify(settings, null, 2) + '\n')
+  }
+
+  async listClips(): Promise<string[]> {
+    return [...this.files.keys()].filter(isClipName).sort()
+  }
+
+  async getClipUrl(file: string): Promise<string | null> {
+    const entry = this.files.get(file)
+    return entry ? URL.createObjectURL(new Blob([entry.text])) : null
+  }
+
+  async getRenderUrl(): Promise<{ url: string; modified: number } | null> {
+    const entry = this.files.get(WATCHED_FILES.render)
+    return entry ? { url: URL.createObjectURL(new Blob([entry.text])), modified: entry.modified } : null
+  }
+
+  watch(onChange: (kind: ChangeKind) => void): () => void {
+    const seen = new Map<string, number | null>()
+    for (const file of Object.values(WATCHED_FILES)) seen.set(file, this.modifiedOf(file))
+    const watcher: Watcher = { onChange, seen }
+    this.watchers.add(watcher)
+    return () => {
+      this.watchers.delete(watcher)
+    }
+  }
+
+  private put(file: string, text: string): number {
+    this.clock += 10
+    this.files.set(file, { text, modified: this.clock })
+    return this.clock
+  }
+
+  private modifiedOf(file: string): number | null {
+    return this.files.get(file)?.modified ?? null
+  }
+
+  private read(file: string): FileRead | null {
+    const entry = this.files.get(file)
+    return entry ? { text: entry.text, modified: entry.modified } : null
+  }
+
+  /** A write made by the store itself: every watcher is told not to report it. */
+  private writeOwn(file: string, text: string): number {
+    const modified = this.put(file, text)
+    for (const watcher of this.watchers) watcher.seen.set(file, modified)
+    return modified
+  }
+}

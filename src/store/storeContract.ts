@@ -1,0 +1,160 @@
+import { DEFAULT_SETTINGS } from '../core/types'
+import type { ChangeKind, ProjectStore } from './ProjectStore'
+
+export interface Harness {
+  store: ProjectStore
+  /** Simulates someone else (Claude, a script) writing a file in the project folder. */
+  externalWrite(file: string, text: string): Promise<void>
+  /** Lets the store's watch poll run once. */
+  tick(): Promise<void>
+}
+
+/** Builds a fresh project folder holding `files`. */
+export type MakeHarness = (files: Record<string, string>) => Promise<Harness>
+
+const SUMMARY = JSON.stringify({
+  version: 1,
+  clips: [{ file: 'a.mp4', duration: 6, width: 320, height: 240, hdr: false, hasAudio: true, scenes: [3], transcript: [] }],
+})
+
+/** Rules every ProjectStore must follow, whatever it stores files in. */
+export function runStoreContract(make: MakeHarness): void {
+  describe('ProjectStore contract', () => {
+    it('has a name', async () => {
+      const { store } = await make({})
+      expect(store.name).not.toBe('')
+    })
+
+    describe('cuts.txt', () => {
+      it('reads null when the file does not exist', async () => {
+        const { store } = await make({})
+        expect(await store.readCuts()).toBeNull()
+      })
+
+      it('reads a file that is already there', async () => {
+        const { store } = await make({ 'cuts.txt': 'a.mp4 1 2\n' })
+        expect((await store.readCuts())?.text).toBe('a.mp4 1 2\n')
+      })
+
+      it('writes, then reads back the same text with the modified time writeCuts returned', async () => {
+        const { store } = await make({})
+        const modified = await store.writeCuts('a.mp4 1 2\n')
+        expect(await store.readCuts()).toEqual({ text: 'a.mp4 1 2\n', modified })
+      })
+
+      it('overwrites an earlier version', async () => {
+        const { store } = await make({ 'cuts.txt': 'old\n' })
+        await store.writeCuts('new\n')
+        expect((await store.readCuts())?.text).toBe('new\n')
+      })
+    })
+
+    describe('summary.json', () => {
+      it('reads null when the file does not exist', async () => {
+        expect(await (await make({})).store.readSummary()).toBeNull()
+      })
+      it('reads a valid summary', async () => {
+        const { store } = await make({ 'summary.json': SUMMARY })
+        expect((await store.readSummary())?.clips[0].file).toBe('a.mp4')
+      })
+      it('rejects, naming the file, when the JSON is broken', async () => {
+        const { store } = await make({ 'summary.json': '{"version": 1, "cli' })
+        await expect(store.readSummary()).rejects.toThrow(/summary\.json/)
+      })
+    })
+
+    describe('reel.settings.json', () => {
+      it('reads null when the file does not exist', async () => {
+        expect(await (await make({})).store.readSettings()).toBeNull()
+      })
+      it('fills in defaults for settings the file leaves out', async () => {
+        const { store } = await make({ 'reel.settings.json': '{"fit":"blur"}' })
+        expect(await store.readSettings()).toEqual({ ...DEFAULT_SETTINGS, fit: 'blur' })
+      })
+      it('writes settings and reads them back', async () => {
+        const { store } = await make({})
+        const settings = { ...DEFAULT_SETTINGS, maxLength: 60, music: 'song.mp3' }
+        await store.writeSettings(settings)
+        expect(await store.readSettings()).toEqual(settings)
+      })
+      it('rejects, naming the file, when a value is invalid', async () => {
+        const { store } = await make({ 'reel.settings.json': '{"fit":"stretch"}' })
+        await expect(store.readSettings()).rejects.toThrow(/reel\.settings\.json/)
+      })
+    })
+
+    describe('clips and render', () => {
+      it('lists only video files, sorted, without hidden files or the render', async () => {
+        const { store } = await make({
+          'b.MOV': 'x', 'a.mp4': 'x', 'c.webm': 'x', '.hidden.mp4': 'x', 'reel.mp4': 'x', 'notes.txt': 'x', 'cuts.txt': 'x',
+        })
+        expect(await store.listClips()).toEqual(['a.mp4', 'b.MOV', 'c.webm'])
+      })
+
+      it('gives an object URL for a clip in the folder and null for one that is not', async () => {
+        const { store } = await make({ 'a.mp4': 'video' })
+        expect(await store.getClipUrl('a.mp4')).toMatch(/^blob:/)
+        expect(await store.getClipUrl('missing.mp4')).toBeNull()
+      })
+
+      it('has no render URL until reel.mp4 exists', async () => {
+        expect(await (await make({})).store.getRenderUrl()).toBeNull()
+        const { store } = await make({ 'reel.mp4': 'render' })
+        const render = await store.getRenderUrl()
+        expect(render?.url).toMatch(/^blob:/)
+        expect(typeof render?.modified).toBe('number')
+      })
+    })
+
+    describe('watch', () => {
+      async function watching(files: Record<string, string> = { 'cuts.txt': 'a.mp4 1 2\n' }) {
+        const harness = await make(files)
+        const seen: ChangeKind[] = []
+        const stop = harness.store.watch((kind) => seen.push(kind), 50)
+        await harness.tick() // the first poll may set the baseline; nothing has changed yet
+        expect(seen).toEqual([])
+        return { ...harness, seen, stop }
+      }
+
+      it('reports a change made by someone else', async () => {
+        const { externalWrite, tick, seen } = await watching()
+        await externalWrite('cuts.txt', 'b.mp4 1 2\n')
+        await tick()
+        expect(seen).toEqual(['cuts'])
+      })
+
+      it('reports a file that appears, such as summary.json after summarize.py runs', async () => {
+        const { externalWrite, tick, seen } = await watching()
+        await externalWrite('summary.json', SUMMARY)
+        await externalWrite('reel.mp4', 'render')
+        await tick()
+        expect([...seen].sort()).toEqual(['render', 'summary'])
+      })
+
+      it('does not report the store\'s own writes', async () => {
+        const { store, tick, seen } = await watching()
+        await store.writeCuts('c.mp4 1 2\n')
+        await store.writeSettings(DEFAULT_SETTINGS)
+        await tick()
+        expect(seen).toEqual([])
+      })
+
+      it('still reports someone else\'s change after the store wrote', async () => {
+        const { store, externalWrite, tick, seen } = await watching()
+        await store.writeCuts('c.mp4 1 2\n')
+        await tick()
+        await externalWrite('cuts.txt', 'd.mp4 1 2\n')
+        await tick()
+        expect(seen).toEqual(['cuts'])
+      })
+
+      it('stops reporting after the stop function is called', async () => {
+        const { externalWrite, tick, seen, stop } = await watching()
+        stop()
+        await externalWrite('cuts.txt', 'e.mp4 1 2\n')
+        await tick()
+        expect(seen).toEqual([])
+      })
+    })
+  })
+}

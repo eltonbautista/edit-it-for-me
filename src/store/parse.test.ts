@@ -1,0 +1,43 @@
+import { DEFAULT_SETTINGS } from '../core/types'
+import { parseSettings, parseSummary } from './parse'
+
+describe('parseSummary', () => {
+  const clip = {
+    file: 'a.mp4', duration: 6, width: 320, height: 240, hdr: false, hasAudio: true, scenes: [3], transcript: [],
+  }
+  it('reads a valid summary', () => {
+    const summary = parseSummary(JSON.stringify({ version: 1, clips: [clip] }))
+    expect(summary.clips[0].file).toBe('a.mp4')
+  })
+  it.each([
+    ['broken JSON', '{"version": 1, "clips": ['],
+    ['not an object', '[]'],
+    ['an unknown version', JSON.stringify({ version: 2, clips: [] })],
+    ['clips that are not a list', JSON.stringify({ version: 1, clips: {} })],
+    ['a clip without a file name', JSON.stringify({ version: 1, clips: [{ duration: 1 }] })],
+  ])('throws for %s', (_name, text) => {
+    expect(() => parseSummary(text)).toThrow(/summary\.json/)
+  })
+})
+
+describe('parseSettings', () => {
+  it('fills missing settings from the defaults', () => {
+    expect(parseSettings('{"fit":"blur","maxLength":60}')).toEqual({ ...DEFAULT_SETTINGS, fit: 'blur', maxLength: 60 })
+  })
+  it('accepts null for music and maxLength', () => {
+    expect(parseSettings('{"music":null,"maxLength":null}')).toEqual(DEFAULT_SETTINGS)
+  })
+  it('ignores keys it does not know', () => {
+    expect(parseSettings('{"somethingElse":1}')).toEqual(DEFAULT_SETTINGS)
+  })
+  it.each([
+    ['broken JSON', '{"fit":'],
+    ['not an object', '"blur"'],
+    ['an unknown fit', '{"fit":"stretch"}'],
+    ['a number given as text', '{"maxLength":"60"}'],
+    ['a boolean given as a number', '{"duck":1}'],
+    ['a non-finite number', '{"silenceDb":null}'],
+  ])('throws for %s', (_name, text) => {
+    expect(() => parseSettings(text)).toThrow(/reel\.settings\.json/)
+  })
+})
