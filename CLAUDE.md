@@ -1,0 +1,40 @@
+# Edit It For Me
+
+A local React + TypeScript web app (Vite) in the "B · Storyboard" layout. It is the human's window onto a
+Claude-driven reel editing loop: `summarize.py` writes a clip summary, Claude picks moments and writes
+`cuts.txt`, `reel_maker.py` renders, the user gives feedback. The app shows and edits `cuts.txt`, the summary
+and the latest render in a project folder. It never renders and never calls an LLM.
+
+Design: `docs/superpowers/specs/2026-12-08-edit-it-for-me-design.md`
+Plan: `docs/superpowers/plans/2026-12-08-edit-it-for-me.md`
+Mockup (option B was chosen): `assets/reel-studio-3-directions.html`
+Scripts: `assets/script/reel_maker.py` (do not modify), `assets/script/summarize.py`
+
+## Commands
+
+- `npm run dev` start the app (use a Chromium browser)
+- `npm test` run Vitest once (`npx vitest run path/to/file.test.ts` for one file)
+- `npm run build` typecheck (`tsc -b`) and build
+- `python -m pytest assets/script/tests -v` test `summarize.py`
+
+## Constraints
+
+- React + Vite + TypeScript with `"strict": true`; Chromium-based browsers only (File System Access API).
+- `reel_maker.py` is NOT modified. `cuts.txt` format is its contract: `filename start end` per line; times are
+  seconds, `mm:ss` or `hh:mm:ss`; `end` allowed; `#` lines are comments; filenames may contain spaces.
+- No network calls, no LLM/API calls, no API keys anywhere in the app. Videos never leave the user's machine.
+- `ProjectStore` (`src/store/`) is the only code that touches the file system.
+- Project folder files: `cuts.txt`, `summary.txt`, `summary.json`, `reel.settings.json`, `reel.mp4`.
+- tsconfig has `erasableSyntaxOnly` and `verbatimModuleSyntax`: no enums, namespaces or constructor parameter
+  properties (declare fields explicitly); use `import type` for type-only imports.
+
+## Working with Elton
+
+Elton is learning React + TypeScript and knows Vue 3 well.
+
+- Explain React concepts by comparing them to the Vue 3 equivalent (e.g. `useState` vs `ref`, `useEffect`
+  cleanup vs `onUnmounted`, controlled inputs vs `v-model`, custom hooks vs composables).
+- Before big changes, give the plan in 3-5 bullets.
+- Leave the interesting logic for Elton to write: the timeline / cut operations (`src/core/cutOps.ts`), storage
+  (`src/store/FsAccessStore.ts`) and the `cuts.txt` parser (`src/core/cutsFile.ts`). Write typed stubs that throw
+  `TODO(human)` plus complete tests, then stop and hand over.

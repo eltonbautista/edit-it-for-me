@@ -1,0 +1,703 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Reel Studio · 3 design directions</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..700&family=Figtree:wght@400..700&family=Bricolage+Grotesque:opsz,wght@12..96,400..800&display=swap" rel="stylesheet">
+<style>
+/* ============================================================
+   Comparison page shell
+   ============================================================ */
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; scroll-padding-top: 72px; }
+body { margin: 0; font: 14px/1.45 'Figtree', system-ui, sans-serif; background: #e9eaec; color: #16181b; }
+svg.i { width: 16px; height: 16px; flex: none; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+button { font: inherit; }
+
+.cmp-bar { position: sticky; top: 0; z-index: 50; height: 60px; display: flex; align-items: center; gap: 10px; padding: 0 24px; background: rgb(233 234 236 / 0.92); backdrop-filter: blur(8px); border-bottom: 1px solid #d3d6da; }
+.cmp-bar h1 { font-size: 15px; margin: 0 12px 0 0; font-weight: 700; }
+.cmp-nav { display: flex; gap: 4px; }
+.cmp-nav a { text-decoration: none; color: #3d434a; font-weight: 600; font-size: 13px; padding: 7px 12px; border-radius: 8px; }
+.cmp-nav a:hover { background: #dadde1; }
+.cmp-nav a.on { background: #16181b; color: #fff; }
+.cmp-choice { margin-left: auto; font-size: 13px; color: #3d434a; display: flex; align-items: center; gap: 8px; }
+.cmp-choice b { color: #16181b; }
+
+.cmp-section { padding: 40px 24px 56px; max-width: 1360px; margin: 0 auto; }
+.cmp-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 24px; align-items: end; margin-bottom: 18px; }
+.cmp-head h2 { margin: 0; font-size: 26px; letter-spacing: -0.02em; }
+.cmp-head p { margin: 4px 0 0; color: #474e56; max-width: 70ch; }
+.cmp-traits { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.cmp-traits span { font-size: 12px; font-weight: 600; padding: 4px 9px; border-radius: 99px; background: #dadde1; color: #343a40; }
+.cmp-pick { height: 40px; padding: 0 16px; border-radius: 10px; border: 1.5px solid #16181b; background: transparent; font-weight: 700; cursor: pointer; display: inline-flex; align-items: center; gap: 8px; }
+.cmp-pick:hover { background: #16181b; color: #fff; }
+.cmp-pick[aria-pressed="true"] { background: #16181b; color: #fff; }
+
+/* Frame: a fixed 1280x800 app window, scaled to fit */
+.cmp-frame { position: relative; width: 100%; aspect-ratio: 1280 / 800; border-radius: 14px; overflow: hidden; box-shadow: 0 2px 4px rgb(0 0 0 / 0.08), 0 20px 50px rgb(0 0 0 / 0.16); background: #000; }
+.cmp-frame.chosen { outline: 3px solid #16181b; outline-offset: 4px; }
+.cmp-frame > .app { position: absolute; top: 0; left: 0; width: 1280px; height: 800px; transform-origin: 0 0; }
+.cmp-notes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 16px; margin-top: 18px; font-size: 13px; color: #3d434a; }
+.cmp-notes h3 { font-size: 12px; margin: 0 0 4px; color: #16181b; }
+.cmp-notes p { margin: 0; }
+.cmp-foot { text-align: center; font-size: 12px; color: #5b636b; padding: 8px 24px 40px; }
+
+/* Placeholder footage (flat colour scenes, stand-ins for real thumbnails) */
+.sc-sea    { background: linear-gradient(#9fc6d9 0 52%, #3f7f98 52% 74%, #d8c39a 74%); }
+.sc-street { background: linear-gradient(#2a2f45 0 40%, #f0a23a 40% 46%, #3b3433 46% 70%, #1f1d1c 70%); }
+.sc-temple { background: linear-gradient(#e9c98f 0 35%, #b0503a 35% 62%, #6f6a5f 62%); }
+.sc-market { background: linear-gradient(#15161c 0 30%, #d43f2f 30% 44%, #f2c230 44% 54%, #2b2a28 54%); }
+.sc-rice   { background: linear-gradient(#c9dbe2 0 38%, #7fa34a 38% 70%, #55752f 70%); }
+.sc-cafe   { background: linear-gradient(#5b4636 0 45%, #c9a27b 45% 66%, #e9e1d6 66%); }
+.sc-boat   { background: linear-gradient(#f3c7a1 0 48%, #4f7c8c 48% 80%, #2f4a53 80%); }
+.sc-night  { background: linear-gradient(#0f1424 0 58%, #34405f 58% 62%, #111 62%); }
+.sc-face   { background: radial-gradient(circle at 50% 42%, #c7906b 0 18%, transparent 19%), linear-gradient(#9fb2a6 0 70%, #3d4a44 70%); }
+
+/* ============================================================
+   A · NIGHT DESK  (dark studio, command-first)
+   ============================================================ */
+.A { --bg: #0d0f12; --p1: #14171c; --p2: #1b1f26; --p3: #252a33; --ln: #2a3039; --tx: #eef1f5; --t2: #9aa3af; --t3: #6f7885; --ac: #4c7dff; --ac2: #8fb0ff; --ok: #3ecf8e; --wr: #f5b544;
+  background: var(--bg); color: var(--tx); font-family: 'Figtree', sans-serif; display: grid; grid-template-columns: 232px 1fr 300px; grid-template-rows: 52px 1fr 232px; }
+.A .top { grid-column: 1 / -1; display: flex; align-items: center; gap: 12px; padding: 0 14px; border-bottom: 1px solid var(--ln); }
+.A .logo { display: flex; align-items: center; gap: 8px; font-weight: 700; }
+.A .logo i { width: 20px; height: 20px; border-radius: 6px; background: var(--ac); display: block; }
+.A .crumb { color: var(--t2); font-size: 13px; display: flex; gap: 6px; align-items: center; }
+.A .crumb b { color: var(--tx); font-weight: 600; }
+.A .cmd { margin-left: 24px; width: 340px; height: 32px; border-radius: 8px; background: var(--p2); border: 1px solid var(--ln); color: var(--t3); display: flex; align-items: center; gap: 8px; padding: 0 10px; font-size: 13px; }
+.A .cmd kbd { margin-left: auto; font: 600 11px 'Figtree', system-ui, sans-serif; padding: 1px 6px; border-radius: 4px; background: var(--p3); color: var(--t2); }
+.A .sp { flex: 1; }
+.A .btn { height: 32px; padding: 0 12px; border-radius: 8px; border: 1px solid var(--ln); background: var(--p2); color: var(--tx); font-weight: 600; font-size: 13px; display: inline-flex; align-items: center; gap: 6px; }
+.A .btn.pri { background: var(--ac); border-color: var(--ac); }
+.A .btn.ic { width: 32px; padding: 0; justify-content: center; background: transparent; border-color: transparent; color: var(--t2); }
+.A .saved { font-size: 12px; color: var(--t2); display: flex; align-items: center; gap: 6px; }
+.A .saved::before { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--ok); }
+
+.A .side { border-right: 1px solid var(--ln); background: var(--p1); padding: 12px 10px; display: flex; flex-direction: column; gap: 4px; overflow: hidden; }
+.A .sh { display: flex; align-items: center; justify-content: space-between; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--t3); padding: 6px 6px; }
+.A .proj { display: flex; align-items: center; gap: 10px; padding: 7px 6px; border-radius: 8px; font-size: 13px; color: var(--t2); }
+.A .proj .th { width: 36px; height: 24px; border-radius: 4px; flex: none; }
+.A .proj .nm { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.A .proj small { font-size: 11px; color: var(--t3); }
+.A .proj.on { background: var(--p3); color: var(--tx); }
+.A .proj.new { color: var(--ac2); font-weight: 600; }
+.A .assets { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 4px 6px; }
+.A .asset { position: relative; aspect-ratio: 16/10; border-radius: 6px; overflow: hidden; }
+.A .asset span { position: absolute; left: 4px; bottom: 3px; font-size: 10px; font-weight: 600; color: #fff; text-shadow: 0 1px 2px #000; }
+.A .asset.used::after { content: ''; position: absolute; inset: 0; border: 2px solid var(--ac); border-radius: 6px; }
+.A .asset.up { background: var(--p2); border: 1px dashed var(--ln); display: grid; place-items: center; color: var(--t3); font-size: 11px; text-align: center; }
+.A .bar { height: 3px; background: var(--p3); border-radius: 2px; margin: 4px 0; overflow: hidden; }
+.A .bar i { display: block; height: 100%; width: 58%; background: var(--ac); }
+
+.A .stage { display: grid; grid-template-rows: 1fr auto; place-items: center; padding: 16px; gap: 10px; }
+.A .viewer { position: relative; height: 380px; aspect-ratio: 16/9; border-radius: 6px; overflow: hidden; }
+.A .viewer .vid { position: absolute; inset: 0; }
+.A .safe { position: absolute; top: 0; bottom: 0; left: 50%; width: 31.6%; transform: translateX(-50%); box-shadow: 0 0 0 999px rgb(0 0 0 / 0.6); outline: 1px solid rgb(255 255 255 / .55); }
+.A .tag { position: absolute; top: 10px; left: 10px; font-size: 11px; font-weight: 600; padding: 3px 8px; border-radius: 6px; background: rgb(0 0 0 / .55); }
+.A .tp { display: flex; align-items: center; gap: 10px; width: 676px; }
+.A .tc { font: 600 13px 'Figtree', system-ui, sans-serif; font-variant-numeric: tabular-nums; }
+.A .tc span { color: var(--t3); }
+.A .play { width: 36px; height: 36px; border-radius: 50%; background: var(--tx); color: var(--bg); display: grid; place-items: center; }
+.A .play svg { fill: currentColor; stroke: none; }
+.A .mark { font-size: 12px; color: var(--t2); display: flex; gap: 10px; }
+.A .mark b { color: var(--tx); font-variant-numeric: tabular-nums; }
+
+.A .insp { border-left: 1px solid var(--ln); background: var(--p1); padding: 14px; display: flex; flex-direction: column; gap: 14px; overflow: hidden; }
+.A .tabs { display: flex; gap: 4px; background: var(--p2); padding: 3px; border-radius: 8px; }
+.A .tabs span { flex: 1; text-align: center; font-size: 12px; font-weight: 600; padding: 6px; border-radius: 6px; color: var(--t2); }
+.A .tabs span.on { background: var(--p3); color: var(--tx); }
+.A .lbl { font-size: 12px; color: var(--t2); margin-bottom: 6px; }
+.A .row { display: flex; align-items: center; justify-content: space-between; font-size: 13px; }
+.A .seg2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+.A .seg2 span { text-align: center; padding: 8px; border-radius: 8px; border: 1px solid var(--ln); font-size: 12px; font-weight: 600; color: var(--t2); }
+.A .seg2 span.on { border-color: var(--ac); color: var(--tx); background: rgb(76 125 255 / .12); }
+.A .tog { width: 30px; height: 17px; border-radius: 9px; background: var(--p3); position: relative; }
+.A .tog::after { content: ''; position: absolute; top: 2px; left: 2px; width: 13px; height: 13px; border-radius: 50%; background: var(--t2); }
+.A .tog.on { background: var(--ac); }
+.A .tog.on::after { left: 15px; background: #fff; }
+.A .rng { height: 4px; border-radius: 2px; background: var(--p3); position: relative; margin: 8px 0 2px; }
+.A .rng i { position: absolute; left: 0; top: 0; bottom: 0; border-radius: 2px; background: var(--ac); }
+.A .rng i::after { content: ''; position: absolute; right: -6px; top: -4px; width: 12px; height: 12px; border-radius: 50%; background: #fff; }
+.A .hint { font-size: 12px; color: var(--t3); }
+
+.A .tl { grid-column: 1 / -1; border-top: 1px solid var(--ln); background: var(--p1); display: grid; grid-template-rows: 40px 22px 1fr; }
+.A .tlbar { display: flex; align-items: center; gap: 8px; padding: 0 14px; font-size: 12px; color: var(--t2); }
+.A .tlbar b { color: var(--tx); }
+.A .inp { height: 26px; width: 74px; border-radius: 6px; background: var(--p2); border: 1px solid var(--ln); color: var(--tx); font: 600 12px 'Figtree', system-ui, sans-serif; display: flex; align-items: center; padding: 0 8px; font-variant-numeric: tabular-nums; }
+.A .ruler { position: relative; margin: 0 14px; border-bottom: 1px solid var(--ln); font-size: 10px; color: var(--t3); }
+.A .ruler span { position: absolute; top: 4px; }
+.A .lanes { position: relative; padding: 8px 14px; display: flex; flex-direction: column; gap: 6px; }
+.A .lane { display: flex; gap: 3px; height: 64px; }
+.A .clip { position: relative; border-radius: 6px; overflow: hidden; flex: none; }
+.A .clip .lb { position: absolute; left: 0; right: 0; bottom: 0; padding: 3px 6px; font-size: 11px; font-weight: 600; background: linear-gradient(transparent, rgb(0 0 0 / .7)); display: flex; justify-content: space-between; }
+.A .clip.sel { outline: 2px solid var(--ac); outline-offset: 1px; }
+.A .clip.sel::before, .A .clip.sel::after { content: ''; position: absolute; top: 0; bottom: 0; width: 6px; background: var(--ac); z-index: 1; }
+.A .clip.sel::before { left: 0; } .A .clip.sel::after { right: 0; }
+.A .aud { height: 26px; border-radius: 6px; background: rgb(62 207 142 / .16); border: 1px solid rgb(62 207 142 / .35); color: var(--ok); font-size: 11px; font-weight: 600; display: flex; align-items: center; padding: 0 8px; gap: 6px; width: 760px; }
+.A .ph { position: absolute; top: 0; bottom: 6px; width: 2px; background: #fff; }
+.A .cap { position: absolute; top: 0; bottom: 6px; border-left: 2px dashed var(--wr); }
+.A .cap span { position: absolute; left: 5px; top: 2px; font-size: 10px; font-weight: 700; color: var(--wr); white-space: nowrap; }
+.A .warn { display: inline-flex; align-items: center; gap: 5px; color: var(--wr); font-weight: 600; }
+
+/* ============================================================
+   B · STORYBOARD  (light, list-first, editorial)
+   ============================================================ */
+.B { --bg: #f6f5f2; --pn: #ffffff; --ln: #e3e0da; --tx: #1c1b19; --t2: #5b5852; --t3: #7c786f; --ac: #e8552d; --acs: #fde6de; --ink: #1c1b19; --ok: #2f7d4f;
+  background: var(--bg); color: var(--tx); font-family: 'Bricolage Grotesque', sans-serif; display: grid; grid-template-columns: 76px 268px 1fr; grid-template-rows: 1fr; }
+.B .rail { background: var(--ink); display: flex; flex-direction: column; align-items: center; padding: 16px 0; gap: 10px; }
+.B .rail .lg { width: 36px; height: 36px; border-radius: 10px; background: var(--ac); color: #fff; display: grid; place-items: center; font-weight: 800; font-size: 18px; margin-bottom: 10px; }
+.B .rail a { width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; color: #a8a49b; }
+.B .rail a.on { background: #34322e; color: #fff; }
+.B .rail .av { margin-top: auto; width: 34px; height: 34px; border-radius: 50%; background: #5b6b4e; color: #fff; display: grid; place-items: center; font-weight: 700; font-size: 13px; }
+.B .list { border-right: 1px solid var(--ln); padding: 22px 16px; display: flex; flex-direction: column; gap: 12px; overflow: hidden; }
+.B .list h2 { font-size: 22px; font-weight: 750; letter-spacing: -0.02em; margin: 0; display: flex; justify-content: space-between; align-items: center; }
+.B .new { width: 32px; height: 32px; border-radius: 9px; background: var(--ac); color: #fff; display: grid; place-items: center; }
+.B .search { height: 36px; border-radius: 10px; background: var(--pn); border: 1px solid var(--ln); display: flex; align-items: center; gap: 8px; padding: 0 10px; color: var(--t3); font-size: 13px; font-family: 'Figtree', system-ui, sans-serif; }
+.B .filters { display: flex; gap: 6px; font: 600 12px 'Figtree', system-ui, sans-serif; }
+.B .filters span { padding: 5px 10px; border-radius: 99px; border: 1px solid var(--ln); color: var(--t2); }
+.B .filters span.on { background: var(--ink); color: #fff; border-color: var(--ink); }
+.B .pcard { background: var(--pn); border: 1px solid var(--ln); border-radius: 14px; padding: 10px; display: flex; flex-direction: column; gap: 8px; }
+.B .pcard.on { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+.B .mos { display: grid; grid-template-columns: 2fr 1fr 1fr; gap: 3px; height: 62px; border-radius: 8px; overflow: hidden; }
+.B .pcard h3 { margin: 0; font-size: 15px; font-weight: 700; }
+.B .pmeta { font: 12px 'Figtree', system-ui, sans-serif; color: var(--t2); display: flex; justify-content: space-between; }
+.B .pill { font: 700 11px 'Figtree', system-ui, sans-serif; padding: 2px 8px; border-radius: 99px; }
+.B .pill.ok { background: #dcefe3; color: var(--ok); }
+.B .pill.dr { background: #ece9e3; color: var(--t2); }
+.B .pill.wr { background: var(--acs); color: #b23b18; }
+
+.B .main { display: grid; grid-template-columns: 1fr 312px; grid-template-rows: 72px 1fr; overflow: hidden; }
+.B .mh { grid-column: 1 / -1; display: flex; align-items: center; gap: 14px; padding: 0 24px; border-bottom: 1px solid var(--ln); }
+.B .mh h1 { margin: 0; font-size: 24px; font-weight: 750; letter-spacing: -0.02em; }
+.B .mh .sv { font: 12px 'Figtree', system-ui, sans-serif; color: var(--t3); }
+.B .sp { flex: 1; }
+.B .btn { height: 38px; padding: 0 16px; border-radius: 11px; border: 1px solid var(--ln); background: var(--pn); color: var(--tx); font: 600 13px 'Figtree', system-ui, sans-serif; display: inline-flex; align-items: center; gap: 7px; }
+.B .btn.pri { background: var(--ink); color: #fff; border-color: var(--ink); }
+.B .board { padding: 18px 24px; display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
+.B .bh { display: flex; align-items: baseline; gap: 10px; }
+.B .bh h2 { margin: 0; font-size: 17px; font-weight: 700; }
+.B .bh span { font: 13px 'Figtree', system-ui, sans-serif; color: var(--t2); }
+.B .len { margin-left: auto; display: flex; align-items: center; gap: 8px; font: 600 12px 'Figtree', system-ui, sans-serif; color: var(--t2); }
+.B .len .m { width: 140px; height: 8px; border-radius: 4px; background: #e8e5df; overflow: hidden; display: flex; }
+.B .len .m i { display: block; height: 100%; }
+.B .shot { display: grid; grid-template-columns: 22px 118px 1fr 210px 32px; gap: 14px; align-items: center; background: var(--pn); border: 1px solid var(--ln); border-radius: 14px; padding: 8px 12px 8px 8px; }
+.B .shot.sel { border-color: var(--ac); box-shadow: 0 0 0 3px var(--acs); }
+.B .grip { color: #b7b2a8; display: grid; place-items: center; }
+.B .sth { height: 66px; border-radius: 9px; position: relative; overflow: hidden; }
+.B .sth b { position: absolute; left: 6px; top: 6px; width: 22px; height: 22px; border-radius: 6px; background: #fff; color: var(--ink); font: 700 12px 'Figtree', system-ui, sans-serif; display: grid; place-items: center; }
+.B .sinfo h4 { margin: 0 0 2px; font-size: 14px; font-weight: 650; }
+.B .sinfo p { margin: 0; font: 12px 'Figtree', system-ui, sans-serif; color: var(--t2); }
+.B .mini { margin-top: 8px; height: 6px; border-radius: 3px; background: #ece9e3; position: relative; }
+.B .mini i { position: absolute; top: 0; bottom: 0; border-radius: 3px; background: var(--ac); }
+.B .times { display: flex; gap: 6px; align-items: center; font: 12px 'Figtree', system-ui, sans-serif; color: var(--t3); }
+.B .tbox { height: 32px; border-radius: 9px; border: 1px solid var(--ln); background: var(--bg); padding: 0 9px; display: flex; flex-direction: column; justify-content: center; font: 600 13px 'Figtree', system-ui, sans-serif; color: var(--tx); font-variant-numeric: tabular-nums; }
+.B .tbox small { font-size: 9px; font-weight: 700; letter-spacing: 0.06em; color: var(--t3); text-transform: uppercase; line-height: 1; }
+.B .dur { font: 700 13px 'Figtree', system-ui, sans-serif; color: var(--tx); width: 38px; text-align: right; }
+.B .more { color: var(--t3); display: grid; place-items: center; }
+.B .addshot { border: 1.5px dashed #cfcac1; border-radius: 14px; padding: 12px; text-align: center; font: 600 13px 'Figtree', system-ui, sans-serif; color: var(--t2); }
+.B .aside { border-left: 1px solid var(--ln); padding: 16px; display: flex; flex-direction: column; gap: 12px; overflow: hidden; }
+.B .prev { border-radius: 14px; overflow: hidden; background: #111; position: relative; height: 300px; display: grid; place-items: center; }
+.B .phone { width: 160px; height: 284px; border-radius: 14px; overflow: hidden; position: relative; }
+.B .phone .v { position: absolute; inset: 0; }
+.B .phone .cap { position: absolute; left: 10px; right: 10px; bottom: 34px; text-align: center; color: #fff; font: 700 12px 'Figtree', system-ui, sans-serif; text-shadow: 0 1px 3px #000; }
+.B .pctl { position: absolute; bottom: 8px; left: 8px; right: 8px; display: flex; align-items: center; gap: 8px; color: #fff; font: 600 11px 'Figtree', system-ui, sans-serif; }
+.B .pctl .t { flex: 1; height: 3px; background: rgb(255 255 255 / .3); border-radius: 2px; position: relative; }
+.B .pctl .t i { position: absolute; left: 0; top: 0; bottom: 0; width: 34%; background: #fff; border-radius: 2px; }
+.B .ah { font-size: 14px; font-weight: 700; display: flex; justify-content: space-between; align-items: center; }
+.B .ah span { font: 600 12px 'Figtree', system-ui, sans-serif; color: var(--ac); }
+.B .media { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.B .media div { aspect-ratio: 1; border-radius: 8px; position: relative; overflow: hidden; }
+.B .media div small { position: absolute; right: 4px; bottom: 3px; font: 700 10px 'Figtree', system-ui, sans-serif; color: #fff; text-shadow: 0 1px 2px #000; }
+.B .media .up { background: var(--pn); border: 1.5px dashed #cfcac1; display: grid; place-items: center; color: var(--t3); }
+.B .media .loading { background: #ece9e3; }
+.B .media .loading::after { content: ''; position: absolute; left: 8px; right: 8px; bottom: 10px; height: 4px; border-radius: 2px; background: linear-gradient(90deg, var(--ink) 0 45%, #d8d4cc 45%); }
+.B .opts { background: var(--pn); border: 1px solid var(--ln); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 9px; font: 13px 'Figtree', system-ui, sans-serif; }
+.B .opt { display: flex; justify-content: space-between; align-items: center; }
+.B .opt b { font-weight: 600; }
+.B .opt span { color: var(--t2); }
+.B .sw { width: 32px; height: 18px; border-radius: 9px; background: #d8d4cc; position: relative; }
+.B .sw::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: #fff; }
+.B .sw.on { background: var(--ink); }
+.B .sw.on::after { left: 16px; }
+
+/* ============================================================
+   C · VERTICAL FIRST  (phone at the centre, bold colour)
+   ============================================================ */
+.C { --bg: #1d2a24; --p1: #243229; --p2: #2d3d33; --ln: #3a4c41; --tx: #f2f5ee; --t2: #b4c2b5; --t3: #8a9a8d; --ac: #c6f24e; --acx: #1d2a24; --hot: #ff7a59;
+  background: var(--bg); color: var(--tx); font-family: 'Archivo', sans-serif; display: grid; grid-template-rows: 56px 1fr 150px; }
+.C .top { display: flex; align-items: center; gap: 4px; padding: 0 16px; background: #17211c; }
+.C .lg { font-weight: 800; font-stretch: 110%; font-size: 16px; margin-right: 18px; display: flex; align-items: center; gap: 8px; }
+.C .lg i { width: 18px; height: 28px; border-radius: 4px; border: 2.5px solid var(--ac); display: block; }
+.C .ptab { height: 36px; padding: 0 12px; display: flex; align-items: center; gap: 8px; border-radius: 9px; font-size: 13px; font-weight: 600; color: var(--t2); }
+.C .ptab .d { width: 7px; height: 7px; border-radius: 50%; background: var(--t3); }
+.C .ptab.on { background: var(--p2); color: var(--tx); }
+.C .ptab.on .d { background: var(--ac); }
+.C .ptab.add { color: var(--ac); }
+.C .ptab .x { color: var(--t3); }
+.C .sp { flex: 1; }
+.C .btn { height: 34px; padding: 0 14px; border-radius: 9px; background: var(--p2); color: var(--tx); font: 600 13px 'Archivo', system-ui, sans-serif; display: inline-flex; align-items: center; gap: 7px; border: 0; }
+.C .btn.pri { background: var(--ac); color: var(--acx); }
+.C .ws { display: grid; grid-template-columns: 300px 1fr 300px; min-height: 0; }
+.C .bin { padding: 16px; display: flex; flex-direction: column; gap: 10px; overflow: hidden; }
+.C .hd { font-size: 12px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; color: var(--t3); display: flex; justify-content: space-between; align-items: center; }
+.C .hd span { color: var(--ac); letter-spacing: 0; text-transform: none; font-size: 12px; }
+.C .drop { border: 2px dashed var(--ln); border-radius: 14px; padding: 14px; display: flex; align-items: center; gap: 12px; font-size: 13px; color: var(--t2); }
+.C .drop b { color: var(--tx); display: block; }
+.C .drop .ic { width: 38px; height: 38px; border-radius: 10px; background: var(--ac); color: var(--acx); display: grid; place-items: center; flex: none; }
+.C .src { display: grid; grid-template-columns: 74px 1fr; gap: 10px; align-items: center; padding: 6px; border-radius: 12px; }
+.C .src.on { background: var(--p2); }
+.C .src .th { height: 44px; border-radius: 8px; position: relative; overflow: hidden; }
+.C .src .th small { position: absolute; right: 4px; bottom: 2px; font-size: 10px; font-weight: 700; color: #fff; text-shadow: 0 1px 2px #000; }
+.C .src h4 { margin: 0; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.C .src p { margin: 2px 0 0; font-size: 11px; color: var(--t3); display: flex; gap: 6px; }
+.C .src p b { color: var(--ac); font-weight: 600; }
+.C .src p .w { color: var(--hot); font-weight: 600; }
+
+.C .center { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; padding: 14px 0; }
+.C .landscape { justify-self: end; margin-right: 22px; width: 220px; display: flex; flex-direction: column; gap: 8px; }
+.C .landscape .v { height: 124px; border-radius: 10px; position: relative; overflow: hidden; }
+.C .landscape .v .win { position: absolute; top: 0; bottom: 0; left: 36%; width: 32%; border: 2px solid var(--ac); box-shadow: 0 0 0 999px rgb(0 0 0 / .5); border-radius: 3px; }
+.C .landscape p { margin: 0; font-size: 12px; color: var(--t2); }
+.C .landscape p b { color: var(--tx); }
+.C .nudge { display: flex; gap: 6px; }
+.C .nudge span { flex: 1; text-align: center; font-size: 11px; font-weight: 700; padding: 6px 0; border-radius: 8px; background: var(--p2); color: var(--t2); }
+.C .nudge span.on { background: var(--ac); color: var(--acx); }
+.C .phone { width: 252px; height: 448px; border-radius: 30px; padding: 8px; background: #0b0f0d; box-shadow: 0 30px 60px rgb(0 0 0 / .45), 0 0 0 1px #3d4b42; }
+.C .screen { position: relative; width: 100%; height: 100%; border-radius: 23px; overflow: hidden; }
+.C .screen .v { position: absolute; inset: 0; background-size: 300% 100%; background-position: 46% 0; }
+.C .screen .ui { position: absolute; inset: 0; display: flex; flex-direction: column; justify-content: space-between; padding: 14px; }
+.C .chip { align-self: flex-start; font-size: 11px; font-weight: 700; padding: 4px 9px; border-radius: 99px; background: rgb(0 0 0 / .55); }
+.C .safe { position: absolute; right: 8px; top: 70px; bottom: 110px; width: 40px; border: 1px dashed rgb(255 255 255 / .45); border-radius: 6px; }
+.C .safe::after { content: 'UI'; position: absolute; top: 4px; left: 0; right: 0; text-align: center; font-size: 9px; font-weight: 700; color: rgb(255 255 255 / .6); }
+.C .pbar { display: flex; gap: 3px; }
+.C .pbar i { flex: 1; height: 3px; border-radius: 2px; background: rgb(255 255 255 / .35); }
+.C .pbar i.d { background: #fff; }
+.C .pbar i.n { background: linear-gradient(90deg, #fff 40%, rgb(255 255 255 / .35) 40%); }
+.C .pctl { display: flex; align-items: center; justify-content: center; gap: 16px; }
+.C .pctl .pl { width: 44px; height: 44px; border-radius: 50%; background: rgb(255 255 255 / .92); color: #111; display: grid; place-items: center; }
+.C .pctl .pl svg { fill: currentColor; stroke: none; }
+.C .read { justify-self: start; margin-left: 22px; display: flex; flex-direction: column; gap: 14px; }
+.C .big { font-size: 46px; font-weight: 800; font-stretch: 75%; line-height: 1; letter-spacing: -0.01em; font-variant-numeric: tabular-nums; }
+.C .big small { font-size: 16px; color: var(--t3); font-weight: 600; font-stretch: 100%; }
+.C .read p { margin: 0; font-size: 12px; color: var(--t2); }
+.C .read .ok { color: var(--ac); font-weight: 700; }
+.C .kb { font-size: 12px; color: var(--t2); display: flex; flex-direction: column; gap: 5px; }
+.C .kb kbd { display: inline-block; min-width: 22px; text-align: center; padding: 1px 5px; margin-right: 6px; border-radius: 5px; background: var(--p2); border-bottom: 2px solid #17211c; color: var(--tx); font: 700 11px 'Archivo', system-ui, sans-serif; }
+
+.C .set { padding: 16px; display: flex; flex-direction: column; gap: 12px; overflow: hidden; background: var(--p1); border-radius: 18px 0 0 0; }
+.C .card { background: var(--p2); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.C .card h5 { margin: 0; font-size: 13px; font-weight: 700; display: flex; justify-content: space-between; align-items: center; }
+.C .opts2 { display: flex; gap: 6px; }
+.C .opts2 span { flex: 1; text-align: center; font-size: 12px; font-weight: 700; padding: 8px 0; border-radius: 9px; background: var(--p1); color: var(--t2); }
+.C .opts2 span.on { background: var(--tx); color: var(--acx); }
+.C .t2 { width: 32px; height: 18px; border-radius: 9px; background: var(--ln); position: relative; }
+.C .t2::after { content: ''; position: absolute; top: 2px; left: 2px; width: 14px; height: 14px; border-radius: 50%; background: var(--t2); }
+.C .t2.on { background: var(--ac); }
+.C .t2.on::after { left: 16px; background: var(--acx); }
+.C .ln2 { display: flex; justify-content: space-between; font-size: 12px; color: var(--t2); }
+.C .ln2 b { color: var(--tx); }
+.C .exp { margin-top: auto; display: flex; flex-direction: column; gap: 8px; }
+.C .exp .btn { justify-content: center; height: 40px; }
+
+.C .tray { background: #17211c; display: grid; grid-template-columns: 170px 1fr; align-items: center; }
+.C .tinfo { padding: 0 16px; display: flex; flex-direction: column; gap: 6px; }
+.C .tinfo b { font-size: 14px; }
+.C .tinfo span { font-size: 12px; color: var(--t3); }
+.C .cuts { display: flex; gap: 10px; align-items: flex-end; padding-right: 16px; }
+.C .cut { position: relative; width: 62px; flex: none; display: flex; flex-direction: column; gap: 5px; }
+.C .cut .p { height: 100px; border-radius: 9px; background-size: 300% 100%; background-position: 50% 0; position: relative; }
+.C .cut .n { position: absolute; top: 5px; left: 5px; width: 18px; height: 18px; border-radius: 5px; background: rgb(0 0 0 / .55); font-size: 10px; font-weight: 800; display: grid; place-items: center; }
+.C .cut small { font-size: 11px; font-weight: 700; color: var(--t2); text-align: center; font-variant-numeric: tabular-nums; }
+.C .cut.sel .p { outline: 3px solid var(--ac); outline-offset: 2px; }
+.C .cut.sel small { color: var(--ac); }
+.C .cut.over .p { opacity: .4; }
+.C .cut.over small { color: var(--hot); }
+.C .capline { width: 3px; height: 118px; background: var(--hot); border-radius: 2px; flex: none; position: relative; }
+.C .capline span { position: absolute; top: -2px; left: 7px; font-size: 10px; font-weight: 800; color: var(--hot); white-space: nowrap; }
+.C .cut.add .p { border: 2px dashed var(--ln); background: none; display: grid; place-items: center; color: var(--t3); }
+.C .ins { width: 3px; height: 100px; background: var(--ac); border-radius: 2px; align-self: flex-start; flex: none; }
+.C .selpop { position: absolute; bottom: 132px; left: -40px; width: 200px; background: var(--tx); color: var(--acx); border-radius: 12px; padding: 10px; font-size: 12px; display: flex; flex-direction: column; gap: 6px; box-shadow: 0 10px 30px rgb(0 0 0 / .4); z-index: 2; }
+.C .selpop .r { display: flex; gap: 6px; }
+.C .selpop .r span { flex: 1; background: #e2e8dc; border-radius: 7px; padding: 5px 7px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.C .selpop .r span small { display: block; font-size: 9px; color: #5c6a5f; letter-spacing: .06em; }
+.C .selpop .a { display: flex; gap: 10px; font-weight: 700; color: #3c4a40; }
+
+@media (max-width: 800px) { .cmp-notes { grid-template-columns: 1fr; } .cmp-nav a { padding: 7px 8px; } .cmp-choice { display: none; } .cmp-head { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+  <symbol id="search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+  <symbol id="play" viewBox="0 0 24 24"><path d="M7 4v16l13-8z"/></symbol>
+  <symbol id="upload" viewBox="0 0 24 24"><path d="M12 15V3M7 8l5-5 5 5M5 21h14"/></symbol>
+  <symbol id="download" viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></symbol>
+  <symbol id="undo" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></symbol>
+  <symbol id="redo" viewBox="0 0 24 24"><path d="m15 14 5-5-5-5M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/></symbol>
+  <symbol id="split" viewBox="0 0 24 24"><circle cx="6" cy="6" r="3"/><circle cx="6" cy="18" r="3"/><path d="M20 4 8.1 15.9M14.5 14.5 20 20M8.1 8.1 12 12"/></symbol>
+  <symbol id="copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+  <symbol id="trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M19 6l-1 14H6L5 6"/></symbol>
+  <symbol id="grip" viewBox="0 0 24 24"><circle cx="9" cy="6" r="1"/><circle cx="15" cy="6" r="1"/><circle cx="9" cy="12" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="9" cy="18" r="1"/><circle cx="15" cy="18" r="1"/></symbol>
+  <symbol id="dots" viewBox="0 0 24 24"><circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/></symbol>
+  <symbol id="folder" viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+  <symbol id="film" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 3v18M17 3v18M3 8h4M3 16h4M17 8h4M17 16h4"/></symbol>
+  <symbol id="music" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></symbol>
+  <symbol id="gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+  <symbol id="alert" viewBox="0 0 24 24"><path d="M10.3 3.9 1.8 18a2 2 0 0 0 1.7 3h17a2 2 0 0 0 1.7-3L13.7 3.9a2 2 0 0 0-3.4 0zM12 9v4M12 17h.01"/></symbol>
+  <symbol id="chev" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+  <symbol id="x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+  <symbol id="in" viewBox="0 0 24 24"><path d="M8 4v16M8 4h6M8 20h6"/></symbol>
+  <symbol id="out" viewBox="0 0 24 24"><path d="M16 4v16M16 4h-6M16 20h-6"/></symbol>
+</svg>
+
+<header class="cmp-bar">
+  <h1>Reel Studio · 3 directions</h1>
+  <nav class="cmp-nav">
+    <a href="#a">A · Night desk</a>
+    <a href="#b">B · Storyboard</a>
+    <a href="#c">C · Vertical first</a>
+  </nav>
+  <div class="cmp-choice">Your pick: <b id="choice">none yet</b></div>
+</header>
+
+<!-- ======================================================= A -->
+<section class="cmp-section" id="a">
+  <div class="cmp-head">
+    <div>
+      <h2>A · Night desk</h2>
+      <p>A dark studio laid out like a pro editor. Projects and media sit on the left, a big preview in the middle with a 9:16 safe area, settings on the right, and a full-width timeline with trim handles. There's a ⌘K command bar for keyboard-heavy users.</p>
+    </div>
+    <button class="cmp-pick" data-pick="A · Night desk">Pick this design</button>
+    <div class="cmp-traits"><span>Dark · cobalt accent</span><span>Timeline-first</span><span>Command bar</span><span>Familiar to editors</span></div>
+  </div>
+  <div class="cmp-frame"><div class="app A">
+    <div class="top">
+      <div class="logo"><i></i>Reel Studio</div>
+      <div class="crumb">Projects <svg class="i" style="width:12px"><use href="#chev"/></svg><b>Kampot river day</b></div>
+      <div class="cmd"><svg class="i"><use href="#search"/></svg>Search clips, cuts, commands<kbd>⌘K</kbd></div>
+      <div class="sp"></div>
+      <span class="saved">Saved</span>
+      <span class="btn ic"><svg class="i"><use href="#undo"/></svg></span>
+      <span class="btn ic"><svg class="i"><use href="#redo"/></svg></span>
+      <span class="btn">Preview render</span>
+      <span class="btn pri"><svg class="i"><use href="#download"/></svg>Export</span>
+    </div>
+
+    <aside class="side">
+      <div class="sh">Projects <svg class="i"><use href="#plus"/></svg></div>
+      <div class="proj on"><div class="th sc-boat"></div><span class="nm">Kampot river day</span><small>0:48</small></div>
+      <div class="proj"><div class="th sc-temple"></div><span class="nm">Siem Reap temples</span><small>1:42</small></div>
+      <div class="proj"><div class="th sc-cafe"></div><span class="nm">Saigon cafés</span><small>—</small></div>
+      <div class="proj new"><svg class="i"><use href="#plus"/></svg>New project</div>
+      <div class="sh" style="margin-top:10px">Media · 6 <svg class="i"><use href="#upload"/></svg></div>
+      <div class="assets">
+        <div class="asset used sc-boat"><span>IMG_2041</span></div>
+        <div class="asset used sc-sea"><span>IMG_2044</span></div>
+        <div class="asset sc-face"><span>pier talk</span></div>
+        <div class="asset used sc-night"><span>DJI_0007</span></div>
+        <div class="asset used sc-cafe"><span>IMG_2049</span></div>
+        <div class="asset up">Drop clips<br>or browse</div>
+      </div>
+      <div style="padding:4px 6px;font-size:11px;color:var(--t3)">Uploading IMG_2052.MOV · 58%<div class="bar"><i></i></div></div>
+    </aside>
+
+    <main class="stage">
+      <div class="viewer"><div class="vid sc-boat"></div><div class="safe"></div><span class="tag">Source · IMG_2041.MOV</span></div>
+      <div class="tp">
+        <span class="tc">0:06.21 <span>/ 0:21.40</span></span>
+        <div class="sp"></div>
+        <span class="btn ic"><svg class="i"><use href="#in"/></svg></span>
+        <span class="play"><svg class="i"><use href="#play"/></svg></span>
+        <span class="btn ic"><svg class="i"><use href="#out"/></svg></span>
+        <div class="sp"></div>
+        <span class="mark">In <b>0:03.20</b> Out <b>0:08.75</b></span>
+        <span class="btn pri" style="height:30px">Add cut</span>
+      </div>
+    </main>
+
+    <aside class="insp">
+      <div class="tabs"><span class="on">Output</span><span>Cut</span><span>Export</span></div>
+      <div><div class="lbl">Fit to 9:16</div><div class="seg2"><span class="on">Crop to fill</span><span>Blur background</span></div></div>
+      <div><div class="row"><span>Remove pauses</span><span class="tog on"></span></div><div class="rng"><i style="width:55%"></i></div><div class="hint">Quieter than -35 dB, longer than 0.7 s</div></div>
+      <div><div class="row"><span>Music · ocean drive.mp3</span><span class="tog on"></span></div><div class="rng"><i style="width:15%"></i></div><div class="hint">15% · lowered while you talk</div></div>
+      <div class="row"><span>Even out loudness</span><span class="tog on"></span></div>
+      <div><div class="lbl">Length cap</div><div class="seg2" style="grid-template-columns:repeat(4,1fr)"><span>30s</span><span class="on">60s</span><span>90s</span><span>None</span></div></div>
+    </aside>
+
+    <section class="tl">
+      <div class="tlbar">
+        <b>Cut 3</b> IMG_2044.MOV
+        <span class="inp">0:14.50</span>→<span class="inp">0:17.60</span><span>3.1 s</span>
+        <span class="btn ic"><svg class="i"><use href="#split"/></svg></span>
+        <span class="btn ic"><svg class="i"><use href="#copy"/></svg></span>
+        <span class="btn ic"><svg class="i"><use href="#trash"/></svg></span>
+        <div class="sp"></div>
+        <span class="warn"><svg class="i"><use href="#alert"/></svg>1 cut can't be checked in this browser</span>
+        <span><b>0:48</b> / 60s</span>
+      </div>
+      <div class="ruler"><span style="left:0">0s</span><span style="left:160px">10s</span><span style="left:320px">20s</span><span style="left:480px">30s</span><span style="left:640px">40s</span><span style="left:800px">50s</span><span style="left:960px">60s</span><span style="left:1120px">70s</span></div>
+      <div class="lanes">
+        <div class="lane">
+          <div class="clip sc-boat" style="width:89px"><div class="lb"><span>2041</span><span>5.6</span></div></div>
+          <div class="clip sc-sea" style="width:96px"><div class="lb"><span>2044</span><span>6.0</span></div></div>
+          <div class="clip sel sc-sea" style="width:50px"><div class="lb" style="justify-content:center"><span>3.1</span></div></div>
+          <div class="clip sc-boat" style="width:88px"><div class="lb"><span>2041</span><span>5.5</span></div></div>
+          <div class="clip sc-night" style="width:118px"><div class="lb"><span>DJI_0007</span><span>7.4</span></div></div>
+          <div class="clip sc-face" style="width:77px"><div class="lb"><span>pier</span><span>4.8</span></div></div>
+          <div class="clip sc-cafe" style="width:101px"><div class="lb"><span>2049</span><span>6.3</span></div></div>
+          <div class="clip sc-sea" style="width:83px"><div class="lb"><span>2044</span><span>5.2</span></div></div>
+          <div class="clip sc-night" style="width:56px"><div class="lb"><span>2050</span><span>3.5</span></div></div>
+        </div>
+        <div class="aud"><svg class="i" style="width:13px"><use href="#music"/></svg>ocean drive.mp3 · 15% · ducked</div>
+        <div class="ph" style="left:200px"></div>
+        <div class="cap" style="left:974px"><span>60s cap</span></div>
+      </div>
+    </section>
+  </div></div>
+  <div class="cmp-notes">
+    <div><h3>Best for</h3><p>Lots of precise trimming. Anyone who has used Premiere, CapCut desktop or Resolve feels at home straight away.</p></div>
+    <div><h3>How cuts work</h3><p>Mark in and out on the preview (I / O), press Add cut, then drag the timeline blocks to reorder and trim. Exact times go in the bar above the timeline.</p></div>
+    <div><h3>Trade-off</h3><p>It's the most familiar of the three, but also the least distinctive, and it needs a wide screen.</p></div>
+  </div>
+</section>
+
+<!-- ======================================================= B -->
+<section class="cmp-section" id="b">
+  <div class="cmp-head">
+    <div>
+      <h2>B · Storyboard</h2>
+      <p>A bright, document-style layout. Your cuts are a numbered shot list you read from top to bottom like a script, with exact in/out times on every row. Projects sit on the left as cards, and a phone preview plus the media and settings live on the right.</p>
+    </div>
+    <button class="cmp-pick" data-pick="B · Storyboard">Pick this design</button>
+    <div class="cmp-traits"><span>Light · warm orange accent</span><span>List-first</span><span>Exact times visible</span><span>Easiest to learn</span></div>
+  </div>
+  <div class="cmp-frame"><div class="app B">
+    <nav class="rail">
+      <div class="lg">R</div>
+      <a class="on"><svg class="i" style="width:20px;height:20px"><use href="#folder"/></svg></a>
+      <a><svg class="i" style="width:20px;height:20px"><use href="#film"/></svg></a>
+      <a><svg class="i" style="width:20px;height:20px"><use href="#music"/></svg></a>
+      <a><svg class="i" style="width:20px;height:20px"><use href="#gear"/></svg></a>
+      <div class="av">E</div>
+    </nav>
+
+    <aside class="list">
+      <h2>Projects <span class="new"><svg class="i"><use href="#plus"/></svg></span></h2>
+      <div class="search"><svg class="i"><use href="#search"/></svg>Search projects</div>
+      <div class="filters"><span class="on">All 4</span><span>In progress</span><span>Ready</span></div>
+      <div class="pcard on">
+        <div class="mos"><div class="sc-boat"></div><div class="sc-sea"></div><div class="sc-night"></div></div>
+        <h3>Kampot river day</h3>
+        <div class="pmeta"><span>9 cuts · 0:48</span><span class="pill ok">Ready</span></div>
+      </div>
+      <div class="pcard">
+        <div class="mos"><div class="sc-temple"></div><div class="sc-market"></div><div class="sc-street"></div></div>
+        <h3>Siem Reap temples</h3>
+        <div class="pmeta"><span>14 cuts · 1:42</span><span class="pill wr">12s too long</span></div>
+      </div>
+      <div class="pcard">
+        <div class="mos"><div class="sc-cafe"></div><div class="sc-street"></div><div class="sc-cafe"></div></div>
+        <h3>Saigon cafés</h3>
+        <div class="pmeta"><span>5 clips · no cuts</span><span class="pill dr">Draft</span></div>
+      </div>
+    </aside>
+
+    <div class="main">
+      <div class="mh">
+        <h1>Kampot river day</h1>
+        <span class="sv">Saved just now</span>
+        <div class="sp"></div>
+        <span class="btn"><svg class="i"><use href="#undo"/></svg></span>
+        <span class="btn"><svg class="i"><use href="#play"/></svg>Preview render</span>
+        <span class="btn pri"><svg class="i"><use href="#download"/></svg>Export cuts + command</span>
+      </div>
+
+      <section class="board">
+        <div class="bh"><h2>Shot list</h2><span>9 cuts, played top to bottom. Drag to reorder.</span>
+          <div class="len">0:48 of 60s<div class="m"><i style="width:80%;background:var(--ac)"></i></div></div></div>
+
+        <div class="shot">
+          <span class="grip"><svg class="i"><use href="#grip"/></svg></span>
+          <div class="sth sc-boat"><b>1</b></div>
+          <div class="sinfo"><h4>IMG_2041.MOV</h4><p>Boat leaving the pier · 0:21 clip</p><div class="mini"><i style="left:15%;width:26%"></i></div></div>
+          <div class="times"><div class="tbox"><small>In</small>0:03.20</div>→<div class="tbox"><small>Out</small>0:08.75</div><span class="dur">5.6s</span></div>
+          <span class="more"><svg class="i"><use href="#dots"/></svg></span>
+        </div>
+        <div class="shot">
+          <span class="grip"><svg class="i"><use href="#grip"/></svg></span>
+          <div class="sth sc-sea"><b>2</b></div>
+          <div class="sinfo"><h4>IMG_2044.MOV</h4><p>River wide shot · 0:38 clip</p><div class="mini"><i style="left:0;width:16%"></i></div></div>
+          <div class="times"><div class="tbox"><small>In</small>0:00.00</div>→<div class="tbox"><small>Out</small>0:06.00</div><span class="dur">6.0s</span></div>
+          <span class="more"><svg class="i"><use href="#dots"/></svg></span>
+        </div>
+        <div class="shot sel">
+          <span class="grip"><svg class="i"><use href="#grip"/></svg></span>
+          <div class="sth sc-sea"><b>3</b></div>
+          <div class="sinfo"><h4>IMG_2044.MOV</h4><p>Same clip, second moment</p><div class="mini"><i style="left:38%;width:8%"></i></div></div>
+          <div class="times"><div class="tbox" style="border-color:var(--ac)"><small>In</small>0:14.50</div>→<div class="tbox"><small>Out</small>0:17.60</div><span class="dur">3.1s</span></div>
+          <span class="more"><svg class="i"><use href="#dots"/></svg></span>
+        </div>
+        <div class="shot">
+          <span class="grip"><svg class="i"><use href="#grip"/></svg></span>
+          <div class="sth sc-night"><b>4</b></div>
+          <div class="sinfo"><h4>DJI_0007.MP4</h4><p style="color:#b23b18">Can't preview in this browser · times typed by hand</p><div class="mini"><i style="left:8%;width:30%"></i></div></div>
+          <div class="times"><div class="tbox"><small>In</small>0:02.00</div>→<div class="tbox"><small>Out</small>0:09.40</div><span class="dur">7.4s</span></div>
+          <span class="more"><svg class="i"><use href="#dots"/></svg></span>
+        </div>
+        <div class="addshot">+ Add a cut from the preview, or type times · 5 more cuts below</div>
+      </section>
+
+      <aside class="aside">
+        <div class="prev"><div class="phone"><div class="v sc-sea"></div><div class="cap">Cut 3 of 9</div><div class="pctl"><svg class="i" style="fill:#fff;stroke:none;width:14px"><use href="#play"/></svg><div class="t"><i></i></div>0:14</div></div></div>
+        <div class="ah">Media <span>+ Upload</span></div>
+        <div class="media">
+          <div class="sc-boat"><small>0:21</small></div><div class="sc-sea"><small>0:38</small></div><div class="sc-face"><small>1:12</small></div>
+          <div class="sc-night"><small>0:15</small></div><div class="loading"></div><div class="up"><svg class="i"><use href="#upload"/></svg></div>
+        </div>
+        <div class="opts">
+          <div class="opt"><b>Fit</b><span>Crop to fill ▾</span></div>
+          <div class="opt"><b>Remove pauses</b><span class="sw on"></span></div>
+          <div class="opt"><b>Music</b><span>ocean drive · 15%</span></div>
+          <div class="opt"><b>Even out loudness</b><span class="sw on"></span></div>
+        </div>
+      </aside>
+    </div>
+  </div></div>
+  <div class="cmp-notes">
+    <div><h3>Best for</h3><p>Planning a reel like a script, and anyone new to editing. Every in/out time is in plain view and directly editable, which maps one to one to cuts.txt.</p></div>
+    <div><h3>How cuts work</h3><p>Each row is one cut, with a thumbnail, a small bar showing where it sits in the clip, and its In/Out times. Drag rows to reorder; the ⋯ menu has split, duplicate and delete.</p></div>
+    <div><h3>Trade-off</h3><p>Without a timeline, it's harder to get a feel for rhythm and pacing. That suits planning more than fine-tuning.</p></div>
+  </div>
+</section>
+
+<!-- ======================================================= C -->
+<section class="cmp-section" id="c">
+  <div class="cmp-head">
+    <div>
+      <h2>C · Vertical first</h2>
+      <p>Built around the phone. The 9:16 result sits in the middle with a box showing where the app's buttons will cover it. The source frame beside it lets you slide the crop left or right. Cuts are a row of vertical cards along the bottom, and projects are tabs like a browser.</p>
+    </div>
+    <button class="cmp-pick" data-pick="C · Vertical first">Pick this design</button>
+    <div class="cmp-traits"><span>Deep green · lime accent</span><span>Phone-centred</span><span>Crop position control</span><span>Most distinctive</span></div>
+  </div>
+  <div class="cmp-frame"><div class="app C">
+    <div class="top">
+      <div class="lg"><i></i>Reel Studio</div>
+      <span class="ptab on"><i class="d"></i>Kampot river day <svg class="i x" style="width:12px"><use href="#x"/></svg></span>
+      <span class="ptab"><i class="d"></i>Siem Reap temples</span>
+      <span class="ptab"><i class="d"></i>Saigon cafés</span>
+      <span class="ptab add"><svg class="i"><use href="#plus"/></svg>New</span>
+      <div class="sp"></div>
+      <span class="btn"><svg class="i"><use href="#folder"/></svg>All projects</span>
+      <span class="btn"><svg class="i"><use href="#undo"/></svg></span>
+    </div>
+
+    <div class="ws">
+      <aside class="bin">
+        <div class="hd">Clips <span>6 · 1.9 GB</span></div>
+        <div class="drop"><div class="ic"><svg class="i"><use href="#upload"/></svg></div><div><b>Drop clips or music</b>Stays on this computer</div></div>
+        <div class="src on"><div class="th sc-sea"><small>0:38</small></div><div><h4>IMG_2044.MOV</h4><p><b>3 cuts</b> · HDR · 16:9</p></div></div>
+        <div class="src"><div class="th sc-boat"><small>0:21</small></div><div><h4>IMG_2041.MOV</h4><p><b>2 cuts</b> · HDR · 16:9</p></div></div>
+        <div class="src"><div class="th sc-face"><small>1:12</small></div><div><h4>talking at the pier.mp4</h4><p>Not used · 9:16</p></div></div>
+        <div class="src"><div class="th sc-night"><small>0:15</small></div><div><h4>DJI_0007.MP4</h4><p><span class="w">No preview</span> · type times</p></div></div>
+        <div class="src"><div class="th" style="background:var(--p2);display:grid;place-items:center"><svg class="i" style="color:var(--ac)"><use href="#music"/></svg></div><div><h4>ocean drive.mp3</h4><p>Music · 2:48</p></div></div>
+      </aside>
+
+      <main class="center">
+        <div class="landscape">
+          <div class="v sc-sea"><div class="win"></div></div>
+          <p><b>Source</b> · slide the crop to frame the subject</p>
+          <div class="nudge"><span>Left</span><span class="on">Centre</span><span>Right</span></div>
+        </div>
+        <div class="phone"><div class="screen">
+          <div class="v sc-sea"></div>
+          <div class="safe"></div>
+          <div class="ui">
+            <div class="pbar"><i class="d"></i><i class="d"></i><i class="n"></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+            <span class="chip" style="margin-top:8px">Cut 3 · IMG_2044</span>
+            <div class="sp"></div>
+            <div class="pctl"><svg class="i" style="width:22px;height:22px"><use href="#in"/></svg><span class="pl"><svg class="i" style="width:20px;height:20px"><use href="#play"/></svg></span><svg class="i" style="width:22px;height:22px"><use href="#out"/></svg></div>
+          </div>
+        </div></div>
+        <div class="read">
+          <div class="big">0:48<small> / 60s</small></div>
+          <p class="ok">Fits your cap · 12s spare</p>
+          <div class="kb"><span><kbd>I</kbd><kbd>O</kbd>mark in / out</span><span><kbd>C</kbd>add cut</span><span><kbd>S</kbd>split</span><span><kbd>␣</kbd>play the reel</span></div>
+        </div>
+      </main>
+
+      <aside class="set">
+        <div class="card"><h5>Fit</h5><div class="opts2"><span class="on">Crop</span><span>Blur</span></div></div>
+        <div class="card"><h5>Remove pauses <span class="t2 on"></span></h5><div class="ln2"><span>Threshold</span><b>-35 dB</b></div><div class="ln2"><span>Longer than</span><b>0.7 s</b></div></div>
+        <div class="card"><h5>Music <span class="t2 on"></span></h5><div class="ln2"><span>ocean drive.mp3</span><b>15%</b></div><div class="ln2"><span>Lower while talking</span><b>On</b></div></div>
+        <div class="card"><h5>Even out loudness <span class="t2 on"></span></h5></div>
+        <div class="exp">
+          <span class="btn">Quick preview render</span>
+          <span class="btn pri"><svg class="i"><use href="#download"/></svg>Export cuts.txt + command</span>
+        </div>
+      </aside>
+    </div>
+
+    <section class="tray">
+      <div class="tinfo"><b>9 cuts</b><span>Drag to reorder · click to trim</span></div>
+      <div class="cuts">
+        <div class="cut"><div class="p sc-boat"><span class="n">1</span></div><small>5.6s</small></div>
+        <div class="cut"><div class="p sc-sea"><span class="n">2</span></div><small>6.0s</small></div>
+        <div class="cut sel">
+          <div class="selpop">
+            <div class="r"><span><small>IN</small>0:14.50</span><span><small>OUT</small>0:17.60</span></div>
+            <div class="a"><span>Split</span><span>Duplicate</span><span>Delete</span></div>
+          </div>
+          <div class="p sc-sea"><span class="n">3</span></div><small>3.1s</small></div>
+        <div class="cut"><div class="p sc-boat"><span class="n">4</span></div><small>5.5s</small></div>
+        <div class="ins"></div>
+        <div class="cut"><div class="p sc-night"><span class="n">5</span></div><small>7.4s</small></div>
+        <div class="cut"><div class="p sc-face"><span class="n">6</span></div><small>4.8s</small></div>
+        <div class="cut"><div class="p sc-cafe"><span class="n">7</span></div><small>6.3s</small></div>
+        <div class="cut"><div class="p sc-sea"><span class="n">8</span></div><small>5.2s</small></div>
+        <div class="cut"><div class="p sc-night"><span class="n">9</span></div><small>3.5s</small></div>
+        <div class="capline"><span>60s</span></div>
+        <div class="cut add"><div class="p"><svg class="i"><use href="#plus"/></svg></div><small>Add</small></div>
+      </div>
+    </section>
+  </div></div>
+  <div class="cmp-notes">
+    <div><h3>Best for</h3><p>Making Reels and Shorts specifically. You always see the finished vertical frame, which makes it easy to catch a bad crop or a face hidden behind the app's buttons.</p></div>
+    <div><h3>How cuts work</h3><p>Mark in and out on the phone preview and press C. Cuts drop into the tray as vertical cards; click one for an In/Out pop-up with split, duplicate and delete.</p></div>
+    <div><h3>Trade-off</h3><p>The crop-position control is a new feature the script doesn't have yet. The cut cards also show less timing detail than a timeline.</p></div>
+  </div>
+</section>
+
+<p class="cmp-foot">Mockups only · thumbnails are placeholder colour blocks · project names and times are sample data</p>
+
+<script>
+  // Scale each 1280x800 app window to fit its frame
+  function fit() {
+    document.querySelectorAll('.cmp-frame').forEach(f => {
+      f.querySelector('.app').style.transform = `scale(${f.clientWidth / 1280})`;
+    });
+  }
+  addEventListener('resize', fit); fit();
+
+  // Pick a favourite (kept in this page only)
+  const picks = document.querySelectorAll('[data-pick]');
+  picks.forEach(btn => btn.addEventListener('click', () => {
+    picks.forEach(b => {
+      const on = b === btn;
+      b.setAttribute('aria-pressed', String(on));
+      b.textContent = on ? '✓ Your pick' : 'Pick this design';
+      b.closest('section').querySelector('.cmp-frame').classList.toggle('chosen', on);
+    });
+    document.getElementById('choice').textContent = btn.dataset.pick;
+  }));
+
+  // Highlight the nav item for the section in view
+  const links = document.querySelectorAll('.cmp-nav a');
+  const io = new IntersectionObserver(entries => entries.forEach(e => {
+    if (e.isIntersecting) links.forEach(l => l.classList.toggle('on', l.getAttribute('href') === '#' + e.target.id));
+  }), { rootMargin: '-40% 0px -55% 0px' });
+  document.querySelectorAll('.cmp-section').forEach(s => io.observe(s));
+</script>
+</body>
+</html>
