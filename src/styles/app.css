@@ -1,0 +1,80 @@
+/* Ported from mockup B's `.B` rules, with plain BEM-ish class names. */
+body { background: var(--bg); color: var(--tx); font-family: var(--font-display); }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; }
+button:disabled { cursor: not-allowed; opacity: 0.5; }
+
+.app { display: grid; grid-template-columns: 76px 268px 1fr; min-height: 100vh; }
+
+/* rail */
+.rail { background: var(--ink); display: flex; flex-direction: column; align-items: center; padding: 16px 0; gap: 10px; }
+.rail__logo { width: 36px; height: 36px; border-radius: 10px; background: var(--ac); color: #fff; display: grid; place-items: center; font-weight: 800; font-size: 18px; }
+
+/* project list */
+.plist { border-right: 1px solid var(--ln); padding: 22px 16px; display: flex; flex-direction: column; gap: 12px; }
+.plist__brand { margin: 0; font: 700 12px var(--font-ui); letter-spacing: 0.08em; text-transform: uppercase; color: var(--t3); }
+.plist__head { margin: 0; font-size: 22px; font-weight: 750; letter-spacing: -0.02em; display: flex; justify-content: space-between; align-items: center; }
+.plist__new { width: 32px; height: 32px; border-radius: 9px; background: var(--ac); color: #fff; border: 0; font-size: 18px; }
+.pcard { background: var(--pn); border: 1px solid var(--ln); border-radius: 14px; padding: 12px; text-align: left; font-size: 15px; font-weight: 700; width: 100%; }
+.pcard--on { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
+.plist__empty { font: 13px var(--font-ui); color: var(--t3); margin: 0; }
+
+/* main column */
+.main { display: flex; flex-direction: column; min-width: 0; }
+.main__head { height: 72px; display: flex; align-items: center; gap: 14px; padding: 0 24px; border-bottom: 1px solid var(--ln); }
+.main__head h1 { margin: 0; font-size: 24px; font-weight: 750; letter-spacing: -0.02em; }
+.main__status { font: 12px var(--font-ui); color: var(--t3); }
+.main__status--dirty { color: var(--warn-ink); }
+.main__notice { padding: 40px 24px; font: 15px var(--font-ui); color: var(--t2); }
+
+/* welcome */
+.welcome { padding: 56px 24px; max-width: 560px; display: flex; flex-direction: column; gap: 14px; }
+.welcome h1 { margin: 0; font-size: 36px; font-weight: 750; letter-spacing: -0.03em; }
+.welcome p { margin: 0; font: 15px/1.5 var(--font-ui); color: var(--t2); }
+.welcome__recents { display: flex; flex-direction: column; gap: 8px; align-items: flex-start; margin-top: 8px; }
+.btn { height: 38px; padding: 0 16px; border-radius: 11px; border: 1px solid var(--ln); background: var(--pn); font: 600 13px var(--font-ui); display: inline-flex; align-items: center; gap: 7px; }
+.btn--primary { background: var(--ink); color: #fff; border-color: var(--ink); align-self: flex-start; }
+
+/* banners */
+.banner { margin: 14px 24px 0; padding: 12px 14px; border-radius: 12px; background: var(--acs); color: var(--warn-ink); font: 600 13px var(--font-ui); display: flex; align-items: center; gap: 12px; }
+.banner p { margin: 0; flex: 1; }
+.banner ul { margin: 6px 0 0; padding-left: 18px; font-weight: 500; }
+.banner__actions { display: flex; gap: 8px; }
+
+/* storyboard */
+.board { padding: 18px 24px; display: flex; flex-direction: column; gap: 10px; }
+.board__head { display: flex; align-items: baseline; gap: 10px; }
+.board__head h2 { margin: 0; font-size: 17px; font-weight: 700; }
+.board__count { font: 13px var(--font-ui); color: var(--t2); }
+.board__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.board__empty { font: 14px var(--font-ui); color: var(--t2); margin: 0; }
+.board__add { border: 1.5px dashed #cfcac1; border-radius: 14px; padding: 12px; background: transparent; font: 600 13px var(--font-ui); color: var(--t2); }
+
+.meter { margin-left: auto; display: flex; align-items: center; gap: 8px; font: 600 12px var(--font-ui); color: var(--t2); }
+.meter--over { color: var(--warn-ink); }
+.meter__bar { width: 140px; height: 8px; border-radius: 4px; background: #e8e5df; overflow: hidden; }
+.meter__fill { display: block; height: 100%; background: var(--ink); }
+.meter--over .meter__fill { background: var(--ac); }
+
+.shot { display: grid; grid-template-columns: 22px 118px 1fr 210px 40px 32px; gap: 14px; align-items: center; background: var(--pn); border: 1px solid var(--ln); border-radius: 14px; padding: 8px 12px 8px 8px; position: relative; }
+.shot--sel { border-color: var(--ac); box-shadow: 0 0 0 3px var(--acs); }
+.shot__grip { color: #b7b2a8; text-align: center; user-select: none; }
+.shot__thumb { height: 66px; border-radius: 9px; position: relative; overflow: hidden; }
+.shot__thumb b { position: absolute; left: 6px; top: 6px; width: 22px; height: 22px; border-radius: 6px; background: #fff; color: var(--ink); font: 700 12px var(--font-ui); display: grid; place-items: center; }
+.shot__info { cursor: pointer; min-width: 0; }
+.shot__info h4 { margin: 0 0 2px; font-size: 14px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shot__note { margin: 0; font: 12px var(--font-ui); color: var(--t2); }
+.shot__warn { margin: 2px 0 0; font: 600 12px var(--font-ui); color: var(--warn-ink); }
+.shot__mini { margin-top: 8px; height: 6px; border-radius: 3px; background: #ece9e3; position: relative; }
+.shot__mini i { position: absolute; top: 0; bottom: 0; border-radius: 3px; background: var(--ac); }
+.shot__times { display: flex; gap: 6px; align-items: center; font: 12px var(--font-ui); color: var(--t3); }
+.tbox { height: 40px; border-radius: 9px; border: 1px solid var(--ln); background: var(--bg); padding: 4px 9px; display: flex; flex-direction: column; justify-content: center; width: 96px; }
+.tbox small { font-size: 9px; font-weight: 700; letter-spacing: 0.06em; color: var(--t3); text-transform: uppercase; line-height: 1; }
+.tbox input { border: 0; background: transparent; padding: 0; width: 100%; font: 600 13px var(--font-ui); font-variant-numeric: tabular-nums; outline: none; }
+.tbox:focus-within { border-color: var(--ac); }
+.shot__dur { font: 700 13px var(--font-ui); text-align: right; }
+.shot__more { position: relative; }
+.shot__more > button { width: 32px; height: 32px; border-radius: 8px; border: 0; background: transparent; color: var(--t3); font-size: 18px; }
+.menu { position: absolute; right: 0; top: 34px; z-index: 5; background: var(--pn); border: 1px solid var(--ln); border-radius: 10px; padding: 4px; display: flex; flex-direction: column; min-width: 130px; box-shadow: 0 6px 20px rgb(0 0 0 / 0.1); }
+.menu button { border: 0; background: transparent; text-align: left; padding: 8px 10px; border-radius: 7px; font: 600 13px var(--font-ui); }
+.menu button:hover:not(:disabled) { background: var(--bg); }

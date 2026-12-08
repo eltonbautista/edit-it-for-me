@@ -1,0 +1,37 @@
+import { useMemo } from 'react'
+import { totalLength, validateCuts } from '../core/cutOps'
+import { newId } from '../core/id'
+import { useProject } from '../state/useProject'
+import { LengthMeter } from './LengthMeter'
+import { ShotRow } from './ShotRow'
+
+export function ShotList() {
+  const { state, dispatch } = useProject()
+  const { doc, durations, settings, clips, readOnly } = state
+  const total = totalLength(doc.cuts, durations)
+  const warnings = useMemo(() => validateCuts(doc.cuts, durations, settings.maxLength), [doc.cuts, durations, settings.maxLength])
+  const count = doc.cuts.length
+
+  const addCut = () =>
+    dispatch({ type: 'edit', edit: { op: 'add', cut: { id: newId(), file: clips[0], start: 0, end: null } } })
+
+  return (
+    <section className="board">
+      <header className="board__head">
+        <h2>Storyboard</h2>
+        <span className="board__count">{count === 1 ? '1 cut' : `${count} cuts`}</span>
+        <LengthMeter total={total} max={settings.maxLength} />
+      </header>
+      {count === 0 ? (
+        <p className="board__empty">No cuts yet. Ask Claude to write cuts.txt from the summary, or add one yourself.</p>
+      ) : (
+        <ul className="board__list">
+          {doc.cuts.map((cut, index) => (
+            <ShotRow key={cut.id} cut={cut} index={index} total={count} warnings={warnings.filter((w) => w.cutId === cut.id)} />
+          ))}
+        </ul>
+      )}
+      <button type="button" className="board__add" disabled={readOnly || clips.length === 0} onClick={addCut}>+ Add a cut</button>
+    </section>
+  )
+}

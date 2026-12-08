@@ -1,3 +1,10 @@
+import { Shell } from './components/Shell'
+import { ProjectProvider } from './state/ProjectProvider'
+
 export default function App() {
-  return <h1>Edit It For Me</h1>
+  return (
+    <ProjectProvider>
+      <Shell />
+    </ProjectProvider>
+  )
 }
