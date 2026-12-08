@@ -48,6 +48,10 @@ python3 assets/script/summarize.py /path/to/clips
 
 # 3. Render (the app shows this command, with your current options, and can copy it)
 python3 assets/script/reel_maker.py /path/to/clips -o /path/to/clips/reel.mp4 --cuts /path/to/clips/cuts.txt
+
+# 4. Optional voiceover: one line per cut in /path/to/clips/narration.txt, spoken with macOS say.
+#    Writes reel_narrated.mp4 and leaves reel.mp4 alone. Re-run it after every render.
+python3 assets/script/narrate.py /path/to/clips --voice Samantha
 ```
 
 The command the app copies finds your folder by name under your home folder and already knows where `reel_maker.py` is, so it works from any directory. If several folders share a name, paste the one you want into the command box's "Folder path" field.
@@ -73,6 +77,8 @@ The app works with these files in the folder you open:
 | `plan.txt` | you, in the app | Your editing plan, for Claude to read |
 | `reel.settings.json` | the app | Your options (fit, music, cap, ...) |
 | `reel.mp4` | `reel_maker.py` | The latest render |
+| `narration.txt` | Claude, or you | Optional voiceover: one line per cut |
+| `reel_narrated.mp4` | `narrate.py` | The render with the voiceover |
 
 ## Development
 
