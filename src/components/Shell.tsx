@@ -3,11 +3,13 @@ import { useProject } from '../state/useProject'
 import { CommandBox } from './CommandBox'
 import { ConflictBanner } from './ConflictBanner'
 import { ErrorBanner } from './ErrorBanner'
+import { FileProblemBanner } from './FileProblemBanner'
 import { MediaPanel } from './MediaPanel'
 import { OptionsPanel } from './OptionsPanel'
 import { PhonePreview } from './PhonePreview'
 import { ProjectList } from './ProjectList'
 import { Rail } from './Rail'
+import { SaveErrorBanner } from './SaveErrorBanner'
 import { ShotList } from './ShotList'
 import { Welcome } from './Welcome'
 
@@ -19,11 +21,15 @@ function Project() {
     <div className="project">
       <header className="main__head">
         <h1>{state.storeName}</h1>
-        <span className={`main__status${state.dirty ? ' main__status--dirty' : ''}`}>{state.dirty ? 'Saving…' : 'Saved'}</span>
+        <span className={`main__status${state.dirty || state.saveError ? ' main__status--dirty' : ''}`}>
+          {state.saveError ? 'Not saved' : state.dirty ? 'Saving…' : 'Saved'}
+        </span>
       </header>
       <div className="project__board">
         <ConflictBanner />
         <ErrorBanner errors={state.parseErrors} />
+        <SaveErrorBanner />
+        <FileProblemBanner />
         <ShotList />
       </div>
       <aside className="aside">

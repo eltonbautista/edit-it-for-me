@@ -9,7 +9,7 @@ export function ShotList() {
   const { state, dispatch } = useProject()
   const { doc, durations, settings, clips, readOnly } = state
   const total = totalLength(doc.cuts, durations)
-  const warnings = useMemo(() => validateCuts(doc.cuts, durations, settings.maxLength), [doc.cuts, durations, settings.maxLength])
+  const warnings = useMemo(() => validateCuts(doc.cuts, durations, settings.maxLength, clips), [doc.cuts, durations, settings.maxLength, clips])
   const count = doc.cuts.length
 
   const addCut = () =>

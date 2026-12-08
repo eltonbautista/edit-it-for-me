@@ -78,19 +78,19 @@ export type Warning = { cutId: string; kind: 'unknown-clip' | 'past-end' | 'cros
 
 /**
  * Problems to show on the shot list, in cut order.
- *  - unknown-clip: the file has no entry in `durations`
+ *  - unknown-clip: the file is not in the folder (`clips` when given, else: it has no entry in `durations`)
  *  - past-end: end > duration + 0.05, or an open-ended cut whose start is at or past the clip's end
  *  - crosses-cap: the FIRST cut whose running total goes over maxLength (exactly on the cap is fine)
  */
-export function validateCuts(cuts: Cut[], durations: Record<string, number>, maxLength: number | null): Warning[] {
+export function validateCuts(cuts: Cut[], durations: Record<string, number>, maxLength: number | null, clips?: string[]): Warning[] {
   const warnings: Warning[] = []
   let running = 0
   let capReported = false
   for (const cut of cuts) {
     const duration = durations[cut.file]
-    if (duration === undefined) {
-      warnings.push({ cutId: cut.id, kind: 'unknown-clip' })
-    } else {
+    const missing = clips ? !clips.includes(cut.file) : duration === undefined
+    if (missing) warnings.push({ cutId: cut.id, kind: 'unknown-clip' })
+    if (duration !== undefined && !missing) {
       const pastEnd = cut.end === null ? cut.start >= duration : cut.end > duration + END_SLACK_SECONDS
       if (pastEnd) warnings.push({ cutId: cut.id, kind: 'past-end' })
       running += Math.max(0, cutLength(cut, duration))

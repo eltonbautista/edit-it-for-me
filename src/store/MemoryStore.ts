@@ -1,6 +1,7 @@
 import type { ReelSettings, Summary } from '../core/types'
 import { parseSettings, parseSummary } from './parse'
 import { WATCHED_FILES, isClipName } from './ProjectStore'
+import { WriteConflictError } from './ProjectStore'
 import type { ChangeKind, FileRead, ProjectStore } from './ProjectStore'
 
 interface Watcher {
@@ -47,7 +48,11 @@ export class MemoryStore implements ProjectStore {
     return this.read('cuts.txt')
   }
 
-  async writeCuts(text: string): Promise<number> {
+  async writeCuts(text: string, expectedModified?: number | null): Promise<number> {
+    if (expectedModified !== undefined) {
+      const current = this.modifiedOf('cuts.txt')
+      if (current !== null && current !== expectedModified) throw new WriteConflictError()
+    }
     return this.writeOwn('cuts.txt', text)
   }
 
@@ -79,9 +84,12 @@ export class MemoryStore implements ProjectStore {
     return entry ? { url: URL.createObjectURL(new Blob([entry.text])), modified: entry.modified } : null
   }
 
-  watch(onChange: (kind: ChangeKind) => void): () => void {
+  watch(onChange: (kind: ChangeKind) => void, _intervalMs?: number, known: Partial<Record<ChangeKind, number | null>> = {}): () => void {
     const seen = new Map<string, number | null>()
-    for (const file of Object.values(WATCHED_FILES)) seen.set(file, this.modifiedOf(file))
+    for (const kind of Object.keys(WATCHED_FILES) as ChangeKind[]) {
+      const file = WATCHED_FILES[kind]
+      seen.set(file, kind in known ? (known[kind] ?? null) : this.modifiedOf(file))
+    }
     const watcher: Watcher = { onChange, seen }
     this.watchers.add(watcher)
     return () => {

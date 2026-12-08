@@ -175,3 +175,16 @@ describe('validateCuts', () => {
     expect(validateCuts(cuts, durations, 60)).toEqual([])
   })
 })
+
+describe('validateCuts with the folder listing', () => {
+  const cut = (file: string): Cut => ({ id: file, file, start: 0, end: 5 })
+
+  it('flags a clip that is not in the folder even though a summary still knows its length', () => {
+    const warnings = validateCuts([cut('gone.mp4')], { 'gone.mp4': 30 }, null, ['other.mp4'])
+    expect(warnings).toEqual([{ cutId: 'gone.mp4', kind: 'unknown-clip' }])
+  })
+
+  it('does not flag a clip that is in the folder but whose length is unknown', () => {
+    expect(validateCuts([cut('a.mp4')], {}, null, ['a.mp4'])).toEqual([])
+  })
+})

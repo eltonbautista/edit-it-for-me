@@ -190,3 +190,56 @@ describe('previewFailed', () => {
     expect(again).toBe(state)
   })
 })
+
+describe('save failures', () => {
+  const dirty = () => projectReducer(loaded(two), { type: 'edit', edit: { op: 'remove', index: 0 } })
+
+  it('keeps the edits and records why the save failed', () => {
+    const state = projectReducer(dirty(), { type: 'saveFailed', what: 'cuts', message: 'disk full' })
+    expect(state.saveError).toEqual({ what: 'cuts', message: 'disk full' })
+    expect(state.dirty).toBe(true)
+  })
+
+  it('retrySave clears the error so the write is tried again', () => {
+    const failed = projectReducer(dirty(), { type: 'saveFailed', what: 'cuts', message: 'x' })
+    expect(projectReducer(failed, { type: 'retrySave' }).saveError).toBeNull()
+  })
+
+  it('a later edit, or a successful save, clears the error', () => {
+    const failed = projectReducer(dirty(), { type: 'saveFailed', what: 'cuts', message: 'x' })
+    expect(projectReducer(failed, { type: 'edit', edit: { op: 'remove', index: 0 } }).saveError).toBeNull()
+    expect(projectReducer(failed, { type: 'saved', doc: failed.doc, modified: 9 }).saveError).toBeNull()
+  })
+})
+
+describe("'keep' after a conflict", () => {
+  it('takes the disk file as the version we are replacing, so the write is allowed', () => {
+    const dirty = projectReducer(loaded(two, 100), { type: 'edit', edit: { op: 'remove', index: 0 } })
+    const conflicted = projectReducer(dirty, { type: 'externalCuts', text: 'z.mp4 5 6\n', modified: 200 })
+    expect(projectReducer(conflicted, { type: 'resolveConflict', choice: 'keep' }).lastModified).toBe(200)
+  })
+})
+
+describe('files that exist but are invalid', () => {
+  const withErrors = () =>
+    projectReducer(initialState, {
+      ...(loadAction(null) as Extract<ProjectAction, { type: 'loaded' }>),
+      settingsError: 'reel.settings.json is not valid',
+      summaryError: 'summary.json is not valid',
+    })
+
+  it('remembers the problem, and ignores settings changes until it is cleared', () => {
+    const state = withErrors()
+    expect(state).toMatchObject({ settingsError: 'reel.settings.json is not valid', summaryError: 'summary.json is not valid' })
+    const after = projectReducer(state, { type: 'setSettings', settings: { ...DEFAULT_SETTINGS, fit: 'blur' } })
+    expect(after).toBe(state)
+    const cleared = projectReducer(state, { type: 'clearSettingsError' })
+    expect(cleared.settingsError).toBeNull()
+    expect(projectReducer(cleared, { type: 'setSettings', settings: { ...DEFAULT_SETTINGS, fit: 'blur' } }).settings.fit).toBe('blur')
+  })
+
+  it('a good file read later clears the problem', () => {
+    const state = projectReducer(withErrors(), { type: 'refreshed', settings: DEFAULT_SETTINGS, settingsError: null })
+    expect(state.settingsError).toBeNull()
+  })
+})

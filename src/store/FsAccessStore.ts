@@ -1,6 +1,6 @@
 import type { ReelSettings, Summary } from '../core/types'
 import { parseSettings, parseSummary } from './parse'
-import { WATCHED_FILES, isClipName } from './ProjectStore'
+import { WATCHED_FILES, WriteConflictError, isClipName } from './ProjectStore'
 import type { ChangeKind, FileRead, ProjectStore } from './ProjectStore'
 
 const READ_WRITE = { mode: 'readwrite' } as const
@@ -28,7 +28,11 @@ export class FsAccessStore implements ProjectStore {
     return file ? { text: await file.text(), modified: file.lastModified } : null
   }
 
-  async writeCuts(text: string): Promise<number> {
+  async writeCuts(text: string, expectedModified?: number | null): Promise<number> {
+    if (expectedModified !== undefined) {
+      const current = (await this.getFile(WATCHED_FILES.cuts))?.lastModified ?? null
+      if (current !== null && current !== expectedModified) throw new WriteConflictError()
+    }
     return this.writeOwn(WATCHED_FILES.cuts, text)
   }
 
@@ -64,9 +68,9 @@ export class FsAccessStore implements ProjectStore {
     return found ? { url: URL.createObjectURL(found), modified: found.lastModified } : null
   }
 
-  watch(onChange: (kind: ChangeKind) => void, intervalMs = 1000): () => void {
+  watch(onChange: (kind: ChangeKind) => void, intervalMs = 1000, known: Partial<Record<ChangeKind, number | null>> = {}): () => void {
     const seen: Seen = new Map()
-    let baselined = false
+    for (const kind of Object.keys(known) as ChangeKind[]) seen.set(WATCHED_FILES[kind], known[kind] ?? null)
     let polling = false
     this.watchers.add(seen)
 
@@ -78,14 +82,10 @@ export class FsAccessStore implements ProjectStore {
           const name = WATCHED_FILES[kind]
           const current = (await this.getFile(name))?.lastModified ?? null
           const before = seen.get(name)
-          if (baselined && before !== current) {
-            seen.set(name, current)
-            onChange(kind)
-          } else if (!baselined || before === undefined) {
-            seen.set(name, current)
-          }
+          seen.set(name, current)
+          // The first look at a file with nothing known about it only sets the baseline.
+          if (before !== undefined && before !== current) onChange(kind)
         }
-        baselined = true
       } finally {
         polling = false
       }

@@ -1,4 +1,5 @@
 import { DEFAULT_SETTINGS } from '../core/types'
+import { WriteConflictError } from './ProjectStore'
 import type { ChangeKind, ProjectStore } from './ProjectStore'
 
 export interface Harness {
@@ -46,6 +47,41 @@ export function runStoreContract(make: MakeHarness): void {
         const { store } = await make({ 'cuts.txt': 'old\n' })
         await store.writeCuts('new\n')
         expect((await store.readCuts())?.text).toBe('new\n')
+      })
+    })
+
+    describe('writing over a cuts.txt that changed since it was read', () => {
+      it('refuses, and leaves the other writer\'s file alone', async () => {
+        const { store, externalWrite } = await make({ 'cuts.txt': 'a.mp4 1 2\n' })
+        const read = await store.readCuts()
+        await externalWrite('cuts.txt', 'claude.mp4 1 2\n')
+        await expect(store.writeCuts('mine\n', read!.modified)).rejects.toBeInstanceOf(WriteConflictError)
+        expect((await store.readCuts())?.text).toBe('claude.mp4 1 2\n')
+      })
+
+      it('writes when the file is still the version the caller read', async () => {
+        const { store } = await make({ 'cuts.txt': 'a.mp4 1 2\n' })
+        const read = await store.readCuts()
+        await store.writeCuts('mine\n', read!.modified)
+        expect((await store.readCuts())?.text).toBe('mine\n')
+      })
+
+      it('creates the file when the caller saw none and none appeared', async () => {
+        const { store } = await make({})
+        await store.writeCuts('mine\n', null)
+        expect((await store.readCuts())?.text).toBe('mine\n')
+      })
+
+      it('refuses when the caller saw no file but one appeared', async () => {
+        const { store, externalWrite } = await make({})
+        await externalWrite('cuts.txt', 'claude.mp4 1 2\n')
+        await expect(store.writeCuts('mine\n', null)).rejects.toBeInstanceOf(WriteConflictError)
+      })
+
+      it('writes without a check when the caller gives no expected time', async () => {
+        const { store } = await make({ 'cuts.txt': 'old\n' })
+        await store.writeCuts('mine\n')
+        expect((await store.readCuts())?.text).toBe('mine\n')
       })
     })
 
@@ -137,6 +173,16 @@ export function runStoreContract(make: MakeHarness): void {
         await store.writeSettings(DEFAULT_SETTINGS)
         await tick()
         expect(seen).toEqual([])
+      })
+
+      it('reports a change made between the caller reading cuts.txt and the first poll', async () => {
+        const harness = await make({ 'cuts.txt': 'a.mp4 1 2\n' })
+        const read = await harness.store.readCuts()
+        await harness.externalWrite('cuts.txt', 'claude.mp4 1 2\n')
+        const seen: ChangeKind[] = []
+        harness.store.watch((kind) => seen.push(kind), 50, { cuts: read!.modified })
+        await harness.tick()
+        expect(seen).toEqual(['cuts'])
       })
 
       it('still reports someone else\'s change after the store wrote', async () => {

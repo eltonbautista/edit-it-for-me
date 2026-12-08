@@ -24,6 +24,11 @@ export interface ProjectState {
   renderUrl: string | null
   /** Clips this browser could not decode (no preview), so their rows say the times are typed by hand. */
   unplayable: string[]
+  /** Why the last write failed. Edits stay in the doc; nothing retries until the person does (or edits again). */
+  saveError: { what: 'cuts' | 'settings'; message: string } | null
+  /** reel.settings.json / summary.json exist but are not valid. Settings are not written while the first is set. */
+  settingsError: string | null
+  summaryError: string | null
 }
 
 export type EditOp =
@@ -44,6 +49,8 @@ export type ProjectAction =
       summary: Summary | null
       clips: string[]
       renderUrl: string | null
+      settingsError?: string | null
+      summaryError?: string | null
     }
   | { type: 'externalCuts'; text: string; modified: number }
   | { type: 'edit'; edit: EditOp }
@@ -52,8 +59,19 @@ export type ProjectAction =
   | { type: 'resolveConflict'; choice: 'reload' | 'keep' }
   | { type: 'durationFound'; file: string; duration: number }
   | { type: 'previewFailed'; file: string }
+  | { type: 'saveFailed'; what: 'cuts' | 'settings'; message: string }
+  | { type: 'retrySave' }
+  | { type: 'clearSettingsError' }
   | { type: 'saved'; doc: CutsDoc; modified: number }
-  | { type: 'refreshed'; summary?: Summary | null; settings?: ReelSettings | null; clips?: string[]; renderUrl?: string | null }
+  | {
+      type: 'refreshed'
+      summary?: Summary | null
+      settings?: ReelSettings | null
+      clips?: string[]
+      renderUrl?: string | null
+      settingsError?: string | null
+      summaryError?: string | null
+    }
 
 const EMPTY_DOC: CutsDoc = { cuts: [], trailingComments: [] }
 
@@ -73,6 +91,9 @@ export const initialState: ProjectState = {
   lastModified: null,
   renderUrl: null,
   unplayable: [],
+  saveError: null,
+  settingsError: null,
+  summaryError: null,
 }
 
 function durationsFrom(summary: Summary | null): Record<string, number> {
@@ -122,6 +143,8 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
         durations: durationsFrom(action.summary),
         clips: action.clips,
         renderUrl: action.renderUrl,
+        settingsError: action.settingsError ?? null,
+        summaryError: action.summaryError ?? null,
       }
 
     case 'externalCuts':
@@ -144,18 +167,19 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
           : cuts.some((cut) => cut.id === state.selectedId)
             ? state.selectedId
             : null
-      return { ...state, doc: { ...state.doc, cuts }, dirty: true, selectedId }
+      return { ...state, doc: { ...state.doc, cuts }, dirty: true, selectedId, saveError: null }
     }
 
     case 'select':
       return { ...state, selectedId: action.id }
 
     case 'setSettings':
-      return { ...state, settings: action.settings }
+      return state.settingsError ? state : { ...state, settings: action.settings }
 
     case 'resolveConflict': {
       if (!state.conflict) return state
-      if (action.choice === 'keep') return { ...state, conflict: null }
+      // Keeping ours means replacing the disk version we just saw, so the write is allowed to go through.
+      if (action.choice === 'keep') return { ...state, conflict: null, lastModified: state.conflict.diskModified }
       const { diskText, diskModified } = state.conflict
       return { ...state, ...docFields(diskText), lastModified: diskModified, dirty: false, conflict: null }
     }
@@ -163,12 +187,21 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
     case 'durationFound':
       return { ...state, durations: { ...state.durations, [action.file]: action.duration } }
 
+    case 'saveFailed':
+      return { ...state, saveError: { what: action.what, message: action.message } }
+
+    case 'retrySave':
+      return { ...state, saveError: null }
+
+    case 'clearSettingsError':
+      return { ...state, settingsError: null }
+
     case 'previewFailed':
       return state.unplayable.includes(action.file) ? state : { ...state, unplayable: [...state.unplayable, action.file] }
 
     case 'saved':
       // Edits made while the write ran produced a newer doc object: those still need saving.
-      return { ...state, lastModified: action.modified, dirty: state.doc !== action.doc }
+      return { ...state, lastModified: action.modified, dirty: state.doc !== action.doc, saveError: null }
 
     case 'refreshed': {
       const next = { ...state }
@@ -177,6 +210,8 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
         next.durations = { ...state.durations, ...durationsFrom(action.summary) }
       }
       if (action.settings !== undefined) next.settings = action.settings ?? DEFAULT_SETTINGS
+      if (action.settingsError !== undefined) next.settingsError = action.settingsError
+      if (action.summaryError !== undefined) next.summaryError = action.summaryError
       if (action.clips !== undefined) next.clips = action.clips
       if (action.renderUrl !== undefined) next.renderUrl = action.renderUrl
       return next

@@ -57,8 +57,13 @@ describe('ShotList', () => {
   })
 
   it('flags a cut whose clip is not in the folder', () => {
-    renderWithProject(<ShotList />, { ...state, durations: { 'b.mp4': 30, 'c.mp4': 30 } })
+    renderWithProject(<ShotList />, { ...state, clips: ['b.mp4', 'c.mp4'] })
     expect(screen.getByText('Clip not found in folder')).toBeInTheDocument()
+  })
+
+  it('does not say a clip is missing just because its length is unknown', () => {
+    renderWithProject(<ShotList />, { ...state, durations: {} })
+    expect(screen.queryByText('Clip not found in folder')).not.toBeInTheDocument()
   })
 
   it('moves a row when it is dragged onto another (end to end through the real reducer)', async () => {

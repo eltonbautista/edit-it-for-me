@@ -14,8 +14,9 @@ function Probe() {
   return <p data-testid="phase">{current.state.phase}</p>
 }
 
-async function mount(files: Record<string, string>) {
+async function mount(files: Record<string, string>, prepare: (store: MemoryStore) => void = () => {}) {
   const store = new MemoryStore({ name: 'trip', files })
+  prepare(store)
   const writeCuts = vi.spyOn(store, 'writeCuts')
   render(
     <ProjectProvider store={store}>
@@ -63,7 +64,7 @@ describe('ProjectProvider', () => {
     expect(writeCuts).not.toHaveBeenCalled()
     await settle(1)
     expect(writeCuts).toHaveBeenCalledTimes(1)
-    expect(writeCuts).toHaveBeenCalledWith('a.mp4 0:01.00 0:02.00\nb.mp4 0:03.00 0:04.00\n')
+    expect(writeCuts).toHaveBeenCalledWith('a.mp4 0:01.00 0:02.00\nb.mp4 0:03.00 0:04.00\n', expect.any(Number))
     expect(api.state.dirty).toBe(false)
     expect(api.state.lastModified).toBe((await store.readCuts())?.modified)
   })
@@ -119,7 +120,7 @@ describe('ProjectProvider', () => {
     await external(store, 'z.mp4 5 6\n')
     act(() => api.dispatch({ type: 'resolveConflict', choice: 'keep' }))
     await settle(400)
-    expect(writeCuts).toHaveBeenCalledWith('b.mp4 0:03.00 0:04.00\n')
+    expect(writeCuts).toHaveBeenCalledWith('b.mp4 0:03.00 0:04.00\n', expect.any(Number))
   })
 
   it('refreshes the summary when summarize.py writes a new one', async () => {
@@ -139,5 +140,107 @@ describe('ProjectProvider', () => {
     await screen.findByText('ready')
     unmount()
     expect(stop).toHaveBeenCalled()
+  })
+
+  describe('fixes from the final review', () => {
+    it('sees a rewrite by Claude that lands right after the first read, before watching begins', async () => {
+      const { store } = await mount({ 'cuts.txt': 'a.mp4 1 2\n' }, (store) => {
+        const read = store.readCuts.bind(store)
+        vi.spyOn(store, 'readCuts').mockImplementationOnce(async () => {
+          const result = await read()
+          store.externalWrite('cuts.txt', 'z.mp4 5 6\n') // Claude writes just after we read
+          return result
+        })
+      })
+      expect(api.state.doc.cuts.map((c) => c.file)).toEqual(['a.mp4'])
+      await act(async () => { store.tick(); await vi.advanceTimersByTimeAsync(0) })
+      expect(api.state.doc.cuts.map((c) => c.file)).toEqual(['z.mp4'])
+    })
+
+    it('raises a conflict instead of overwriting when Claude writes between an edit and its save', async () => {
+      const { store, writeCuts } = await mount({ 'cuts.txt': 'a.mp4 1 2\nb.mp4 3 4\n' })
+      act(() => api.dispatch({ type: 'edit', edit: { op: 'remove', index: 0 } }))
+      store.externalWrite('cuts.txt', 'z.mp4 5 6\n') // before the poll has noticed
+      await settle(400)
+      expect(api.state.conflict?.diskText).toBe('z.mp4 5 6\n')
+      expect((await store.readCuts())?.text).toBe('z.mp4 5 6\n')
+      await settle(2000)
+      expect(writeCuts).toHaveBeenCalledTimes(1) // no retry loop
+    })
+
+    it('shows a failed save, keeps the edits, does not loop, and writes again on Retry', async () => {
+      const { writeCuts } = await mount({ 'cuts.txt': 'a.mp4 1 2\nb.mp4 3 4\n' })
+      writeCuts.mockRejectedValueOnce(new Error('disk full'))
+      act(() => api.dispatch({ type: 'edit', edit: { op: 'remove', index: 0 } }))
+      await settle(400)
+      expect(api.state.saveError).toEqual({ what: 'cuts', message: 'disk full' })
+      expect(api.state.dirty).toBe(true)
+      await settle(3000)
+      expect(writeCuts).toHaveBeenCalledTimes(1)
+      act(() => api.dispatch({ type: 'retrySave' }))
+      await settle(400)
+      expect(writeCuts).toHaveBeenCalledTimes(2)
+      expect(api.state).toMatchObject({ dirty: false, saveError: null })
+    })
+
+    it('asks the browser to confirm closing the tab while edits are unsaved', async () => {
+      await mount({ 'cuts.txt': 'a.mp4 1 2\nb.mp4 3 4\n' })
+      const closing = () => {
+        const event = new Event('beforeunload', { cancelable: true })
+        window.dispatchEvent(event)
+        return event.defaultPrevented
+      }
+      expect(closing()).toBe(false)
+      act(() => api.dispatch({ type: 'edit', edit: { op: 'remove', index: 0 } }))
+      expect(closing()).toBe(true)
+      await settle(400)
+      expect(closing()).toBe(false)
+    })
+
+    it('ignores a save that finishes after another folder was opened', async () => {
+      const first = new MemoryStore({ name: 'first', files: { 'cuts.txt': 'a.mp4 1 2\nb.mp4 3 4\n' } })
+      let finish: (modified: number) => void = () => {}
+      vi.spyOn(first, 'writeCuts').mockReturnValue(new Promise<number>((resolve) => (finish = resolve)))
+      const second = new MemoryStore({ name: 'second', files: {} })
+      const secondWrite = vi.spyOn(second, 'writeCuts')
+      const { rerender } = render(<ProjectProvider store={first}><Probe /></ProjectProvider>)
+      await screen.findByText('ready')
+      vi.useFakeTimers()
+      act(() => api.dispatch({ type: 'edit', edit: { op: 'remove', index: 0 } }))
+      await settle(400) // the first folder's write is now in flight
+      rerender(<ProjectProvider store={second}><Probe /></ProjectProvider>)
+      await settle(50)
+      expect(api.state.storeName).toBe('second')
+      finish(999)
+      await settle(2000)
+      expect(api.state).toMatchObject({ storeName: 'second', lastModified: null, dirty: false })
+      expect(secondWrite).not.toHaveBeenCalled()
+    })
+
+    it('shows an invalid reel.settings.json as a problem and does not overwrite it until told to', async () => {
+      const { store } = await mount({ 'reel.settings.json': '{"fit":"stretch"}' })
+      const writeSettings = vi.spyOn(store, 'writeSettings')
+      expect(api.state.settingsError).toMatch(/reel\.settings\.json/)
+      act(() => api.dispatch({ type: 'setSettings', settings: { ...api.state.settings, maxLength: 45 } }))
+      await settle(1000)
+      expect(writeSettings).not.toHaveBeenCalled()
+      act(() => api.dispatch({ type: 'clearSettingsError' }))
+      await settle(400)
+      expect(writeSettings).toHaveBeenCalledTimes(1)
+      expect(api.state.settingsError).toBeNull()
+    })
+
+    it('clears the settings problem when the file is fixed from outside', async () => {
+      const { store } = await mount({ 'reel.settings.json': '{"fit":"stretch"}' })
+      store.externalWrite('reel.settings.json', '{"fit":"blur"}')
+      await act(async () => { store.tick(); await vi.advanceTimersByTimeAsync(0) })
+      expect(api.state.settingsError).toBeNull()
+      expect(api.state.settings.fit).toBe('blur')
+    })
+
+    it('mentions an invalid summary.json', async () => {
+      await mount({ 'summary.json': '{"version": 1, "cli' })
+      expect(api.state.summaryError).toMatch(/summary\.json/)
+    })
   })
 })
