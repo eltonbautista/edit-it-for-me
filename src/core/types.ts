@@ -43,19 +43,34 @@ export interface ReelSettings {
   duck: boolean
   normalize: boolean
   maxLength: number | null
+  /** Burn Whisper subtitles into the video. */
+  captions: boolean
+  /** Snap each cut to the music's beat (only with music). */
+  beatSync: boolean
+  /** Follow faces when a landscape clip is cropped to vertical. */
+  reframe: boolean
+  /** Where in the song the music starts, in seconds. With beat sync it starts on the first beat after this. */
+  musicStart: number
+  /** The macOS `say` voice for narration.txt; null is the system voice. */
+  voice: string | null
 }
 
-/** The defaults reel_maker.py uses when a flag is not given. */
+/** The defaults reel.py uses for any option not in reel.settings.json. Keep in step with assets/script/settings.py. */
 export const DEFAULT_SETTINGS: ReelSettings = {
   fit: 'crop',
   removeSilence: false,
   silenceDb: -35,
   minSilence: 0.7,
   music: null,
-  musicVolume: 0.15,
+  musicVolume: 0.5,
   duck: true,
   normalize: true,
   maxLength: null,
+  captions: false,
+  beatSync: true,
+  reframe: true,
+  musicStart: 0,
+  voice: null,
 }
 
 export interface ClipSummary {

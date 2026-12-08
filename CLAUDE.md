@@ -8,14 +8,18 @@ and the latest render in a project folder. It never renders and never calls an L
 Design: `docs/superpowers/specs/2026-12-08-edit-it-for-me-design.md`
 Plan: `docs/superpowers/plans/2026-12-08-edit-it-for-me.md`
 Mockup (option B was chosen): `assets/reel-studio-3-directions.html`
-Scripts: `assets/script/reel_maker.py` (do not modify), `assets/script/summarize.py`
+Scripts: `assets/script/reel_maker.py` (do not modify), `assets/script/summarize.py`, and the pipeline built around them:
+`reel.py` (orchestrator), `suggest.py`, `junk.py`, `beats.py`, `reframe.py`, `captions.py`, `audiomix.py`, `narrate.py`, `settings.py`.
+`reel.py` renders with `reel_maker.py` without music, then does captions and the whole mix itself; it reads `reel.settings.json`,
+so `assets/script/settings.py` and `ReelSettings` in `src/core/types.ts` must keep the same keys and defaults (a pytest checks it).
 
 ## Commands
 
 - `npm run dev` start the app (use a Chromium browser)
 - `npm test` run Vitest once (`npx vitest run path/to/file.test.ts` for one file)
 - `npm run build` typecheck (`tsc -b`) and build
-- `.venv/bin/python -m pytest assets/script/tests -v` test `summarize.py` (one-time: `python3 -m venv .venv && .venv/bin/pip install pytest`)
+- `.venv/bin/python -m pytest assets/script/tests -v` test the scripts (one-time: `python3 -m venv .venv && .venv/bin/pip install -r assets/script/requirements.txt`)
+- `python3 assets/script/reel.py FOLDER [--watch]` make the reel: suggest cuts if none, beat sync, reframe, render, captions, narration, mix
 
 ## Constraints
 
@@ -24,7 +28,8 @@ Scripts: `assets/script/reel_maker.py` (do not modify), `assets/script/summarize
   seconds, `mm:ss` or `hh:mm:ss`; `end` allowed; `#` lines are comments; filenames may contain spaces.
 - No network calls, no LLM/API calls, no API keys anywhere in the app. Videos never leave the user's machine.
 - `ProjectStore` (`src/store/`) is the only code that touches the file system.
-- Project folder files: `cuts.txt`, `summary.txt`, `summary.json`, `plan.txt` (the user's editing plan, written by the app, read by Claude), `reel.settings.json`, `reel.mp4`.
+- Project folder files: `cuts.txt`, `summary.txt`, `summary.json`, `plan.txt` (the user's editing plan, written by the app, read by Claude), `narration.txt` (optional voiceover, one line per cut),
+  `reel.settings.json`, `reel.mp4` (written by `reel.py`).
 - tsconfig has `erasableSyntaxOnly` and `verbatimModuleSyntax`: no enums, namespaces or constructor parameter
   properties (declare fields explicitly); use `import type` for type-only imports.
 

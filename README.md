@@ -6,10 +6,23 @@ Claude reads a short text summary of your clips, picks the best moments, and wri
 
 ## How the loop works
 
-1. **Summarize.** `summarize.py` writes `summary.txt` and `summary.json` into your clips folder: names, lengths, scene changes and (optionally) a Whisper transcript of what you say. A few hundred tokens instead of hours of video.
-2. **Cut.** Claude reads the summary and writes `cuts.txt`, for example "the bit where you say the river's on fire".
-3. **Render.** `reel_maker.py` turns the cuts into a 1080x1920 `reel.mp4`. Rendering costs nothing.
-4. **Review and adjust.** Watch the result in the app. Edit the cuts yourself (trim, reorder, split, duplicate, delete, add), or ask Claude in the terminal ("drop cut 4", "use more of the boat"). The app picks up Claude's changes to `cuts.txt` within a couple of seconds, and Claude picks up yours.
+1. **Plan.** Write what you want in the app's **Editing plan** box (it saves `plan.txt`), or skip it: with no `cuts.txt`, the render step suggests cuts for you.
+2. **Cut.** Ask Claude to read `plan.txt` and write `cuts.txt`, or edit the cuts yourself in the app. Claude works from `summarize.py`'s short text summary of your clips (names, lengths, scene changes, a Whisper transcript), so no tokens go on watching footage.
+3. **Render.** One command, `reel.py`, does everything else (below). Leave it running with `--watch` and it re-renders every time you change something.
+4. **Review.** Watch the result in the app and adjust: edit the cuts by hand, change an option, or tell Claude ("drop cut 4"). The app picks up Claude's changes to `cuts.txt` within a couple of seconds, and Claude picks up yours.
+
+### What `reel.py` does for you
+
+One command reads everything from the project folder (`reel.settings.json`, `cuts.txt`, `narration.txt`), so there are no flags to remember:
+
+- **Suggested cuts** when there is no `cuts.txt`: scene changes (ffmpeg), minus **junk** (very dark, blurry or shaky stretches), trimmed to the talking in quiet clips, at most 6 s of each shot's sharpest moment. Delete the ones you don't want.
+- **Beat sync:** finds the song's beat and moves every cut's end to the nearest beat, in whole frames so it never drifts. Your `cuts.txt` isn't changed; the snapped timings are used for the render only. "Music starts at" picks where in the song to begin (it starts on the first beat after that), so there is no need to trim the song by hand.
+- **Auto-reframe:** a landscape clip is cropped to vertical around the faces in it (OpenCV), panning smoothly as they move. Clips with no face keep the usual middle crop.
+- **Captions:** Whisper transcribes what is said and the subtitles are burned in. Whisper invents words from wind and engine noise, so every line is checked first (its own confidence, repeated text, stray characters from other alphabets) and a clip with no real speech gets no captions.
+- **Narration:** one line per cut in `narration.txt`, spoken with macOS `say`, with the music dipping under the voice.
+- **The mix:** the clips' sound, the song (fade in and out, optional ducking) and the voice, levelled so each can be heard. Music and voice are timed against where the cuts really land in the picture.
+
+Everything runs on your machine. Nothing is uploaded, and the app itself still never renders or calls an LLM.
 
 ## What the app does
 
@@ -18,43 +31,35 @@ Claude reads a short text summary of your clips, picks the best moments, and wri
 - **Your file stays yours.** Lines, comments, spacing and line endings you didn't touch are written back exactly as they were.
 - **Preview** of the latest `reel.mp4`, or of any source clip.
 - **Summary notes** on the selected cut: what was said and where the picture changes inside it.
-- **Options and command.** Fit (crop or blurred sides), remove pauses, music with ducking, loudness, length cap. The app shows the matching `reel_maker.py` command with a Copy button.
+- **Options and command.** Fit, remove pauses, music (with ducking, beat sync and where the song starts), captions, face-following, narration voice, loudness, length cap. Options are saved to `reel.settings.json` and read by `reel.py`, so the command you copy has none in it.
+- **Editing plan** box that saves `plan.txt` for Claude to read.
 - **Recent folders**, remembered between visits.
 
 ## Requirements
 
 - Node.js 20.19+ or 22.12+ (what Vite requires)
 - A **Chromium-based browser** (Chrome, Edge, Brave, Arc). The app uses the File System Access API to read and write your folder; Firefox and Safari don't support it.
-- Python 3.8+ (as `python3`) and `ffmpeg` (with `ffprobe`) on your PATH, for the scripts
-- Optional: `pip install faster-whisper` for transcripts
+- Python 3.9+ (as `python3`) and `ffmpeg` (with `ffprobe`) on your PATH, for the scripts
+- The `.venv` from the setup step (numpy, OpenCV, Pillow, faster-whisper). Whisper downloads its model the first time captions or transcripts are used, and keeps it.
+- macOS for narration (`say`); everything else is portable
 
 ## Getting started
 
 ```bash
+# one-time setup
 npm install
+python3 -m venv .venv && .venv/bin/pip install -r assets/script/requirements.txt
+
 npm run dev
 ```
 
 Open the address Vite prints (usually <http://localhost:5173>) in a Chromium browser and choose **Open folder**. The folder is the one holding your clips.
 
-To produce a summary and a render, run the scripts from the repo root:
+Then, in the **Make the reel** box, copy **Keep rendering while I edit** and paste it into a terminal once. That's the whole workflow: it renders now, and again whenever you change the cuts, the options, `narration.txt` or the clips, and the app shows each new `reel.mp4`. (**Render once** does a single render and stops.)
 
-```bash
-# 1. Summarize the clips (add --no-transcript to skip Whisper)
-python3 assets/script/summarize.py /path/to/clips
+The command finds your folder by name under your home folder and already knows where `reel.py` is, so it works from any directory. If several folders share a name, paste the one you want into the "Folder path" field. `reel.py` runs itself under the repo's `.venv`, so a plain `python3` is enough.
 
-# 2. Write your editing plan in the app's "Editing plan" box (it saves plan.txt), then ask Claude to
-#    read /path/to/clips/summary.txt and plan.txt and write /path/to/clips/cuts.txt
-
-# 3. Render (the app shows this command, with your current options, and can copy it)
-python3 assets/script/reel_maker.py /path/to/clips -o /path/to/clips/reel.mp4 --cuts /path/to/clips/cuts.txt
-
-# 4. Optional voiceover: one line per cut in /path/to/clips/narration.txt, spoken with macOS say.
-#    Writes reel_narrated.mp4 and leaves reel.mp4 alone. Re-run it after every render.
-python3 assets/script/narrate.py /path/to/clips --voice Samantha
-```
-
-The command the app copies finds your folder by name under your home folder and already knows where `reel_maker.py` is, so it works from any directory. If several folders share a name, paste the one you want into the command box's "Folder path" field.
+Optional: `python3 assets/script/summarize.py /path/to/clips` writes `summary.txt` and `summary.json` (clip lengths, scene changes and a Whisper transcript) for Claude to read and for the app's cut notes. `python3 assets/script/suggest.py /path/to/clips --target 30` prints suggested cuts without rendering.
 
 ### `cuts.txt` format
 
@@ -68,17 +73,17 @@ beach day 2.mov   12.5  end
 
 ## Project folder
 
-The app works with these files in the folder you open:
+The app and `reel.py` work with these files in the folder you open:
 
 | File | Written by | Purpose |
 | --- | --- | --- |
-| `cuts.txt` | Claude, or you in the app | Which parts of which clips, in order |
-| `summary.txt`, `summary.json` | `summarize.py` | What's in each clip |
+| `cuts.txt` | Claude, you in the app, or `reel.py` when there is none | Which parts of which clips, in order |
 | `plan.txt` | you, in the app | Your editing plan, for Claude to read |
-| `reel.settings.json` | the app | Your options (fit, music, cap, ...) |
-| `reel.mp4` | `reel_maker.py` | The latest render |
-| `narration.txt` | Claude, or you | Optional voiceover: one line per cut |
-| `reel_narrated.mp4` | `narrate.py` | The render with the voiceover |
+| `reel.settings.json` | the app | Your options (fit, music, beat sync, captions, reframe, ...) |
+| `narration.txt` | Claude, or you | Optional voiceover: one line per cut (`-` keeps a cut silent) |
+| `summary.txt`, `summary.json` | `summarize.py` | What's in each clip |
+| `reel.mp4` | `reel.py` | The latest render |
+| `.analysis-cache.json`, `.summary-cache.json` | the scripts | Hidden caches so a second run is fast |
 
 ## Development
 
@@ -88,8 +93,7 @@ npm test         # Vitest, once
 npm run build    # typecheck and production build
 npm run lint     # oxlint
 
-# summarize.py tests (one-time setup first)
-python3 -m venv .venv && .venv/bin/pip install pytest
+# script tests (needs the one-time .venv setup above; includes a real Whisper run when the model is cached)
 .venv/bin/python -m pytest assets/script/tests -v
 ```
 
@@ -100,7 +104,8 @@ src/core        cuts.txt parser/serializer, cut operations, time helpers, comman
 src/store       ProjectStore interface, in-memory and File System Access stores, recent folders
 src/state       reducer and provider: sync, debounced saves, conflicts
 src/components  the Storyboard UI
-assets/script   reel_maker.py, summarize.py
+assets/script   reel.py (the one command), reel_maker.py (the renderer, unmodified), suggest.py, junk.py, beats.py,
+                reframe.py, captions.py, audiomix.py, narrate.py, summarize.py, settings.py
 docs/superpowers/  design spec and implementation plan
 ```
 

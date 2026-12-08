@@ -63,8 +63,23 @@ export function OptionsPanel() {
             <span>Lower music under speech</span>
             <input type="checkbox" checked={settings.duck} onChange={(e) => update({ duck: e.target.checked })} />
           </label>
+          <label className="opt">
+            <span>Cut on the beat</span>
+            <input type="checkbox" checked={settings.beatSync} onChange={(e) => update({ beatSync: e.target.checked })} />
+          </label>
+          <NumberBox key={`start-${settings.musicStart}`} label="Music starts at (s)" value={settings.musicStart} step={1} onCommit={(typed) => Math.max(0, typed) !== settings.musicStart && update({ musicStart: Math.max(0, typed) })} />
         </>
       )}
+
+      <label className="opt">
+        <span>Burn in captions</span>
+        <input type="checkbox" checked={settings.captions} onChange={(e) => update({ captions: e.target.checked })} />
+      </label>
+      <label className="opt">
+        <span>Keep faces in frame</span>
+        <input type="checkbox" checked={settings.reframe} onChange={(e) => update({ reframe: e.target.checked })} />
+      </label>
+      <VoiceName key={`voice-${settings.voice}`} value={settings.voice} onCommit={(voice) => update({ voice })} />
 
       <label className="opt">
         <span>Even out loudness</span>
@@ -97,6 +112,27 @@ function MusicFile({ value, onCommit }: { value: string | null; onCommit: (value
         className="opt__text"
         aria-label="Music file"
         placeholder="song.mp3 (in the folder)"
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={() => {
+          const next = draft.trim() === '' ? null : draft.trim()
+          if (next !== value) onCommit(next)
+        }}
+      />
+    </label>
+  )
+}
+
+/** The macOS `say` voice used for narration.txt. Empty means the system voice. */
+function VoiceName({ value, onCommit }: { value: string | null; onCommit: (value: string | null) => void }) {
+  const [draft, setDraft] = useState(value ?? '')
+  return (
+    <label className="opt">
+      <span>Narration voice</span>
+      <input
+        className="opt__text"
+        aria-label="Narration voice"
+        placeholder="system voice"
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
         onBlur={() => {
