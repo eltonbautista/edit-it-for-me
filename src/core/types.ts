@@ -14,6 +14,9 @@ export interface CutsDoc {
   trailingComments: string[]
 }
 
+/** reel_maker.py refuses a segment this short or shorter, so no cut may be. */
+export const MIN_CUT_SECONDS = 0.05
+
 export interface ParseError {
   /** 1-based line number in cuts.txt */
   line: number

@@ -1,9 +1,7 @@
 import { newId } from './id'
 import { formatTime, parseTime } from './time'
+import { MIN_CUT_SECONDS } from './types'
 import type { Cut, CutsDoc, ParseError } from './types'
-
-/** reel_maker.py refuses a segment this short or shorter. */
-const MIN_CUT_SECONDS = 0.05
 
 /** filename (may contain spaces), start, end. Lazy `.+?` keeps the filename's inner spacing. */
 const LINE = /^(.+?)\s+(\S+)\s+(\S+)$/
