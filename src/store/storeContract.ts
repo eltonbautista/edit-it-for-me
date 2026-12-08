@@ -52,6 +52,44 @@ export function runStoreContract(make: MakeHarness): void {
       })
     })
 
+    describe('plan.txt', () => {
+      it('reads null when the file does not exist', async () => {
+        const { store } = await make({})
+        expect(await store.readPlan()).toBeNull()
+      })
+
+      it('reads a file that is already there', async () => {
+        const { store } = await make({ 'plan.txt': 'open with the boat\n' })
+        expect((await store.readPlan())?.text).toBe('open with the boat\n')
+      })
+
+      it('writes, then reads back the same text with the modified time writePlan returned', async () => {
+        const { store } = await make({})
+        const modified = await store.writePlan('drop cut 4\n')
+        expect(await store.readPlan()).toEqual({ text: 'drop cut 4\n', modified })
+      })
+
+      it('overwrites an earlier version, even one someone else wrote (last write wins)', async () => {
+        const { store, externalWrite } = await make({ 'plan.txt': 'old\n' })
+        await store.readPlan()
+        await externalWrite('plan.txt', 'claude was here\n')
+        await store.writePlan('mine\n')
+        expect((await store.readPlan())?.text).toBe('mine\n')
+      })
+
+      it('keeps text with blank lines and no trailing newline exactly as typed', async () => {
+        const { store } = await make({})
+        await store.writePlan('one\n\ntwo')
+        expect((await store.readPlan())?.text).toBe('one\n\ntwo')
+      })
+
+      it('does not touch cuts.txt', async () => {
+        const { store } = await make({})
+        await store.writePlan('a plan\n')
+        expect(await store.readCuts()).toBeNull()
+      })
+    })
+
     describe('writing over a cuts.txt that changed since it was read', () => {
       it('refuses, and leaves the other writer\'s file alone', async () => {
         const { store, externalWrite } = await make({ 'cuts.txt': 'a.mp4 1 2\n' })

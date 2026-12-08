@@ -75,6 +75,14 @@ export class MemoryStore implements ProjectStore {
     this.writeOwn('reel.settings.json', JSON.stringify(settings, null, 2) + '\n')
   }
 
+  async readPlan(): Promise<FileRead | null> {
+    return this.read('plan.txt')
+  }
+
+  async writePlan(text: string): Promise<number> {
+    return this.writeOwn('plan.txt', text)
+  }
+
   async listClips(): Promise<string[]> {
     return [...this.files.keys()].filter(isClipName).sort()
   }

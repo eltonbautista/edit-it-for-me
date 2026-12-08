@@ -47,6 +47,10 @@ export interface ProjectStore {
   /** null when reel.settings.json does not exist; otherwise the file merged over DEFAULT_SETTINGS. Rejects when invalid. */
   readSettings(): Promise<ReelSettings | null>
   writeSettings(settings: ReelSettings): Promise<void>
+  /** The user's editing plan (plan.txt) for Claude to read. null when the file does not exist. */
+  readPlan(): Promise<FileRead | null>
+  /** Creates or overwrites plan.txt and returns the new `modified`. Last write wins: there is no conflict check. */
+  writePlan(text: string): Promise<number>
   /** Video file names in the folder, sorted, skipping hidden files and reel.mp4 (the render, not a source clip). */
   listClips(): Promise<string[]>
   /** An object URL a <video> can play, or null if the clip is not in the folder. The caller revokes it. */

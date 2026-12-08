@@ -24,7 +24,7 @@ Scripts: `assets/script/reel_maker.py` (do not modify), `assets/script/summarize
   seconds, `mm:ss` or `hh:mm:ss`; `end` allowed; `#` lines are comments; filenames may contain spaces.
 - No network calls, no LLM/API calls, no API keys anywhere in the app. Videos never leave the user's machine.
 - `ProjectStore` (`src/store/`) is the only code that touches the file system.
-- Project folder files: `cuts.txt`, `summary.txt`, `summary.json`, `reel.settings.json`, `reel.mp4`.
+- Project folder files: `cuts.txt`, `summary.txt`, `summary.json`, `plan.txt` (the user's editing plan, written by the app, read by Claude), `reel.settings.json`, `reel.mp4`.
 - tsconfig has `erasableSyntaxOnly` and `verbatimModuleSyntax`: no enums, namespaces or constructor parameter
   properties (declare fields explicitly); use `import type` for type-only imports.
 
