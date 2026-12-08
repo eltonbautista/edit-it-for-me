@@ -115,3 +115,7 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 .notes { margin-top: 6px; }
 .notes__line, .notes__scenes { margin: 2px 0 0; font: 12px var(--font-ui); color: var(--t2); }
 .notes__scenes { color: var(--t3); }
+
+.cmd__field { display: flex; flex-direction: column; gap: 3px; width: 100%; font: 600 12px var(--font-ui); color: var(--t2); }
+.cmd__field input { border: 1px solid var(--ln); border-radius: 8px; background: var(--pn); padding: 6px 8px; font: 12px ui-monospace, monospace; }
+.cmd__hint { margin: 0; font: 12px/1.4 var(--font-ui); color: var(--t2); }
