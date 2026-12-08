@@ -1,0 +1,9 @@
+# One-time setup, from the repo root:
+#   python3 -m venv .venv && .venv/bin/pip install -r assets/script/requirements.txt
+numpy
+opencv-python-headless<5   # 5.x no longer ships the face-detection files reframe.py uses
+pillow                     # draws the captions
+faster-whisper             # captions and summarize.py transcripts (runs on this machine)
+# to run the tests (assets/script/tests):
+pytest
+scikit-image               # one public-domain test photo with a face, for the reframe tests

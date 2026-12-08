@@ -100,6 +100,7 @@ my-trip/
   summary.json            same data, structured, for the app
   cuts.txt                the edit (Claude and the app both write it)
   plan.txt                the user's editing plan (the app writes it, Claude reads it)
+  narration.txt           optional voiceover, one line per cut (spoken by reel.py with macOS say)
   reel.settings.json      fit, removeSilence, silenceDb, minSilence,
                           music, musicVolume, duck, normalize, maxLength
   reel.mp4                latest render (written by reel_maker.py)
@@ -176,3 +177,12 @@ Claude leaves typed stubs and tests for each so the user's code has a target.
 
 - Add the three learning preferences to `CLAUDE.md` (Vue comparisons, 3-5
   bullet plan before big changes, user writes timeline/cut ops/storage).
+
+## One-command pipeline (reel.py)
+
+The render step grew from "copy a long command" into one script that reads everything from the folder:
+`reel.py FOLDER` (or `--watch` to re-render on every change). It suggests cuts when there are none (scene
+detection minus dark, blurry and shaky parts), snaps cut ends to the music's beat in whole frames, crops landscape
+clips around faces, renders with `reel_maker.py` (unmodified, no music), burns Whisper captions that pass a
+hallucination filter, and mixes clips, music and `say` narration. The app's command box therefore shows a command
+with no options in it; options travel through `reel.settings.json`. The app still never renders or calls an LLM.

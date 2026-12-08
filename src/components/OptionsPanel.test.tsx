@@ -82,4 +82,45 @@ describe('OptionsPanel', () => {
     await userEvent.click(screen.getByRole('checkbox', { name: 'Even out loudness' }))
     expect(dispatch).toHaveBeenLastCalledWith(changed({ music: 'song.mp3', normalize: false }))
   })
+
+  it('turns captions and face-following on and off', async () => {
+    const { dispatch } = show()
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Burn in captions' }))
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ captions: true }))
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Keep faces in frame' }))
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ reframe: false }))
+  })
+
+  it('shows the beat options only once there is music, and edits them', async () => {
+    show()
+    expect(screen.queryByRole('checkbox', { name: 'Cut on the beat' })).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Music starts at (s)')).not.toBeInTheDocument()
+  })
+
+  it('turns beat sync off and sets where the song starts', async () => {
+    const { dispatch } = show({ ...DEFAULT_SETTINGS, music: 'song.mp3' })
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Cut on the beat' }))
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ music: 'song.mp3', beatSync: false }))
+    const start = screen.getByLabelText('Music starts at (s)')
+    await userEvent.clear(start)
+    await userEvent.type(start, '20')
+    await userEvent.tab()
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ music: 'song.mp3', musicStart: 20 }))
+  })
+
+  it('never lets the song start before the beginning', async () => {
+    const { dispatch } = show({ ...DEFAULT_SETTINGS, music: 'song.mp3' })
+    const start = screen.getByLabelText('Music starts at (s)')
+    await userEvent.clear(start)
+    await userEvent.type(start, '-5')
+    await userEvent.tab()
+    expect(dispatch).not.toHaveBeenCalled() // -5 is clamped to 0, which is already the value
+  })
+
+  it('names the narration voice, and goes back to the system voice when emptied', async () => {
+    const { dispatch } = show()
+    await userEvent.type(screen.getByLabelText('Narration voice'), 'Samantha')
+    await userEvent.tab()
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ voice: 'Samantha' }))
+  })
 })

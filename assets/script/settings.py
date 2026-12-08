@@ -1,0 +1,75 @@
+"""
+reel.settings.json as the scripts see it. The same keys and defaults as ReelSettings in src/core/types.ts:
+the app writes this file, reel.py reads it, so changing an option in the app changes the next render.
+"""
+import json
+from pathlib import Path
+from typing import Any, Dict, Optional
+
+SETTINGS_FILE = "reel.settings.json"
+
+DEFAULTS: Dict[str, Any] = {
+    "fit": "crop",
+    "removeSilence": False,
+    "silenceDb": -35,
+    "minSilence": 0.7,
+    "music": None,
+    "musicVolume": 0.5,
+    "duck": True,
+    "normalize": True,
+    "maxLength": None,
+    "captions": False,
+    "beatSync": True,
+    "reframe": True,
+    "musicStart": 0,
+    "voice": None,
+}
+
+
+def _is_number(v: Any) -> bool:
+    return isinstance(v, (int, float)) and not isinstance(v, bool)
+
+
+VALID = {
+    "fit": lambda v: v in ("crop", "blur"),
+    "removeSilence": lambda v: isinstance(v, bool),
+    "silenceDb": _is_number,
+    "minSilence": _is_number,
+    "music": lambda v: v is None or isinstance(v, str),
+    "musicVolume": _is_number,
+    "duck": lambda v: isinstance(v, bool),
+    "normalize": lambda v: isinstance(v, bool),
+    "maxLength": lambda v: v is None or _is_number(v),
+    "captions": lambda v: isinstance(v, bool),
+    "beatSync": lambda v: isinstance(v, bool),
+    "reframe": lambda v: isinstance(v, bool),
+    "musicStart": _is_number,
+    "voice": lambda v: v is None or isinstance(v, str),
+}
+
+
+def parse(text: str) -> Dict[str, Any]:
+    """Known keys only, merged over DEFAULTS (a partly filled file is fine). Exits with a message on a bad value."""
+    try:
+        data = json.loads(text)
+    except ValueError:
+        raise SystemExit(f"{SETTINGS_FILE} is not valid JSON")
+    if not isinstance(data, dict):
+        raise SystemExit(f"{SETTINGS_FILE} must contain a JSON object")
+    merged = dict(DEFAULTS)
+    for key, check in VALID.items():
+        if key in data:
+            if not check(data[key]):
+                raise SystemExit(f'{SETTINGS_FILE}: "{key}" has an invalid value')
+            merged[key] = data[key]
+    return merged
+
+
+def load(folder: Path, overrides: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """The folder's settings (defaults when there is no file), then any command-line overrides on top."""
+    path = folder / SETTINGS_FILE
+    settings = parse(path.read_text(encoding="utf-8")) if path.exists() else dict(DEFAULTS)
+    for key, value in (overrides or {}).items():
+        if value is not None:
+            settings[key] = value
+    return settings

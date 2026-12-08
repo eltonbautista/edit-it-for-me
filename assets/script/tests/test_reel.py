@@ -1,0 +1,241 @@
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+SCRIPT_DIR = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SCRIPT_DIR))
+
+import reel  # noqa: E402
+
+pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
+
+PERIOD = 0.8
+
+
+def ff(*args):
+    subprocess.run(["ffmpeg", "-y", "-v", "error", *args], check=True, capture_output=True)
+
+
+def duration(path: Path) -> float:
+    return float(subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+                                capture_output=True, text=True, check=True).stdout)
+
+
+def level(path: Path, start: float, length: float) -> float:
+    err = subprocess.run(["ffmpeg", "-hide_banner", "-ss", str(start), "-t", str(length), "-i", str(path), "-vn",
+                          "-af", "volumedetect", "-f", "null", "-"], capture_output=True, text=True).stderr
+    return float(err.split("mean_volume: ")[1].split(" dB")[0])
+
+
+def click_wav(path: Path, period=PERIOD, first=0.3, seconds=40) -> None:
+    sr = 22050
+    rng = np.random.default_rng(1)
+    x = (rng.standard_normal(seconds * sr) * 0.02).astype(np.float32)
+    t = first
+    while t < seconds - 0.1:
+        x[int(t * sr):int(t * sr) + int(0.03 * sr)] += 0.8
+        t += period
+    ff("-f", "f32le", "-ar", str(sr), "-ac", "1", "-i", "-", str(path)) if False else subprocess.run(
+        ["ffmpeg", "-y", "-v", "error", "-f", "f32le", "-ar", str(sr), "-ac", "1", "-i", "-", str(path)],
+        input=x.tobytes(), check=True)
+
+
+@pytest.fixture
+def project(tmp_path) -> Path:
+    """Two 8 s landscape clips with a quiet hum, a click-track song, and cuts that are not on the beat."""
+    for name, color in (("a.mp4", "blue"), ("b.mp4", "green")):
+        ff("-f", "lavfi", "-i", f"testsrc2=s=640x360:d=8:r=30", "-f", "lavfi", "-i", "sine=frequency=200:duration=8",
+           "-af", "volume=0.05", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(tmp_path / name))
+    click_wav(tmp_path / "song.wav")
+    (tmp_path / "cuts.txt").write_text("a.mp4 0 3.3\nb.mp4 1 4.2\na.mp4 4 6.9\n")
+    (tmp_path / "reel.settings.json").write_text(json.dumps({"music": "song.wav", "musicVolume": 1.0, "duck": False}))
+    return tmp_path
+
+
+def messages():
+    log = []
+    return log, log.append
+
+
+def test_one_call_makes_the_reel_with_music_and_cuts_on_the_beat(project):
+    log, say = messages()
+    out = reel.run(project, say=say)
+    assert out == project / "reel.mp4" and out.exists()
+    total = duration(out)
+    assert abs(total / PERIOD - round(total / PERIOD)) < 0.08          # the whole reel is a whole number of beats
+    assert level(out, 3, 2) > level(project / "a.mp4", 3, 2) + 8       # the song is clearly in the mix
+    assert any("Beat:" in m and "75 bpm" in m for m in log)
+
+
+def test_the_users_cuts_file_is_never_changed_and_nothing_is_left_behind(project):
+    before = (project / "cuts.txt").read_text()
+    reel.run(project, say=lambda _: None)
+    assert (project / "cuts.txt").read_text() == before
+    assert not (project / ".reel-work").exists()
+
+
+def test_without_beat_sync_the_cuts_are_left_as_written(project):
+    reel.run(project, {"beatSync": False}, say=lambda _: None)
+    assert duration(project / "reel.mp4") == pytest.approx(3.3 + 3.2 + 2.9, abs=0.15)
+
+
+def test_beat_sync_can_be_turned_off_in_the_settings_file(project):
+    (project / "reel.settings.json").write_text(json.dumps({"music": "song.wav", "beatSync": False}))
+    reel.run(project, say=lambda _: None)
+    assert duration(project / "reel.mp4") == pytest.approx(9.4, abs=0.15)
+
+
+def test_with_no_cuts_file_it_suggests_cuts_writes_them_and_renders(tmp_path):
+    ff("-f", "lavfi", "-i", "testsrc2=s=640x360:d=8:r=30", "-f", "lavfi", "-i", "sine=frequency=200:duration=8",
+       "-af", "volume=0.05", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(tmp_path / "a.mp4"))
+    log, say = messages()
+    reel.run(tmp_path, say=say)
+    assert (tmp_path / "cuts.txt").read_text().startswith("# Suggested by suggest.py")
+    assert (tmp_path / "reel.mp4").exists()
+    assert any("suggesting cuts" in m for m in log)
+
+
+def test_a_missing_music_file_is_reported_before_anything_is_rendered(project):
+    (project / "reel.settings.json").write_text(json.dumps({"music": "gone.mp3"}))
+    with pytest.raises(SystemExit, match="gone.mp3"):
+        reel.run(project, say=lambda _: None)
+    assert not (project / "reel.mp4").exists()
+
+
+def test_captions_from_a_stand_in_transcriber_are_burned_in(project):
+    def transcribe(_):
+        return [{"start": 0.5, "end": 2.0, "text": "Hello there", "no_speech_prob": 0.0, "avg_logprob": -0.2,
+                 "compression_ratio": 1.0, "words": [{"start": 0.5, "end": 1.2, "word": " Hello"}, {"start": 1.2, "end": 2.0, "word": " there"}]}]
+    log, say = messages()
+    plain = reel.run(project, {"beatSync": False}, say=say)
+    shutil.copy(plain, project / "plain.mp4")
+    reel.run(project, {"beatSync": False, "captions": True}, say=say, transcriber=transcribe)
+    assert any("caption(s) burned in" in m for m in log)
+
+    def frame(path):
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", "1.0", "-i", str(path), "-frames:v", "1", "-f", "rawvideo",
+                              "-pix_fmt", "gray", "-"], capture_output=True, check=True).stdout
+        return np.frombuffer(raw, np.uint8).astype(int)
+    assert np.abs(frame(project / "reel.mp4") - frame(project / "plain.mp4")).sum() > 50_000
+
+
+@pytest.mark.skipif(not shutil.which("say"), reason="macOS say not available")
+def test_narration_is_spoken_over_the_cuts(project):
+    (project / "narration.txt").write_text("First scene here.\n-\nThird scene.\n")
+    log, say = messages()
+    reel.run(project, {"music": None, "beatSync": False}, say=say)
+    out = project / "reel.mp4"
+    assert any("narration line" in m for m in log)
+    assert level(out, 0.4, 1.5) > level(project / "a.mp4", 0.4, 1.5) + 8
+
+
+def test_a_narration_with_the_wrong_number_of_lines_stops_early_and_says_so(project):
+    (project / "narration.txt").write_text("Only one line.\n")
+    with pytest.raises(SystemExit, match="1 lines but 3 cuts"):
+        reel.run(project, say=lambda _: None)
+    assert not (project / "reel.mp4").exists()
+
+
+# ---------------------------------------------------------------- watching
+
+def test_a_snapshot_changes_when_the_cuts_the_settings_or_a_clip_change(project):
+    first = reel.snapshot(project)
+    (project / "cuts.txt").write_text("a.mp4 0 2\n")
+    second = reel.snapshot(project)
+    assert second != first
+    shutil.copy(project / "a.mp4", project / "c.mp4")
+    assert reel.snapshot(project) != second
+    assert "reel.mp4" not in reel.snapshot(project)
+
+
+def test_the_watch_renders_first_then_again_after_a_change_has_settled(project):
+    renders = []
+    clock = {"n": 0}
+    messages_ = []
+
+    def sleep(_):
+        clock["n"] += 1
+        if clock["n"] == 2:                       # while waiting after the first render: cuts.txt is saved...
+            (project / "cuts.txt").write_text("a.mp4 0 2\n")
+        if clock["n"] == 3:                       # ...and saved again before things have settled
+            (project / "cuts.txt").write_text("a.mp4 0 3\n")
+
+    reel.watch(project, lambda: renders.append(clock["n"]), sleep=sleep, max_renders=2, say=messages_.append)
+    assert len(renders) == 2 and renders[1] > renders[0]
+    assert any("Change seen" in m for m in messages_)
+
+
+def test_an_edit_made_during_a_render_triggers_the_next_one_without_waiting(project):
+    calls = []
+
+    def render():
+        calls.append(1)
+        if len(calls) == 1:
+            (project / "cuts.txt").write_text("a.mp4 0 2\n")   # changed while rendering
+
+    waits = []
+    reel.watch(project, render, sleep=waits.append, max_renders=2, say=lambda _: None)
+    assert len(calls) == 2
+    assert reel.WATCHED  # and it never sat in the "waiting for changes" loop with interval sleeps
+    assert waits.count(1.0) == 0
+
+
+def test_a_failing_render_does_not_end_the_watch(project):
+    calls = []
+
+    def render():
+        calls.append(1)
+        raise RuntimeError("boom") if len(calls) == 1 else SystemExit("still broken")
+
+    log = []
+    touched = []
+
+    def sleep(_):
+        if not touched:                      # one edit, made while waiting, then quiet so the watch can settle
+            touched.append(1)
+            (project / "cuts.txt").write_text("a.mp4 0 2\n")
+
+    reel.watch(project, render, sleep=sleep, max_renders=2, say=log.append)
+    assert len(calls) == 2
+    assert any("Render failed: boom" in m for m in log) and any("Not rendered: still broken" in m for m in log)
+
+
+# ---------------------------------------------------------------- picture delay
+
+def colour_reel(tmp_path, boundaries, late=0.0):
+    """A 320x240 video with hard colour changes at `boundaries` seconds (+ late), 30 fps."""
+    colours = ["red", "green", "blue", "yellow", "white"]
+    parts, last = [], 0.0
+    for i, b in enumerate(boundaries + [boundaries[-1] + 2]):
+        end = b + (late if i < len(boundaries) else 0)
+        parts.append(f"color=c={colours[i % 5]}:s=320x240:d={end - last:.3f}:r=30")
+        last = end
+    inputs = []
+    for p in parts:
+        inputs += ["-f", "lavfi", "-i", p]
+    concat = "".join(f"[{i}:v]" for i in range(len(parts))) + f"concat=n={len(parts)}:v=1:a=0[v]"
+    out = tmp_path / "colours.mp4"
+    ff(*inputs, "-filter_complex", concat, "-map", "[v]", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(out))
+    return out
+
+
+def test_the_picture_delay_is_measured_from_where_the_cuts_really_land(tmp_path):
+    video = colour_reel(tmp_path, [3.0, 6.0, 9.0], late=0.06)
+    delay = reel.picture_delay(video, [3.0, 3.0, 3.0, 2.0])
+    assert delay == pytest.approx(0.06, abs=0.04)
+
+
+def test_with_no_visible_cuts_the_constant_start_delay_is_used(tmp_path):
+    ff("-f", "lavfi", "-i", "color=c=red:s=320x240:d=6:r=30", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(tmp_path / "flat.mp4"))
+    assert reel.picture_delay(tmp_path / "flat.mp4", [3.0, 3.0]) == reel.VIDEO_START
+
+
+def test_the_music_is_delayed_to_match_the_late_picture():
+    from audiomix import build_graph
+    assert "adelay=60:all=1,volume=" in build_graph(0, True, 0.5, False, 8.0, 1.5, music_delay_ms=60)
+    assert "adelay" not in build_graph(0, True, 0.5, False, 8.0, 1.5)

@@ -38,6 +38,11 @@ const VALIDATORS: Record<keyof ReelSettings, (value: unknown) => boolean> = {
   duck: isBoolean,
   normalize: isBoolean,
   maxLength: (v) => v === null || isNumber(v),
+  captions: isBoolean,
+  beatSync: isBoolean,
+  reframe: isBoolean,
+  musicStart: isNumber,
+  voice: (v) => v === null || typeof v === 'string',
 }
 
 /**
