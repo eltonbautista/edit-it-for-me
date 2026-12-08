@@ -1,18 +1,19 @@
 import type { ReelSettings, Summary } from '../core/types'
+import { parseSettings, parseSummary } from './parse'
+import { WATCHED_FILES, isClipName } from './ProjectStore'
 import type { ChangeKind, FileRead, ProjectStore } from './ProjectStore'
 
-// TODO(human): implement FsAccessStore (and the three functions below it) so that
-// src/store/FsAccessStore.test.ts passes. Everything throws until you do. Delete this comment when you are done.
-//
-// Tools you already have:
-//  - parseSummary / parseSettings from './parse' (validate and merge defaults; they throw clear errors)
-//  - isClipName, WATCHED_FILES, ChangeKind from './ProjectStore'
-//  - src/test/fakeFs.ts shows exactly which handle methods the tests provide
+const READ_WRITE = { mode: 'readwrite' } as const
+
+/** What each watcher last saw: file name -> lastModified (null = missing). Undefined until its first poll. */
+type Seen = Map<string, number | null>
 
 /** A project folder opened through the browser's File System Access API. */
 export class FsAccessStore implements ProjectStore {
   /** Kept so the folder can be saved in the recent-projects list. */
   readonly handle: FileSystemDirectoryHandle
+  /** One entry per active watch(); our own writes update all of them so they are not reported. */
+  private readonly watchers = new Set<Seen>()
 
   constructor(handle: FileSystemDirectoryHandle) {
     this.handle = handle
@@ -23,53 +24,118 @@ export class FsAccessStore implements ProjectStore {
   }
 
   async readCuts(): Promise<FileRead | null> {
-    throw new Error('FsAccessStore.readCuts is not implemented yet')
+    const file = await this.getFile(WATCHED_FILES.cuts)
+    return file ? { text: await file.text(), modified: file.lastModified } : null
   }
 
-  async writeCuts(_text: string): Promise<number> {
-    throw new Error('FsAccessStore.writeCuts is not implemented yet')
+  async writeCuts(text: string): Promise<number> {
+    return this.writeOwn(WATCHED_FILES.cuts, text)
   }
 
   async readSummary(): Promise<Summary | null> {
-    throw new Error('FsAccessStore.readSummary is not implemented yet')
+    const file = await this.getFile(WATCHED_FILES.summary)
+    return file ? parseSummary(await file.text()) : null
   }
 
   async readSettings(): Promise<ReelSettings | null> {
-    throw new Error('FsAccessStore.readSettings is not implemented yet')
+    const file = await this.getFile(WATCHED_FILES.settings)
+    return file ? parseSettings(await file.text()) : null
   }
 
-  async writeSettings(_settings: ReelSettings): Promise<void> {
-    throw new Error('FsAccessStore.writeSettings is not implemented yet')
+  async writeSettings(settings: ReelSettings): Promise<void> {
+    await this.writeOwn(WATCHED_FILES.settings, JSON.stringify(settings, null, 2) + '\n')
   }
 
   async listClips(): Promise<string[]> {
-    throw new Error('FsAccessStore.listClips is not implemented yet')
+    const names: string[] = []
+    for await (const entry of this.handle.values()) {
+      if (entry.kind === 'file' && isClipName(entry.name)) names.push(entry.name)
+    }
+    return names.sort()
   }
 
-  async getClipUrl(_file: string): Promise<string | null> {
-    throw new Error('FsAccessStore.getClipUrl is not implemented yet')
+  async getClipUrl(file: string): Promise<string | null> {
+    const found = await this.getFile(file)
+    return found ? URL.createObjectURL(found) : null
   }
 
   async getRenderUrl(): Promise<{ url: string; modified: number } | null> {
-    throw new Error('FsAccessStore.getRenderUrl is not implemented yet')
+    const found = await this.getFile(WATCHED_FILES.render)
+    return found ? { url: URL.createObjectURL(found), modified: found.lastModified } : null
   }
 
-  watch(_onChange: (kind: ChangeKind) => void, _intervalMs?: number): () => void {
-    throw new Error('FsAccessStore.watch is not implemented yet')
+  watch(onChange: (kind: ChangeKind) => void, intervalMs = 1000): () => void {
+    const seen: Seen = new Map()
+    let baselined = false
+    let polling = false
+    this.watchers.add(seen)
+
+    const poll = async () => {
+      if (polling) return // a slow poll must not overlap the next one
+      polling = true
+      try {
+        for (const kind of Object.keys(WATCHED_FILES) as ChangeKind[]) {
+          const name = WATCHED_FILES[kind]
+          const current = (await this.getFile(name))?.lastModified ?? null
+          const before = seen.get(name)
+          if (baselined && before !== current) {
+            seen.set(name, current)
+            onChange(kind)
+          } else if (!baselined || before === undefined) {
+            seen.set(name, current)
+          }
+        }
+        baselined = true
+      } finally {
+        polling = false
+      }
+    }
+
+    const timer = setInterval(() => void poll().catch(() => {}), intervalMs)
+    return () => {
+      clearInterval(timer)
+      this.watchers.delete(seen)
+    }
+  }
+
+  /** The file, or null if it does not exist. Any other error is a real problem and propagates. */
+  private async getFile(name: string): Promise<File | null> {
+    try {
+      return await (await this.handle.getFileHandle(name)).getFile()
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'NotFoundError') return null
+      throw error
+    }
+  }
+
+  /** Writes a file, then tells every watcher this change was ours. Returns the new lastModified. */
+  private async writeOwn(name: string, text: string): Promise<number> {
+    const fileHandle = await this.handle.getFileHandle(name, { create: true })
+    const writable = await fileHandle.createWritable()
+    await writable.write(text)
+    await writable.close() // nothing reaches the disk until close()
+    const modified = (await fileHandle.getFile()).lastModified
+    for (const seen of this.watchers) seen.set(name, modified)
+    return modified
   }
 }
 
 /** Shows the browser's folder picker. Returns null if the person closes it without choosing (an AbortError). */
 export async function openProjectFolder(): Promise<FsAccessStore | null> {
-  throw new Error('openProjectFolder is not implemented yet')
+  try {
+    return new FsAccessStore(await showDirectoryPicker(READ_WRITE))
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') return null
+    throw error
+  }
 }
 
 /** Reopens a saved folder. Returns 'needs-permission' (never asks, never throws) when read-write access is not granted. */
-export async function reopen(_handle: FileSystemDirectoryHandle): Promise<FsAccessStore | 'needs-permission'> {
-  throw new Error('reopen is not implemented yet')
+export async function reopen(handle: FileSystemDirectoryHandle): Promise<FsAccessStore | 'needs-permission'> {
+  return (await handle.queryPermission(READ_WRITE)) === 'granted' ? new FsAccessStore(handle) : 'needs-permission'
 }
 
 /** Asks the browser for read-write access (must be called from a click). Returns the store, or null if refused. */
-export async function grantPermission(_handle: FileSystemDirectoryHandle): Promise<FsAccessStore | null> {
-  throw new Error('grantPermission is not implemented yet')
+export async function grantPermission(handle: FileSystemDirectoryHandle): Promise<FsAccessStore | null> {
+  return (await handle.requestPermission(READ_WRITE)) === 'granted' ? new FsAccessStore(handle) : null
 }
