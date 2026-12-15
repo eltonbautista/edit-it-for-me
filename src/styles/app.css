@@ -107,6 +107,8 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 .opt select, .opt__num, .opt__text { border: 1px solid var(--ln); border-radius: 8px; background: var(--bg); padding: 4px 8px; font: 600 13px var(--font-ui); }
 .opt__num { width: 70px; text-align: right; }
 .opt__text { width: 150px; }
+.opt__problem { flex-basis: 100%; color: var(--bad, #b3261e); font: 500 12px var(--font-ui); }
+.opt:has(.opt__problem) { flex-wrap: wrap; }
 
 .plan { display: flex; flex-direction: column; gap: 8px; }
 .plan__text { width: 100%; min-height: 110px; resize: vertical; border: 1px solid var(--ln); border-radius: 10px; background: var(--pn); padding: 8px 10px; font: 13px/1.5 var(--font-ui); color: inherit; }

@@ -17,9 +17,11 @@ One command reads everything from the project folder (`reel.settings.json`, `cut
 
 - **Suggested cuts** when there is no `cuts.txt`: scene changes (ffmpeg), minus **junk** (very dark, blurry or shaky stretches), trimmed to the talking in quiet clips, at most 6 s of each shot's sharpest moment. Delete the ones you don't want.
 - **Beat sync:** finds the song's beat and moves every cut's end to the nearest beat, in whole frames so it never drifts. Your `cuts.txt` isn't changed; the snapped timings are used for the render only. "Music starts at" picks where in the song to begin (it starts on the first beat after that), so there is no need to trim the song by hand.
+- **Your own cut times:** if the song changes somewhere the steady beat can't see (a new section at 0:12), type those moments into "Cut at song times" (`cutTimes` in the settings, e.g. `0:12, 0:21.5`). Each time is where a cut ends, in the song's own clock, so the cut lands exactly there and beat snapping is skipped. Cuts after the last time keep the length written in `cuts.txt`. Blank means automatic.
 - **Auto-reframe:** a landscape clip is cropped to vertical around the faces in it (OpenCV), panning smoothly as they move. Clips with no face keep the usual middle crop.
 - **Captions:** Whisper transcribes what is said and the subtitles are burned in. Whisper invents words from wind and engine noise, so every line is checked first (its own confidence, repeated text, stray characters from other alphabets) and a clip with no real speech gets no captions.
-- **Narration:** one line per cut in `narration.txt`, spoken with macOS `say`, with the music dipping under the voice.
+- **Narration:** one line per cut in `narration.txt`, spoken with macOS `say` (pick any installed voice in "Narration voice"), with the music dipping under the voice.
+- **Your own voice, or another AI voice:** put a recording in the folder (a voice memo, or a file made by any other text-to-speech tool) and name it in "Voiceover file" (`voiceover`), with "Voiceover starts at" for where it begins in the reel. It replaces `narration.txt`, is levelled, and the music dips under it.
 - **The mix:** the clips' sound, the song (fade in and out, optional ducking) and the voice, levelled so each can be heard. Music and voice are timed against where the cuts really land in the picture.
 
 Everything runs on your machine. Nothing is uploaded, and the app itself still never renders or calls an LLM.
@@ -81,6 +83,7 @@ The app and `reel.py` work with these files in the folder you open:
 | `plan.txt` | you, in the app | Your editing plan, for Claude to read |
 | `reel.settings.json` | the app | Your options (fit, music, beat sync, captions, reframe, ...) |
 | `narration.txt` | Claude, or you | Optional voiceover: one line per cut (`-` keeps a cut silent) |
+| your voiceover file | you | Optional recording named by `voiceover` in the settings; used instead of `narration.txt` |
 | `summary.txt`, `summary.json` | `summarize.py` | What's in each clip |
 | `reel.mp4` | `reel.py` | The latest render |
 | `.analysis-cache.json`, `.summary-cache.json` | the scripts | Hidden caches so a second run is fast |

@@ -32,6 +32,13 @@ def level(path: Path, start: float, length: float) -> float:
     return float(err.split("mean_volume: ")[1].split(" dB")[0])
 
 
+def level_at(path: Path, start: float, length: float, hz: int) -> float:
+    """Loudness of just one pitch, so a test tone can be found inside a mix."""
+    err = subprocess.run(["ffmpeg", "-hide_banner", "-ss", str(start), "-t", str(length), "-i", str(path), "-vn",
+                          "-af", f"bandpass=f={hz}:width_type=h:w=40,volumedetect", "-f", "null", "-"], capture_output=True, text=True).stderr
+    return float(err.split("mean_volume: ")[1].split(" dB")[0])
+
+
 def click_wav(path: Path, period=PERIOD, first=0.3, seconds=40) -> None:
     sr = 22050
     rng = np.random.default_rng(1)
@@ -142,6 +149,64 @@ def test_a_narration_with_the_wrong_number_of_lines_stops_early_and_says_so(proj
 
 
 # ---------------------------------------------------------------- watching
+
+def test_cut_times_place_the_cuts_where_the_user_says_not_on_the_grid(project):
+    (project / "reel.settings.json").write_text(json.dumps({"music": "song.wav", "cutTimes": [2.5, 6.1], "musicVolume": 1.0, "duck": False}))
+    log, say = messages()
+    reel.run(project, say=say)
+    assert duration(project / "reel.mp4") == pytest.approx(6.1 + 2.9, abs=0.15)   # 2.5 + 3.6 + last cut as written
+    assert any("Cuts placed at your 2 song time" in m for m in log) and not any("Beat:" in m for m in log)
+
+
+def test_cut_times_are_song_times_so_music_start_shifts_the_reel(project):
+    (project / "reel.settings.json").write_text(json.dumps({"music": "song.wav", "musicStart": 10, "cutTimes": [12.0]}))
+    reel.run(project, say=lambda _: None)
+    assert duration(project / "reel.mp4") == pytest.approx(2.0 + 3.2 + 2.9, abs=0.15)
+
+
+def test_bad_cut_times_stop_before_rendering_and_say_why(project):
+    (project / "reel.settings.json").write_text(json.dumps({"music": "song.wav", "cutTimes": [30.0]}))
+    with pytest.raises(SystemExit, match="Cut 1 would run"):
+        reel.run(project, say=lambda _: None)
+    assert not (project / "reel.mp4").exists() and not (project / ".reel-work").exists()
+
+
+def test_cut_times_without_music_are_refused(project):
+    (project / "reel.settings.json").write_text(json.dumps({"cutTimes": [2.0]}))
+    with pytest.raises(SystemExit, match="need music"):
+        reel.run(project, say=lambda _: None)
+
+
+def test_a_voiceover_file_is_laid_over_the_reel_at_its_start_time(project):
+    ff("-f", "lavfi", "-i", "sine=frequency=500:duration=2", str(project / "me.wav"))
+    (project / "reel.settings.json").write_text(json.dumps({"voiceover": "me.wav", "voiceoverStart": 3.0}))
+    log, say = messages()
+    reel.run(project, say=say)
+    out = project / "reel.mp4"
+    assert any("me.wav" in m and "3 s" in m for m in log)
+    assert level_at(out, 3.3, 1.5, 500) > level_at(out, 0.3, 1.5, 500) + 20      # the voice is there only from 3 s
+
+
+def test_a_voiceover_file_replaces_narration_txt(project):
+    ff("-f", "lavfi", "-i", "sine=frequency=500:duration=1", str(project / "me.wav"))
+    (project / "narration.txt").write_text("Only one line.\n")           # wrong length: would stop a render
+    (project / "reel.settings.json").write_text(json.dumps({"voiceover": "me.wav"}))
+    log, say = messages()
+    reel.run(project, say=say)
+    assert any("narration.txt is ignored" in m for m in log) and (project / "reel.mp4").exists()
+
+
+def test_a_missing_voiceover_file_is_reported_before_rendering(project):
+    with pytest.raises(SystemExit, match="voiceover file .*nope.wav is not there"):
+        reel.run(project, {"voiceover": "nope.wav"}, say=lambda _: None)
+    assert not (project / "reel.mp4").exists()
+
+
+def test_the_watch_notices_a_changed_voiceover_file(project):
+    ff("-f", "lavfi", "-i", "sine=duration=1", str(project / "me.wav"))
+    (project / "reel.settings.json").write_text(json.dumps({"voiceover": "me.wav"}))
+    assert "me.wav" in reel.snapshot(project)
+
 
 def test_a_snapshot_changes_when_the_cuts_the_settings_or_a_clip_change(project):
     first = reel.snapshot(project)

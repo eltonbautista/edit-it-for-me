@@ -104,3 +104,37 @@ def test_a_cut_is_not_stretched_past_the_footage_it_has():
 def test_bad_arguments_are_refused():
     with pytest.raises(ValueError):
         beats.snap_lengths([1.0], period=0, fps=30)
+
+
+# ---- manual cut times: the user says where in the song each cut ends
+
+def test_manual_cuts_end_exactly_at_the_song_times_given():
+    out = beats.manual_lengths([4.0, 4.0, 4.0], [12.0, 20.5], music_from=8.0, fps=30)
+    assert out == [pytest.approx(4.0), pytest.approx(8.5), 4.0]          # the last cut keeps its written length
+
+
+def test_manual_boundaries_are_whole_frames_without_drift():
+    out = beats.manual_lengths([1, 1, 1], [0.5, 1.01, 1.52], music_from=0.0, fps=30)
+    assert sum(out) == pytest.approx(1.52, abs=1 / 60)
+    assert all(round(x * 30) == pytest.approx(x * 30) for x in out)
+
+
+def test_a_time_for_every_cut_also_sets_where_the_reel_ends():
+    assert beats.manual_lengths([4.0, 4.0], [2.0, 9.0], 0.0, 30) == [pytest.approx(2.0), pytest.approx(7.0)]
+
+
+def test_more_times_than_cuts_is_refused():
+    with pytest.raises(ValueError, match="3 cut times but only 2 cuts"):
+        beats.manual_lengths([4.0, 4.0], [1.0, 2.0, 3.0], 0.0, 30)
+
+
+def test_times_out_of_order_or_too_close_are_refused_by_number():
+    with pytest.raises(ValueError, match="Cut time 2"):
+        beats.manual_lengths([4.0, 4.0, 4.0], [5.0, 4.0], 0.0, 30)
+    with pytest.raises(ValueError, match="Cut time 1"):
+        beats.manual_lengths([4.0, 4.0], [8.1], music_from=8.0, fps=30)
+
+
+def test_a_cut_longer_than_its_footage_is_refused_with_both_numbers():
+    with pytest.raises(ValueError, match=r"Cut 1 would run 9\.00 s .* only has 4\.00 s"):
+        beats.manual_lengths([4.0, 4.0], [9.0], 0.0, 30, max_lengths=[4.0, None])

@@ -58,5 +58,27 @@ def test_defaults_match_the_apps_defaults():
         match = re.search(rf"\b{key}:\s*([^,\n]+)", block)
         assert match, f"{key} is missing from DEFAULT_SETTINGS in types.ts"
         ts_value = match.group(1).strip().strip("'\"")
-        expected = {True: "true", False: "false", None: "null"}.get(value, str(value)) if not isinstance(value, (int, float)) or isinstance(value, bool) else str(value)
+        if isinstance(value, list):
+            expected = "[]" if not value else str(value)
+        elif isinstance(value, (int, float)) and not isinstance(value, bool):
+            expected = str(value)
+        else:
+            expected = {True: "true", False: "false", None: "null"}.get(value, str(value))
         assert ts_value == expected, f"{key}: types.ts has {ts_value}, settings.py has {expected}"
+
+
+def test_cut_times_and_voiceover_have_quiet_defaults():
+    assert settings.DEFAULTS["cutTimes"] == [] and settings.DEFAULTS["voiceover"] is None and settings.DEFAULTS["voiceoverStart"] == 0
+
+
+@pytest.mark.parametrize("bad", ['{"cutTimes": "0:12"}', '{"cutTimes": [12, "x"]}', '{"cutTimes": [-1]}', '{"voiceoverStart": -2}', '{"voiceover": 3}'])
+def test_bad_cut_times_and_voiceover_are_refused(tmp_path, bad):
+    (tmp_path / "reel.settings.json").write_text(bad)
+    with pytest.raises(SystemExit):
+        settings.load(tmp_path)
+
+
+def test_changing_one_folders_cut_times_never_changes_the_defaults(tmp_path):
+    got = settings.load(tmp_path)
+    got["cutTimes"].append(5)
+    assert settings.load(tmp_path)["cutTimes"] == []

@@ -2,6 +2,7 @@
 reel.settings.json as the scripts see it. The same keys and defaults as ReelSettings in src/core/types.ts:
 the app writes this file, reel.py reads it, so changing an option in the app changes the next render.
 """
+import copy
 import json
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -23,6 +24,9 @@ DEFAULTS: Dict[str, Any] = {
     "reframe": True,
     "musicStart": 0,
     "voice": None,
+    "cutTimes": [],
+    "voiceover": None,
+    "voiceoverStart": 0,
 }
 
 
@@ -45,6 +49,9 @@ VALID = {
     "reframe": lambda v: isinstance(v, bool),
     "musicStart": _is_number,
     "voice": lambda v: v is None or isinstance(v, str),
+    "cutTimes": lambda v: isinstance(v, list) and all(_is_number(x) and x >= 0 for x in v),
+    "voiceover": lambda v: v is None or isinstance(v, str),
+    "voiceoverStart": lambda v: _is_number(v) and v >= 0,
 }
 
 
@@ -56,7 +63,7 @@ def parse(text: str) -> Dict[str, Any]:
         raise SystemExit(f"{SETTINGS_FILE} is not valid JSON")
     if not isinstance(data, dict):
         raise SystemExit(f"{SETTINGS_FILE} must contain a JSON object")
-    merged = dict(DEFAULTS)
+    merged = copy.deepcopy(DEFAULTS)
     for key, check in VALID.items():
         if key in data:
             if not check(data[key]):
@@ -68,7 +75,7 @@ def parse(text: str) -> Dict[str, Any]:
 def load(folder: Path, overrides: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """The folder's settings (defaults when there is no file), then any command-line overrides on top."""
     path = folder / SETTINGS_FILE
-    settings = parse(path.read_text(encoding="utf-8")) if path.exists() else dict(DEFAULTS)
+    settings = parse(path.read_text(encoding="utf-8")) if path.exists() else copy.deepcopy(DEFAULTS)
     for key, value in (overrides or {}).items():
         if value is not None:
             settings[key] = value

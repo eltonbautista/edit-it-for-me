@@ -43,6 +43,9 @@ const VALIDATORS: Record<keyof ReelSettings, (value: unknown) => boolean> = {
   reframe: isBoolean,
   musicStart: isNumber,
   voice: (v) => v === null || typeof v === 'string',
+  cutTimes: (v) => Array.isArray(v) && v.every((x: unknown) => typeof x === 'number' && Number.isFinite(x) && x >= 0),
+  voiceover: (v) => v === null || typeof v === 'string',
+  voiceoverStart: (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0,
 }
 
 /**
@@ -52,7 +55,7 @@ const VALIDATORS: Record<keyof ReelSettings, (value: unknown) => boolean> = {
 export function parseSettings(text: string): ReelSettings {
   const data = parseJson(text, 'reel.settings.json')
   if (!isRecord(data)) throw new Error('reel.settings.json must contain a JSON object')
-  const settings: Record<string, unknown> = { ...DEFAULT_SETTINGS }
+  const settings: Record<string, unknown> = { ...DEFAULT_SETTINGS, cutTimes: [] } // a fresh array: callers may push to it
   for (const key of Object.keys(VALIDATORS) as (keyof ReelSettings)[]) {
     if (!(key in data)) continue
     if (!VALIDATORS[key](data[key])) throw new Error(`reel.settings.json: "${key}" has an invalid value`)

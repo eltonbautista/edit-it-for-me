@@ -21,6 +21,20 @@ describe('parseSummary', () => {
 })
 
 describe('parseSettings', () => {
+  it('reads cut times and a voiceover, and refuses bad ones by name', () => {
+    expect(parseSettings('{"cutTimes":[12,21.5],"voiceover":"me.m4a","voiceoverStart":2}')).toEqual({
+      ...DEFAULT_SETTINGS, cutTimes: [12, 21.5], voiceover: 'me.m4a', voiceoverStart: 2,
+    })
+    expect(() => parseSettings('{"cutTimes":"0:12"}')).toThrow(/"cutTimes"/)
+    expect(() => parseSettings('{"cutTimes":[1,"x"]}')).toThrow(/"cutTimes"/)
+    expect(() => parseSettings('{"voiceoverStart":-1}')).toThrow(/"voiceoverStart"/)
+  })
+
+  it('gives each read its own empty cut-times list', () => {
+    parseSettings('{}').cutTimes.push(5)
+    expect(parseSettings('{}').cutTimes).toEqual([])
+  })
+
   it('fills missing settings from the defaults', () => {
     expect(parseSettings('{"fit":"blur","maxLength":60}')).toEqual({ ...DEFAULT_SETTINGS, fit: 'blur', maxLength: 60 })
   })

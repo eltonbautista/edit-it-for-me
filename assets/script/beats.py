@@ -143,3 +143,30 @@ def snap_lengths(lengths: Sequence[float], period: float, fps: float,
         out.append((frames - prev_frames) / fps)
         prev_beats, prev_frames = beats, frames
     return out
+
+
+def manual_lengths(lengths: Sequence[float], cut_times: Sequence[float], music_from: float, fps: float,
+                   max_lengths: Optional[Sequence[Optional[float]]] = None, min_length: float = 0.3) -> List[float]:
+    """
+    Cut lengths for cuts the user placed by hand. `cut_times[i]` is the moment IN THE SONG (seconds) where cut i
+    ends and the next one starts; the reel begins at `music_from`. Cuts beyond the list keep their written length.
+    Boundaries are rounded to whole frames and lengths are their differences (no drift). Raises ValueError, in
+    plain words, when the times cannot work: out of order, too close together, or longer than the footage.
+    """
+    if len(cut_times) > len(lengths):
+        raise ValueError(f"{len(cut_times)} cut times but only {len(lengths)} cuts: each time is where one cut ends")
+    out = list(lengths)
+    prev_time = music_from
+    prev_frames = 0
+    for i, at in enumerate(cut_times):
+        if at - prev_time < min_length:
+            where = "the music's start" if i == 0 else f"cut time {i}"
+            raise ValueError(f"Cut time {i + 1} ({at:g} s) is too close to {where} ({prev_time:g} s): cuts need at least {min_length:g} s")
+        frames = int(round((at - music_from) * fps))
+        length = (frames - prev_frames) / fps
+        cap = max_lengths[i] if max_lengths is not None else None
+        if cap is not None and length > cap + 1e-6:
+            raise ValueError(f"Cut {i + 1} would run {length:.2f} s (song time {prev_time:g} to {at:g}) but its clip only has {cap:.2f} s left after its start")
+        out[i] = length
+        prev_time, prev_frames = at, frames
+    return out

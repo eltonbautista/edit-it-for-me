@@ -28,7 +28,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_DIR = SCRIPT_DIR.parent.parent
 WORK = ".reel-work"
 OUTPUT = "reel.mp4"
-WATCHED = ("cuts.txt", "reel.settings.json", "narration.txt")
+WATCHED = ("cuts.txt", "reel.settings.json", "narration.txt")   # plus the music and voiceover files named in the settings
 
 
 def _use_project_python() -> None:
@@ -111,16 +111,24 @@ def run(folder: Path, overrides: Optional[Dict[str, Any]] = None, say: Callable[
     # 2. music, and the beat
     music = None
     music_from = 0.0
+    if s["cutTimes"] and not s["music"]:
+        sys.exit("cutTimes are song times, so they need music (set \"music\" in reel.settings.json)")
     if s["music"]:
         song = folder / s["music"]
         if not song.exists():
             sys.exit(f"The music file {song} is not there (reel.settings.json says \"music\": \"{s['music']}\")")
         music_from = float(s["musicStart"])
-        if s["beatSync"]:
+        caps = [seg.info.duration - seg.start for seg in segments]
+        if s["cutTimes"]:
+            try:
+                lengths = beats.manual_lengths(lengths, s["cutTimes"], music_from, reel_maker.FPS, caps)
+            except ValueError as err:
+                sys.exit(f"cutTimes in {settings.SETTINGS_FILE}: {err}")
+            say(f"Cuts placed at your {len(s['cutTimes'])} song time(s) (reel {sum(lengths):.1f} s)")
+        elif s["beatSync"]:
             grid = beats.analyze(song, start=music_from)
             if grid is not None and grid.clear:
                 music_from += grid.phase   # start the song exactly on a beat, so the reel's first frame is beat 0
-                caps = [seg.info.duration - seg.start for seg in segments]
                 lengths = beats.snap_lengths(lengths, grid.period, reel_maker.FPS, caps)
                 say(f"Beat: {60 / grid.period:.0f} bpm. Every cut now ends on a beat (reel {sum(lengths):.1f} s)")
             else:
@@ -131,7 +139,14 @@ def run(folder: Path, overrides: Optional[Dict[str, Any]] = None, say: Callable[
     voices: List = []
     narration_file = folder / "narration.txt"
     spoken = None
-    if narration_file.exists():
+    recording = None
+    if s["voiceover"]:
+        recording = folder / s["voiceover"]
+        if not recording.is_file():
+            sys.exit(f"The voiceover file {recording} is not there (reel.settings.json says \"voiceover\": \"{s['voiceover']}\")")
+        if narration_file.exists():
+            say("Using your voiceover file; narration.txt is ignored")
+    elif narration_file.exists():
         spoken = narrate.placements(narrate.read_lines(narration_file), lengths, 0.3)
         if s["removeSilence"]:
             say("Note: with 'remove pauses' on, narration timing follows the cuts as written, so it may drift")
@@ -172,7 +187,7 @@ def run(folder: Path, overrides: Optional[Dict[str, Any]] = None, say: Callable[
         if result.returncode:
             sys.exit(f"The render failed:\n{(result.stderr or result.stdout).strip()[-1200:]}")
         video = base
-        delay = picture_delay(base, lengths) if (music is not None or spoken) else 0.0
+        delay = picture_delay(base, lengths) if (music is not None or spoken or recording) else 0.0
 
         # 6. captions
         if s["captions"]:
@@ -191,6 +206,10 @@ def run(folder: Path, overrides: Optional[Dict[str, Any]] = None, say: Callable[
                 dst = work / f"line{n}.aiff"
                 narrate.speak_to_fit(n, text, room, dst, s["voice"], 175)
                 voices.append((dst, start + delay))
+
+        if recording is not None:
+            say(f"Laying {recording.name} over the reel at {float(s['voiceoverStart']):g} s")
+            voices.append((recording, float(s["voiceoverStart"]) + delay))
 
         # 8. the soundtrack
         music_file = None
@@ -217,11 +236,10 @@ def snapshot(folder: Path) -> Dict[str, Optional[int]]:
     """When each file that affects the reel was last changed (None = missing): the clips, cuts, settings, narration, music."""
     names = list(WATCHED)
     try:
-        music = _imports()["settings"].load(folder).get("music")
+        loaded = _imports()["settings"].load(folder)
     except SystemExit:
-        music = None   # a settings file being edited right now may be half-written: the next look will see it whole
-    if music:
-        names.append(music)
+        loaded = {}   # a settings file being edited right now may be half-written: the next look will see it whole
+    names += [loaded[key] for key in ("music", "voiceover") if loaded.get(key)]
     names += sorted(f.name for f in folder.iterdir()
                     if f.is_file() and f.suffix.lower() in {".mp4", ".mov", ".m4v", ".mkv", ".avi", ".webm", ".mts"}
                     and f.name != OUTPUT and not f.name.startswith("."))
@@ -280,8 +298,9 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     p.add_argument("--music", help="music file inside the folder (overrides reel.settings.json)")
     p.add_argument("--music-start", dest="musicStart", type=float, help="seconds into the song to start from")
     p.add_argument("--voice", help="macOS say voice for narration.txt")
+    p.add_argument("--voiceover", help="an audio file in the folder (your own voice, another tool's voice) laid over the reel")
     args = p.parse_args(argv)
-    overrides = {k: getattr(args, k) for k in ("captions", "beatSync", "reframe", "music", "musicStart", "voice")}
+    overrides = {k: getattr(args, k) for k in ("captions", "beatSync", "reframe", "music", "musicStart", "voice", "voiceover")}
 
     if args.watch:
         try:

@@ -53,6 +53,12 @@ export interface ReelSettings {
   musicStart: number
   /** The macOS `say` voice for narration.txt; null is the system voice. */
   voice: string | null
+  /** Song times (seconds) where each cut ends. Empty means automatic: cuts land on the beat. */
+  cutTimes: number[]
+  /** An audio file in the folder (your own voice, or another tool's) laid over the reel; replaces narration.txt. */
+  voiceover: string | null
+  /** Seconds into the reel at which the voiceover file starts. */
+  voiceoverStart: number
 }
 
 /** The defaults reel.py uses for any option not in reel.settings.json. Keep in step with assets/script/settings.py. */
@@ -71,6 +77,9 @@ export const DEFAULT_SETTINGS: ReelSettings = {
   reframe: true,
   musicStart: 0,
   voice: null,
+  cutTimes: [],
+  voiceover: null,
+  voiceoverStart: 0,
 }
 
 export interface ClipSummary {
