@@ -4,70 +4,221 @@ A small local web app for editing vertical reels with Claude, without spending t
 
 Claude reads a short text summary of your clips, picks the best moments, and writes a `cuts.txt`. A free local script (`ffmpeg`) renders it. You see the result here, tweak the cuts by hand or tell Claude what to change, and render again. The app is the window onto that loop: it shows and edits the files in your project folder. **It never renders and never calls an LLM**, and your videos never leave your machine.
 
-## How the loop works
+**Contents:** [Set up once](#1-set-up-once) · [Make your first reel](#2-make-your-first-reel-step-by-step) · [Make it feel like another video](#3-make-it-feel-like-another-video) · [What each feature does](#4-what-each-feature-does) · [Every field, explained](#5-every-field-explained) · [Files](#6-the-files-in-your-folder) · [Troubleshooting](#7-troubleshooting) · [Development](#development)
 
-1. **Plan.** Write what you want in the app's **Editing plan** box (it saves `plan.txt`), or skip it: with no `cuts.txt`, the render step suggests cuts for you.
-2. **Cut.** Ask Claude to read `plan.txt` and write `cuts.txt`, or edit the cuts yourself in the app. Claude works from `summarize.py`'s short text summary of your clips (names, lengths, scene changes, a Whisper transcript), so no tokens go on watching footage.
-3. **Render.** One command, `reel.py`, does everything else (below). Leave it running with `--watch` and it re-renders every time you change something.
-4. **Review.** Watch the result in the app and adjust: edit the cuts by hand, change an option, or tell Claude ("drop cut 4"). The app picks up Claude's changes to `cuts.txt` within a couple of seconds, and Claude picks up yours.
+## How the pieces fit
 
-### What `reel.py` does for you
+```text
+ you ── plan, cuts, options ──▶  the app  ──saves──▶  files in your folder
+                                                          │
+ Claude ── reads plan.txt, summary ── writes cuts.txt ────┤
+                                                          ▼
+                                   reel.py (a command in your terminal)
+                                   reads the files, renders, writes reel.mp4
+                                                          │
+                          the app shows the new reel  ◀───┘
+```
 
-One command reads everything from the project folder (`reel.settings.json`, `cuts.txt`, `narration.txt`), so there are no flags to remember:
+The app can't run programs. That is on purpose, so it stays safe and simple. Instead, you run **one command** in a terminal and leave it running. It watches the folder and re-renders whenever something changes. The app writes your choices to files, the command reads them, and the app shows each new `reel.mp4`.
 
-- **Suggested cuts** when there is no `cuts.txt`: scene changes (ffmpeg), minus **junk** (very dark, blurry or shaky stretches), trimmed to the talking in quiet clips, at most 6 s of each shot's sharpest moment. Delete the ones you don't want.
-- **Beat sync:** finds the song's beat and moves every cut's end to the nearest beat, in whole frames so it never drifts. Your `cuts.txt` isn't changed; the snapped timings are used for the render only. "Music starts at" picks where in the song to begin (it starts on the first beat after that), so there is no need to trim the song by hand.
-- **Your own cut times:** if the song changes somewhere the steady beat can't see (a new section at 0:12), type those moments into "Cut at song times" (`cutTimes` in the settings, e.g. `0:12, 0:21.5`). Each time is where a cut ends, in the song's own clock, so the cut lands exactly there and beat snapping is skipped. Cuts after the last time keep the length written in `cuts.txt`. Blank means automatic.
-- **Auto-reframe:** a landscape clip is cropped to vertical around the faces in it (OpenCV), panning smoothly as they move. Clips with no face keep the usual middle crop.
-- **Captions:** Whisper transcribes what is said and the subtitles are burned in. Whisper invents words from wind and engine noise, so every line is checked first (its own confidence, repeated text, stray characters from other alphabets) and a clip with no real speech gets no captions.
-- **Narration:** one line per cut in `narration.txt`, spoken with macOS `say` (pick any installed voice in "Narration voice"), with the music dipping under the voice.
-- **Make it like this one (reference):** paste a YouTube, Instagram or TikTok link, or save a video in the folder and type its name, in the **Reference** box. `style.py` takes it apart on your computer: shot lengths and whether it speeds up, the music's tempo and whether the cuts land on the beat, loudness, brightness, how much moves, and one picture of twelve frames. The download (low resolution) is deleted as soon as it is measured; only `style.json`, `style.txt` and `style-sheet.jpg` stay, and `style.txt` is a few lines, so showing it to Claude costs a few hundred tokens instead of tens of thousands for frames. With **Match its pacing** on, your cuts are reshaped to its rhythm (same total length, same shape: slow start, quick middle...), a missing `cuts.txt` is suggested with its shot lengths and length, and if the reference clearly ignores the beat your cuts are not snapped to the song's beat either. Your `cuts.txt` is never rewritten. Instagram and TikTok sometimes refuse downloads: the box then shows the reason, and saving the video into the folder works every time.
-- **A recording per cut:** in `narration.txt`, write `@scene2.m4a` instead of a sentence and that file is used for the cut, starting 0.3 s in. Spoken lines and recordings can be mixed in one file. A recording longer than its cut gets a warning and carries on into the next cut.
-- **Your own voice, or another AI voice:** put a recording in the folder (a voice memo, or a file made by any other text-to-speech tool) and name it in "Voiceover file" (`voiceover`), with "Voiceover starts at" for where it begins in the reel. It replaces `narration.txt`, is levelled, and the music dips under it.
-- **The mix:** the clips' sound, the song (fade in and out, optional ducking) and the voice, levelled so each can be heard. Music and voice are timed against where the cuts really land in the picture.
+---
 
-Everything runs on your machine. Nothing is uploaded, and the app itself still never renders or calls an LLM.
+## 1. Set up once
 
-## What the app does
-
-- **Storyboard shot list** of every cut: edit In/Out times, drag to reorder, split, duplicate, delete, add a cut from the preview's playhead. Warnings for missing clips, cuts past a clip's end, and a running length against an optional cap (30, 60, 90 s).
-- **Safe sync with Claude.** Edits are saved to `cuts.txt` shortly after you make them. If Claude rewrites the file while you have unsaved edits, you choose which version to keep, so nothing is overwritten silently. If a line can't be parsed, the app goes read-only and leaves the file alone.
-- **Your file stays yours.** Lines, comments, spacing and line endings you didn't touch are written back exactly as they were.
-- **Preview** of the latest `reel.mp4`, or of any source clip.
-- **Summary notes** on the selected cut: what was said and where the picture changes inside it.
-- **Options and command.** Fit, remove pauses, music (with ducking, beat sync and where the song starts), captions, face-following, narration voice, loudness, length cap. Options are saved to `reel.settings.json` and read by `reel.py`, so the command you copy has none in it.
-- **Editing plan** box that saves `plan.txt` for Claude to read.
-- **Recent folders**, remembered between visits.
-
-## Requirements
-
-- Node.js 20.19+ or 22.12+ (what Vite requires)
-- A **Chromium-based browser** (Chrome, Edge, Brave, Arc). The app uses the File System Access API to read and write your folder; Firefox and Safari don't support it.
-- Python 3.9+ (as `python3`) and `ffmpeg` (with `ffprobe`) on your PATH, for the scripts
-- The `.venv` from the setup step (numpy, OpenCV, Pillow, faster-whisper). Whisper downloads its model the first time captions or transcripts are used, and keeps it.
-- macOS for narration (`say`); everything else is portable
-
-## Getting started
+You need Node.js 20.19+ (or 22.12+), Python 3.9+ (as `python3`), `ffmpeg` (with `ffprobe`) on your PATH, and a **Chromium-based browser** (Chrome, Edge, Brave or Arc; Firefox and Safari can't open folders). Narration with a computer voice needs macOS (`say`); everything else is portable.
 
 ```bash
-# one-time setup
 npm install
 python3 -m venv .venv && .venv/bin/pip install -r assets/script/requirements.txt
+```
 
+The second line installs the helpers for beats, face-following, captions and reference links. Whisper (captions) downloads its model the first time it is used and keeps it.
+
+## 2. Make your first reel, step by step
+
+**Step 1. Start the app.**
+
+```bash
 npm run dev
 ```
 
-Open the address Vite prints (usually <http://localhost:5173>) in a Chromium browser and choose **Open folder**. The folder is the one holding your clips.
+Open the address it prints (usually <http://localhost:5173>) in your Chromium browser.
 
-Then, in the **Make the reel** box, copy **Keep rendering while I edit** and paste it into a terminal once. That's the whole workflow: it renders now, and again whenever you change the cuts, the options, `narration.txt` or the clips, and the app shows each new `reel.mp4`. (**Render once** does a single render and stops.)
+**Step 2. Open your folder.** Click **Open folder** and choose the folder that holds your video clips. Recent folders are remembered. Your clips appear in the **Clips** panel, and any existing `cuts.txt` shows as the **Storyboard**.
 
-The command finds your folder by name under your home folder and already knows where `reel.py` is, so it works from any directory. If several folders share a name, paste the one you want into the "Folder path" field. `reel.py` runs itself under the repo's `.venv`, so a plain `python3` is enough.
+**Step 3. Start the render command.** In the **Make the reel** box, click **Copy** next to **Keep rendering while I edit**, paste it into a terminal and press Enter. Leave that terminal open. This one command does all the work from here on (see [what each feature does](#4-what-each-feature-does)).
 
-Optional: `python3 assets/script/summarize.py /path/to/clips` writes `summary.txt` and `summary.json` (clip lengths, scene changes and a Whisper transcript) for Claude to read and for the app's cut notes. `python3 assets/script/suggest.py /path/to/clips --target 30` prints suggested cuts without rendering.
+The first time, with no `cuts.txt` in the folder, it suggests cuts from your footage and writes them for you. Delete the ones you don't want.
+
+**Step 4. (Optional) Write a plan.** In the **Editing plan** box, say what you want in your own words: "open on the dark tunnel for about 10 seconds, then the other scenes, 35 seconds in all, cut to the beat of the song from 0:20". It saves to `plan.txt`. Then tell Claude: *"Read plan.txt and write cuts.txt."* Claude works from a short text summary of your clips (`python3 assets/script/summarize.py /path/to/clips` makes it), so no tokens go on watching footage. You can skip this and edit the cuts yourself instead.
+
+**Step 5. Adjust the cuts.** In the **Storyboard**, each row is one cut. Change its **In** and **Out** times, drag rows to reorder, or open the **⋯** menu to **Split**, **Duplicate** or **Delete**. The preview on the right has **Set In**, **Set Out** and **Add cut** buttons that use the playhead. Your changes are saved to `cuts.txt` a moment after you make them, and Claude's changes appear in the app within a couple of seconds.
+
+**Step 6. Choose your options.** In the **Options** panel set the music, captions, voice and so on ([every field is explained below](#5-every-field-explained)). They save to `reel.settings.json`.
+
+**Step 7. Watch the result.** The render command notices each change and re-renders. The preview switches to the new reel when it is done (use **Reel** / **Source clip** to flip between the result and a source clip).
+
+**Step 8. Repeat.** Change a cut, an option or the narration, and the next reel appears by itself. Ask Claude things like "drop cut 4" or "make the opening longer". If you and Claude both edit `cuts.txt` at the same moment, the app asks whether to **Reload** Claude's version or **Keep mine**, so nothing is overwritten silently.
+
+When you're done, stop the command with Ctrl+C. Your finished reel is `reel.mp4` in the folder.
+
+> **Just want one render?** Use **Render once** in the **Make the reel** box instead of the watching command. It renders and stops.
+
+### Tips for the three extras
+
+- **Put a cut exactly where the music changes.** Type the moments into **Cut at song times** (`0:12, 0:21.5`). [Details](#cut-timing)
+- **Use your own voice.** Record it, save the file in the folder, and name it in **Voiceover file**. [Details](#voiceovers)
+- **Make it like a reel you love.** Paste its link in the **Reference** box. [Step by step below](#3-make-it-feel-like-another-video)
+
+## 3. Make it feel like another video
+
+You can show the tool an edit you like (a YouTube, Instagram or TikTok link, or a video you saved) and have your reel follow its rhythm.
+
+1. Find the **Reference** box in the right-hand column.
+2. Paste a link, **or** save the video in your project folder and type its file name (for example `reference.mp4`). Press Enter or click away.
+3. Make sure the render command from [Step 3](#2-make-your-first-reel-step-by-step) is running. The box says *"Waiting for the render command to measure it"* until it has.
+4. After a moment the box fills in with a breakdown:
+   - **Pace**: fast, medium or slow, how many shots, how long they usually are, and whether it speeds up or slows down.
+   - **Music**: the tempo, and whether its cuts land on the beat.
+   - **Sound** and **Look**: loudness, brightness and how much moves.
+   - A **bar chart** of its shot lengths, and **twelve small frames** from it so you can see the mood.
+   - A plain sentence about what your next render will do.
+5. Your next render reshapes your cuts to match (switch **Match its pacing** off to only look at it).
+
+What happens under the hood: `style.py` measures it on your computer. A link is downloaded at low resolution and **deleted straight after it has been measured**. Only three small files stay (`style.json`, `style.txt`, `style-sheet.jpg`). `style.txt` is five lines, so showing it to Claude costs a few hundred tokens instead of tens of thousands for video frames.
+
+If a link can't be downloaded (Instagram and TikTok sometimes refuse, or ask for a login), the box shows the reason, your reel is still made without the reference, and saving the video in the folder works every time. References over 10 minutes are refused. A breakdown captures rhythm and structure, not mood: that is what the twelve frames are for.
+
+---
+
+## 4. What each feature does
+
+`reel.py` reads everything from the project folder, so there are no flags to remember. In order, it does this:
+
+| Feature | What it does | Turn it on or off |
+| --- | --- | --- |
+| **Reference** | Takes a video apart (pace, beat, sound, look) and shapes your edit like it. | **Reference** box |
+| **Suggested cuts** | With no `cuts.txt`, finds shots by scene changes, drops junk, trims to the talking in quiet clips, and keeps each shot's sharpest moment (at most 6 s). With a reference it aims for the reference's shot lengths and total length. | Automatic when `cuts.txt` is missing |
+| **Skip the junk** | Never suggests very dark, blurry or shaky stretches. | Automatic with suggested cuts |
+| **Match pacing** | Reshapes your cut lengths to the reference's rhythm: same total length, same shape (slow start, quick finish...). Your `cuts.txt` is never rewritten; the new timings are used for the render only. | **Match its pacing** |
+| **Beat sync** | Finds the song's beat and moves each cut's end to the nearest beat, in whole frames so it never drifts. | **Cut on the beat** |
+| **Your own cut times** | Puts cuts at exact moments of the song that you choose. Overrides beat sync. | **Cut at song times** |
+| **Auto-reframe** | Crops a landscape clip to vertical around the faces in it, panning smoothly. Clips with no face keep the usual middle crop. | **Keep faces in frame** |
+| **Captions** | Whisper transcribes what is said and burns subtitles in. Every line is checked first (confidence, repeats, stray characters) so wind and engine noise don't become words. A clip with no real speech gets no captions. | **Burn in captions** |
+| **Narration** | Speaks one line per cut from `narration.txt` with a computer voice (macOS `say`). | `narration.txt` and **Narration voice** |
+| **Recordings** | Uses your own recording for a cut (`@scene2.m4a` in `narration.txt`), or one recording over the whole reel. | **Voiceover file** |
+| **The mix** | Blends the clips' sound, the song (fades in and out, optional lowering under speech) and the voice, levelled so each can be heard, and timed to where the cuts really land. | The audio options |
+
+### Cut timing
+
+There are three ways to decide where cuts land, from least to most control:
+
+1. **As written.** Turn off **Cut on the beat** and leave **Cut at song times** blank. Cuts keep the lengths in `cuts.txt`.
+2. **Automatic beat sync** (the default with music). Every cut ends on the nearest beat. **Music starts at** picks where in the song to begin, and the song starts on the first beat after that, so there is no need to trim the song by hand.
+3. **Your own times.** If the song changes somewhere the steady beat can't see (a new section at 0:12), type those moments into **Cut at song times**, like `0:12, 0:21.5`. Each time is where one cut ends and the next begins, **in the song's own clock** (the file named in **Music**). The first cut starts at **Music starts at**. Cuts after your last time keep their length from `cuts.txt`.
+
+If your times can't work, the render stops before it starts and says why: times out of order, two closer than 0.3 s, more times than cuts, or a cut longer than its clip has footage for.
+
+### Voiceovers
+
+There are three ways to add a voice. They can't all be used at once the same way, so here is how they combine:
+
+| I want... | Do this | Notes |
+| --- | --- | --- |
+| A computer voice describing each scene | Write one line per cut in `narration.txt`. Pick a voice in **Narration voice** (any macOS voice, e.g. `Samantha`). | A line with just `-` keeps that cut silent. Lines that are too long for their cut are spoken faster. |
+| My own voice for **one scene** | In `narration.txt`, write `@scene2.m4a` instead of a sentence. | The file starts 0.3 s into its cut. You can mix sentences, recordings and `-` in one file. A recording longer than its cut warns you and carries on into the next one. |
+| My own voice (or another AI voice) over the **whole reel** | Save the audio in the folder and name it in **Voiceover file**. Use **Voiceover starts at** for where it begins. | Replaces `narration.txt`. The app and scripts make no network calls to voice services, so for another AI voice, make the audio in that tool and save the file here. |
+
+Whatever the voice, it is levelled to sit above the music, and the music dips under it.
+
+---
+
+## 5. Every field, explained
+
+### Make the reel
+
+| Field | What it does |
+| --- | --- |
+| **Keep rendering while I edit** | Copy this command and run it once in a terminal. It renders now and again every time you change the cuts, the options, `narration.txt`, a recording, the reference or the clips. |
+| **Render once** | Copy this command to render a single time and stop. |
+| **Folder path (optional)** | The command finds your folder by name under your home folder. If you have several folders with the same name, paste the full path of the one you want here (`/Users/you/...`). A path with spaces is quoted for you. |
+| **Script path** | Where `reel.py` lives. It is filled in for you; change it only if you moved the repo. |
+
+### Editing plan
+
+| Field | What it does |
+| --- | --- |
+| **Editing plan** | Free text saved to `plan.txt` shortly after you stop typing ("Saved to plan.txt. Tell Claude to read it."). Claude reads it when you ask. |
+
+### Storyboard (each cut)
+
+| Field | What it does |
+| --- | --- |
+| **In** / **Out** | Where the cut starts and ends in its clip. Seconds, `mm:ss` or `hh:mm:ss`; `end` means the end of the clip. |
+| **⋯ menu** | **Split** a cut at the playhead, **Duplicate** it, or **Delete** it. Drag a row to reorder. |
+| **Length cap** (Options) | The running total is shown against this cap (30, 60 or 90 s), with warnings for missing clips and cuts past a clip's end. |
+
+### Reference
+
+| Field | What it does | Setting |
+| --- | --- | --- |
+| **Link or file name** | A YouTube, Instagram or TikTok link, or the name of a video saved in the folder. Empty means no reference. | `reference` |
+| **Match its pacing** | On: your cuts are reshaped to the reference's rhythm. Off: it is only measured and shown. Appears once there is a reference. | `matchPacing` (default on) |
+| **Remove reference** | Clears the reference. | |
+
+### Options
+
+| Field | What it does | Setting (default) |
+| --- | --- | --- |
+| **Fit** | How a clip that isn't vertical fills the frame: **Crop to fill** or **Blurred sides**. | `fit` (crop) |
+| **Remove pauses** | Cuts out silent stretches. | `removeSilence` (off) |
+| **Silence threshold (dB)** | How quiet counts as silence. Appears with **Remove pauses**. | `silenceDb` (-35) |
+| **Shortest pause (s)** | Pauses shorter than this are kept. Appears with **Remove pauses**. | `minSilence` (0.7) |
+| **Music** | The song's file name, in the folder. Empty means no music. | `music` (none) |
+| **Music volume** | How loud the song is against the rest (0 to 1). | `musicVolume` (0.5) |
+| **Lower music under speech** | Dips the song under the clips' own talking. | `duck` (on) |
+| **Cut on the beat** | Snaps each cut's end to the song's beat. Ignored when **Cut at song times** is filled in. | `beatSync` (on) |
+| **Cut at song times** | Where each cut ends, in the song's own clock: `0:12, 0:21.5`. Blank means automatic. It shows what is wrong (out of order, not a time) instead of saving a bad value. | `cutTimes` (none) |
+| **Music starts at (s)** | Where in the song the reel begins. | `musicStart` (0) |
+| **Burn in captions** | Subtitles from what is said. | `captions` (off) |
+| **Keep faces in frame** | Follow faces when a landscape clip is cropped to vertical. | `reframe` (on) |
+| **Narration voice** | The macOS voice for `narration.txt`. Empty means the system voice. | `voice` (system) |
+| **Voiceover file** | A recording in the folder laid over the reel. Replaces `narration.txt`. | `voiceover` (none) |
+| **Voiceover starts at (s)** | Where in the reel the recording begins. Appears once a file is named. | `voiceoverStart` (0) |
+| **Even out loudness** | Levels the volume between clips. | `normalize` (on) |
+| **Length cap** | Stop at 30, 60 or 90 seconds. | `maxLength` (no cap) |
+
+Text and number boxes save when you click away (the Reference box also saves on Enter). Number boxes that can't be read go back to the saved value.
+
+### Other panels
+
+| Panel | What it does |
+| --- | --- |
+| **Clips** | Every video in the folder. Click one to preview the source clip. |
+| **Preview** | Plays the latest `reel.mp4` or a source clip, with **Set In**, **Set Out** and **Add cut** to build cuts from the playhead. |
+| **Summary notes** | For the selected cut: what was said, and where the picture changes inside it (needs `summary.json`). |
+
+---
+
+## 6. The files in your folder
+
+The app and `reel.py` work with these files:
+
+| File | Written by | Purpose |
+| --- | --- | --- |
+| `cuts.txt` | Claude, you in the app, or `reel.py` when there is none | Which parts of which clips, in order |
+| `plan.txt` | you, in the app | Your editing plan, for Claude to read |
+| `reel.settings.json` | the app | Your options |
+| `narration.txt` | Claude, or you | Optional voiceover: one line per cut (`-` keeps a cut silent, `@file.m4a` uses a recording) |
+| your voiceover or per-cut recordings | you | Audio files named by the settings or by `@` lines in `narration.txt` |
+| `style.json`, `style.txt`, `style-sheet.jpg` | `reel.py` (`style.py`) | The breakdown of your reference video |
+| `summary.txt`, `summary.json` | `summarize.py` | What's in each clip |
+| `reel.mp4` | `reel.py` | The latest render |
+| `.analysis-cache.json`, `.summary-cache.json` | the scripts | Hidden caches so a second run is fast |
 
 ### `cuts.txt` format
 
-One segment per line, in the order you want them. Times are seconds, `mm:ss` or `hh:mm:ss`; `end` means the end of the clip. Filenames may contain spaces. Lines starting with `#` are comments, and the app shows the ones above a cut as that cut's note.
+One segment per line, in the order you want them. Times are seconds, `mm:ss` or `hh:mm:ss`; `end` means the end of the clip. Filenames may contain spaces. Lines starting with `#` are comments, and the app shows the ones above a cut as that cut's note. Lines, comments, spacing and line endings you didn't touch are written back exactly as they were.
 
 ```text
 # the river's on fire
@@ -75,21 +226,34 @@ IMG_0012.MOV      0:03  0:11
 beach day 2.mov   12.5  end
 ```
 
-## Project folder
+### `narration.txt` format
 
-The app and `reel.py` work with these files in the folder you open:
+One line per cut, in the same order as `cuts.txt`. Lines starting with `#` are comments.
 
-| File | Written by | Purpose |
-| --- | --- | --- |
-| `cuts.txt` | Claude, you in the app, or `reel.py` when there is none | Which parts of which clips, in order |
-| `plan.txt` | you, in the app | Your editing plan, for Claude to read |
-| `reel.settings.json` | the app | Your options (fit, music, beat sync, captions, reframe, ...) |
-| `style.json`, `style.txt`, `style-sheet.jpg` | `reel.py` (style.py) | The breakdown of your reference video |
-| `narration.txt` | Claude, or you | Optional voiceover: one line per cut (`-` keeps a cut silent) |
-| your voiceover file | you | Optional recording named by `voiceover` in the settings; used instead of `narration.txt` |
-| `summary.txt`, `summary.json` | `summarize.py` | What's in each clip |
-| `reel.mp4` | `reel.py` | The latest render |
-| `.analysis-cache.json`, `.summary-cache.json` | the scripts | Hidden caches so a second run is fast |
+```text
+We slip into the dark tunnel, paddling toward the light.
+@my-take-on-the-tourists.m4a
+-
+And there it flies.
+```
+
+## 7. Troubleshooting
+
+| What you see | What to do |
+| --- | --- |
+| The app can't open folders | Use a Chromium-based browser (Chrome, Edge, Brave, Arc). |
+| The command says a folder wasn't found | Paste the full path into **Folder path (optional)**. |
+| `Missing numpy` (or another module) | Run the one-time setup again: `python3 -m venv .venv && .venv/bin/pip install -r assets/script/requirements.txt`. |
+| The reel has no music, or it is too quiet | Check **Music** names a file in the folder, and raise **Music volume**. Turn off **Lower music under speech** if the clips' own sound keeps dipping it. |
+| Cuts don't land where I want them | Type the exact moments into **Cut at song times**. |
+| `cutTimes ...: Cut 1 would run 12.00 s but its clip only has 9.49 s left` | That cut needs more footage than its clip has after its start. Start it earlier in `cuts.txt`, or move your time. |
+| The Reference box keeps saying "Waiting..." | The render command isn't running. Start **Keep rendering while I edit** (or **Render once**). |
+| The Reference box shows an error for a link | The site refused the download. Save the video into the folder and type its file name instead. |
+| The narration is rushed | The line is too long for its cut. Shorten it, or make the cut longer. |
+| Captions are missing | The clip had no believable speech, so none were added on purpose. |
+| The app says it is read-only | A line in `cuts.txt` can't be parsed. Fix it (the banner names the line), and the app picks it up. |
+
+---
 
 ## Development
 
@@ -111,11 +275,11 @@ src/store       ProjectStore interface, in-memory and File System Access stores,
 src/state       reducer and provider: sync, debounced saves, conflicts
 src/components  the Storyboard UI
 assets/script   reel.py (the one command), reel_maker.py (the renderer, unmodified), suggest.py, junk.py, beats.py,
-                reframe.py, captions.py, audiomix.py, narrate.py, summarize.py, settings.py
+                reframe.py, captions.py, audiomix.py, narrate.py, style.py, summarize.py, settings.py
 docs/superpowers/  design spec and implementation plan
 ```
 
-`reel_maker.py` defines the `cuts.txt` contract and is deliberately left unmodified. See [`CLAUDE.md`](CLAUDE.md) for the project's working conventions.
+`reel_maker.py` defines the `cuts.txt` contract and is deliberately left unmodified. `assets/script/settings.py` and `ReelSettings` in `src/core/types.ts` keep the same keys and defaults (a pytest checks it). See [`CLAUDE.md`](CLAUDE.md) for the project's working conventions.
 
 ## License
 
