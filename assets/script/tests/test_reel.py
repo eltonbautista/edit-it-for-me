@@ -242,6 +242,77 @@ def test_the_watch_notices_a_changed_recording_named_in_narration_txt(project):
     assert "scene2.wav" in reel.snapshot(project)
 
 
+# ---- a reference video
+
+@pytest.fixture
+def with_reference(project):
+    import test_style
+    test_style.make_reference(project / "ref.mp4", [1.6, 2.4, 3.2, 1.6])           # cuts on its 0.8 s beat
+    return project
+
+
+def test_a_reference_reshapes_the_cut_lengths_but_keeps_the_reel_length(with_reference):
+    (with_reference / "reel.settings.json").write_text(json.dumps({"reference": "ref.mp4", "beatSync": False}))
+    before = (with_reference / "cuts.txt").read_text()
+    log, say = messages()
+    reel.run(with_reference, say=say)
+    assert any(m.startswith("Reference: ") and "4 shots" in m for m in log)
+    assert any("reshaped to the reference's rhythm" in m for m in log)
+    assert duration(with_reference / "reel.mp4") == pytest.approx(9.4, abs=0.2)
+    assert (with_reference / "cuts.txt").read_text() == before                      # your cuts.txt is never rewritten
+    assert (with_reference / "style.json").exists() and (with_reference / "style-sheet.jpg").exists()
+
+
+def test_match_pacing_can_be_switched_off_and_the_reference_is_then_only_measured(with_reference):
+    (with_reference / "reel.settings.json").write_text(json.dumps({"reference": "ref.mp4", "beatSync": False, "matchPacing": False}))
+    log, say = messages()
+    reel.run(with_reference, say=say)
+    assert not any("reshaped" in m for m in log)
+    assert duration(with_reference / "reel.mp4") == pytest.approx(9.4, abs=0.15)
+
+
+def test_a_reference_that_cannot_be_had_does_not_stop_the_reel(project):
+    (project / "reel.settings.json").write_text(json.dumps({"reference": "nope.mp4", "beatSync": False}))
+    log, say = messages()
+    reel.run(project, say=say)
+    assert (project / "reel.mp4").exists()
+    assert any("without the reference" in m and "nope.mp4 is not in the project folder" in m for m in log)
+
+
+def test_with_no_cuts_the_suggestion_aims_for_the_reference_and_never_uses_it_as_footage(with_reference):
+    (with_reference / "cuts.txt").unlink()
+    (with_reference / "reel.settings.json").write_text(json.dumps({"reference": "ref.mp4", "beatSync": False}))
+    log, say = messages()
+    reel.run(with_reference, say=say)
+    cuts = (with_reference / "cuts.txt").read_text()
+    assert "ref.mp4" not in "".join(line for line in cuts.splitlines() if not line.startswith("#"))
+    assert any("Aiming for the reference's shot lengths" in m for m in log)
+
+
+def test_a_reference_that_ignores_the_beat_stops_the_cuts_snapping_to_it(project):
+    import test_style
+    test_style.make_reference(project / "ref.mp4", [2.0, 2.4, 3.2, 1.6])           # cuts half a beat off its clicks
+    (project / "reel.settings.json").write_text(json.dumps({"reference": "ref.mp4", "music": "song.wav"}))
+    log, say = messages()
+    reel.run(project, say=say)
+    assert any("does not cut to its beat" in m for m in log) and not any(m.startswith("Beat:") for m in log)
+
+
+def test_a_reference_that_cuts_on_the_beat_leaves_beat_snapping_on(with_reference):
+    (with_reference / "reel.settings.json").write_text(json.dumps({"reference": "ref.mp4", "music": "song.wav"}))
+    log, say = messages()
+    reel.run(with_reference, say=say)
+    assert any(m.startswith("Beat:") for m in log)
+
+
+def test_the_watch_follows_a_reference_file_but_not_a_link(project):
+    (project / "ref.mp4").write_bytes(b"x")
+    (project / "reel.settings.json").write_text(json.dumps({"reference": "ref.mp4"}))
+    assert "ref.mp4" in reel.snapshot(project)
+    (project / "reel.settings.json").write_text(json.dumps({"reference": "https://example.com/v"}))
+    assert not any(name.startswith("http") for name in reel.snapshot(project))
+
+
 def test_the_watch_notices_a_changed_voiceover_file(project):
     ff("-f", "lavfi", "-i", "sine=duration=1", str(project / "me.wav"))
     (project / "reel.settings.json").write_text(json.dumps({"voiceover": "me.wav"}))

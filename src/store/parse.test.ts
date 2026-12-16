@@ -1,5 +1,5 @@
 import { DEFAULT_SETTINGS } from '../core/types'
-import { parseSettings, parseSummary } from './parse'
+import { parseSettings, parseStyle, parseSummary } from './parse'
 
 describe('parseSummary', () => {
   const clip = {
@@ -53,5 +53,28 @@ describe('parseSettings', () => {
     ['a non-finite number', '{"silenceDb":null}'],
   ])('throws for %s', (_name, text) => {
     expect(() => parseSettings(text)).toThrow(/reel\.settings\.json/)
+  })
+})
+
+describe('parseStyle', () => {
+  const good = {
+    source: 'https://x.y/v', title: 'A reel', duration: 20, width: 1080, height: 1920, shots: [2, 3],
+    pace: { count: 2, median: 2.5, shortest: 2, longest: 3, trend: 'speeding up' },
+    tempo: { bpm: null, onBeat: null }, sound: { loudness: null }, look: { brightness: 0.4, motion: 0.01 }, sheet: false,
+  }
+
+  it('reads a breakdown, including a video with no beat and no sound', () => {
+    expect(parseStyle(JSON.stringify(good))).toEqual(good)
+  })
+
+  it('reads a failure with its reason', () => {
+    expect(parseStyle('{"source":"a.mp4","error":"not in the folder"}')).toEqual({ source: 'a.mp4', error: 'not in the folder' })
+  })
+
+  it('refuses a breakdown with a missing or wrong part, naming the file', () => {
+    expect(() => parseStyle('{"source":"a"}')).toThrow(/style\.json/)
+    expect(() => parseStyle(JSON.stringify({ ...good, pace: { ...good.pace, trend: 'wobbly' } }))).toThrow(/style\.json/)
+    expect(() => parseStyle(JSON.stringify({ ...good, shots: [1, 'x'] }))).toThrow(/style\.json/)
+    expect(() => parseStyle('nope')).toThrow(/style\.json is not valid JSON/)
   })
 })

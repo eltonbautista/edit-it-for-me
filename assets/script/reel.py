@@ -43,7 +43,7 @@ def _imports():
     """The heavy modules, imported only when a reel is made (so the re-exec above can happen first)."""
     sys.path.insert(0, str(SCRIPT_DIR))
     try:
-        import audiomix, beats, captions, narrate, reframe, settings, suggest  # noqa: F401
+        import audiomix, beats, captions, narrate, reframe, settings, style, suggest  # noqa: F401
         import reel_maker, summarize  # noqa: F401
     except ImportError as err:
         sys.exit(f"Missing {err.name}. One-time setup: python3 -m venv .venv && .venv/bin/pip install -r assets/script/requirements.txt")
@@ -86,6 +86,7 @@ def run(folder: Path, overrides: Optional[Dict[str, Any]] = None, say: Callable[
     """Makes FOLDER/reel.mp4. `transcriber` replaces Whisper (for tests)."""
     m = _imports()
     audiomix, beats, captions, narrate, reframe = m["audiomix"], m["beats"], m["captions"], m["narrate"], m["reframe"]
+    style = m["style"]
     settings, suggest, reel_maker, summarize = m["settings"], m["suggest"], m["reel_maker"], m["summarize"]
     started = time.time()
 
@@ -95,10 +96,30 @@ def run(folder: Path, overrides: Optional[Dict[str, Any]] = None, say: Callable[
     cuts_file = folder / "cuts.txt"
     output = folder / OUTPUT
 
+    # 0. the reference: a video whose edit yours should resemble
+    profile = None
+    if s["reference"]:
+        found = style.ensure(folder, s["reference"], say)
+        if "error" in found:
+            say(f"Note: making the reel without the reference. {found['error']}")
+        else:
+            profile = found
+            say("Reference: " + style.headline(found))
+
     # 1. cuts
     if not cuts_file.exists():
         say("No cuts.txt yet: suggesting cuts from the footage (scene changes, minus dark, blurry and shaky parts)")
-        found = suggest.suggest_folder(folder, target=s["maxLength"], say=say)
+        low, high = suggest.MIN_LENGTH, suggest.MAX_LENGTH
+        target = s["maxLength"]
+        if profile is not None and s["matchPacing"]:
+            try:
+                low, high, ref_length = style.suggest_range(profile)
+                target = target if target is not None else ref_length
+                say(f"Aiming for the reference's shot lengths ({low:g}-{high:g} s) and length ({target:.0f} s)")
+            except ValueError:
+                pass
+        found = suggest.suggest_folder(folder, target=target, say=say, min_length=low, max_length=high,
+                                         exclude=[s["reference"]] if s["reference"] and not style.is_link(s["reference"]) else [])
         if not found.picks:
             sys.exit("Could not suggest any cuts: every part of every clip was flagged. Write cuts.txt by hand.")
         cuts_file.write_text(suggest.format_cuts(found), encoding="utf-8")
@@ -107,6 +128,11 @@ def run(folder: Path, overrides: Optional[Dict[str, Any]] = None, say: Callable[
     segments = reel_maker.load_segments(folder, cuts_file, output)
     starts = [seg.start for seg in segments]
     lengths = [seg.length for seg in segments]
+    follow_reference = profile is not None and bool(s["matchPacing"])
+    if follow_reference:
+        caps = [seg.info.duration - seg.start for seg in segments]
+        lengths = style.pace_lengths(lengths, profile, reel_maker.FPS, caps)
+        say(f"Cut lengths reshaped to the reference's rhythm (reel {sum(lengths):.1f} s)")
 
     # 2. music, and the beat
     music = None
@@ -125,6 +151,8 @@ def run(folder: Path, overrides: Optional[Dict[str, Any]] = None, say: Callable[
             except ValueError as err:
                 sys.exit(f"cutTimes in {settings.SETTINGS_FILE}: {err}")
             say(f"Cuts placed at your {len(s['cutTimes'])} song time(s) (reel {sum(lengths):.1f} s)")
+        elif s["beatSync"] and follow_reference and style.cuts_on_beat(profile) is False:
+            say("The reference does not cut to its beat, so the cuts are not snapped to this song's beat either")
         elif s["beatSync"]:
             grid = beats.analyze(song, start=music_from)
             if grid is not None and grid.clear:
@@ -253,6 +281,9 @@ def snapshot(folder: Path) -> Dict[str, Optional[int]]:
     except SystemExit:
         loaded = {}   # a settings file being edited right now may be half-written: the next look will see it whole
     names += [loaded[key] for key in ("music", "voiceover") if loaded.get(key)]
+    ref = loaded.get("reference")
+    if ref and not _imports()["style"].is_link(ref):
+        names.append(ref)
     try:
         lines = _imports()["narrate"].read_lines(folder / "narration.txt")
         names += [name for name in map(_imports()["narrate"].recording_name, lines) if name]
@@ -316,9 +347,10 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     p.add_argument("--music", help="music file inside the folder (overrides reel.settings.json)")
     p.add_argument("--music-start", dest="musicStart", type=float, help="seconds into the song to start from")
     p.add_argument("--voice", help="macOS say voice for narration.txt")
+    p.add_argument("--reference", help="a link or a video file in the folder whose edit yours should resemble")
     p.add_argument("--voiceover", help="an audio file in the folder (your own voice, another tool's voice) laid over the reel")
     args = p.parse_args(argv)
-    overrides = {k: getattr(args, k) for k in ("captions", "beatSync", "reframe", "music", "musicStart", "voice", "voiceover")}
+    overrides = {k: getattr(args, k) for k in ("captions", "beatSync", "reframe", "music", "musicStart", "voice", "voiceover", "reference")}
 
     if args.watch:
         try:

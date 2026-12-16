@@ -1,5 +1,5 @@
 import { DEFAULT_SETTINGS } from '../core/types'
-import type { ReelSettings, Summary } from '../core/types'
+import type { ReelSettings, StyleBreakdown, StyleProfile, Summary } from '../core/types'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -46,6 +46,8 @@ const VALIDATORS: Record<keyof ReelSettings, (value: unknown) => boolean> = {
   cutTimes: (v) => Array.isArray(v) && v.every((x: unknown) => typeof x === 'number' && Number.isFinite(x) && x >= 0),
   voiceover: (v) => v === null || typeof v === 'string',
   voiceoverStart: (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0,
+  reference: (v) => v === null || typeof v === 'string',
+  matchPacing: isBoolean,
 }
 
 /**
@@ -62,4 +64,37 @@ export function parseSettings(text: string): ReelSettings {
     settings[key] = data[key]
   }
   return settings as unknown as ReelSettings
+}
+
+const isNumberOrNull = (v: unknown) => v === null || isNumber(v)
+
+/**
+ * Reads style.json (written by style.py). Throws an Error naming the file when it is not valid.
+ * A file with an "error" is a StyleFailure: the reference could not be had, and the message says why.
+ */
+export function parseStyle(text: string): StyleProfile {
+  const data = parseJson(text, 'style.json')
+  if (!isRecord(data) || typeof data.source !== 'string') throw new Error('style.json is not a reference breakdown')
+  if (typeof data.error === 'string') return { source: data.source, error: data.error }
+  const { pace, tempo, sound, look } = data
+  const ok =
+    isNumber(data.duration) && isNumber(data.width) && isNumber(data.height) &&
+    Array.isArray(data.shots) && data.shots.every((s: unknown) => isNumber(s)) &&
+    isRecord(pace) && isNumber(pace.count) && isNumber(pace.median) && isNumber(pace.shortest) && isNumber(pace.longest) &&
+    (pace.trend === 'steady' || pace.trend === 'speeding up' || pace.trend === 'slowing down') &&
+    isRecord(tempo) && isNumberOrNull(tempo.bpm) && isNumberOrNull(tempo.onBeat) &&
+    isRecord(sound) && isNumberOrNull(sound.loudness) &&
+    isRecord(look) && isNumber(look.brightness) && isNumber(look.motion)
+  if (!ok) throw new Error('style.json is not a reference breakdown')
+  return {
+    source: data.source,
+    title: typeof data.title === 'string' ? data.title : null,
+    duration: data.duration as number, width: data.width as number, height: data.height as number,
+    shots: data.shots as number[],
+    pace: pace as unknown as StyleBreakdown['pace'],
+    tempo: tempo as unknown as StyleBreakdown['tempo'],
+    sound: sound as unknown as StyleBreakdown['sound'],
+    look: look as unknown as StyleBreakdown['look'],
+    sheet: data.sheet === true,
+  }
 }

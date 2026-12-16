@@ -16,7 +16,7 @@ import json
 import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
@@ -201,11 +201,11 @@ def _load_cache(folder: Path) -> Dict[str, dict]:
         return {}
 
 
-def analyze_folder(folder: Path, say=print) -> List[Analysis]:
+def analyze_folder(folder: Path, say=print, exclude: Sequence[str] = ()) -> List[Analysis]:
     """Analyses of every clip in the folder (cached by file size and modified time, so a second run is instant)."""
     paths = sorted(f for f in folder.iterdir()
                    if f.is_file() and f.suffix.lower() in VIDEO_EXTS and not f.name.startswith(".")
-                   and f.name != "reel.mp4" and not f.name.startswith("reel_"))
+                   and f.name != "reel.mp4" and not f.name.startswith("reel_") and f.name not in exclude)
     if not paths:
         raise SystemExit(f"No video clips found in {folder}")
     cache = _load_cache(folder)
@@ -230,8 +230,10 @@ def analyze_folder(folder: Path, say=print) -> List[Analysis]:
     return out
 
 
-def suggest_folder(folder: Path, target: Optional[float] = None, say=print) -> Suggestion:
-    return suggest(analyze_folder(folder, say), target=target)
+def suggest_folder(folder: Path, target: Optional[float] = None, say=print, min_length: float = MIN_LENGTH,
+                   max_length: float = MAX_LENGTH, exclude: Sequence[str] = ()) -> Suggestion:
+    """`exclude`: file names that are not footage (the reference video)."""
+    return suggest(analyze_folder(folder, say, exclude), min_length=min_length, max_length=max_length, target=target)
 
 
 def main(argv: Optional[List[str]] = None) -> None:

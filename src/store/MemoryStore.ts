@@ -1,8 +1,8 @@
 import type { ReelSettings, Summary } from '../core/types'
-import { parseSettings, parseSummary } from './parse'
+import { parseSettings, parseStyle, parseSummary } from './parse'
 import { WATCHED_FILES, isClipName } from './ProjectStore'
 import { WriteConflictError } from './ProjectStore'
-import type { ChangeKind, FileRead, ProjectStore } from './ProjectStore'
+import type { ChangeKind, FileRead, ProjectStore, StyleReading } from './ProjectStore'
 
 interface Watcher {
   onChange: (kind: ChangeKind) => void
@@ -81,6 +81,13 @@ export class MemoryStore implements ProjectStore {
 
   async writePlan(text: string): Promise<number> {
     return this.writeOwn('plan.txt', text)
+  }
+
+  async readStyle(): Promise<StyleReading | null> {
+    const file = this.files.get('style.json')
+    if (!file) return null
+    const sheet = this.files.get('style-sheet.jpg')
+    return { profile: parseStyle(file.text), modified: file.modified, sheetUrl: sheet ? URL.createObjectURL(new Blob([sheet.text])) : null }
   }
 
   async listClips(): Promise<string[]> {

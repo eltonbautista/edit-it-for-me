@@ -82,3 +82,13 @@ def test_changing_one_folders_cut_times_never_changes_the_defaults(tmp_path):
     got = settings.load(tmp_path)
     got["cutTimes"].append(5)
     assert settings.load(tmp_path)["cutTimes"] == []
+
+
+def test_reference_and_match_pacing_defaults_and_validation(tmp_path):
+    assert settings.DEFAULTS["reference"] is None and settings.DEFAULTS["matchPacing"] is True
+    (tmp_path / "reel.settings.json").write_text('{"reference": "https://example.com/v", "matchPacing": false}')
+    got = settings.load(tmp_path)
+    assert got["reference"] == "https://example.com/v" and got["matchPacing"] is False
+    (tmp_path / "reel.settings.json").write_text('{"reference": 5}')
+    with pytest.raises(SystemExit, match="reference"):
+        settings.load(tmp_path)

@@ -7,3 +7,4 @@ faster-whisper             # captions and summarize.py transcripts (runs on this
 # to run the tests (assets/script/tests):
 pytest
 scikit-image               # one public-domain test photo with a face, for the reframe tests
+yt-dlp                     # fetches a reference video from a link (YouTube, Instagram, TikTok, ...)

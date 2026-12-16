@@ -9,7 +9,7 @@ Design: `docs/superpowers/specs/2026-12-08-edit-it-for-me-design.md`
 Plan: `docs/superpowers/plans/2026-12-08-edit-it-for-me.md`
 Mockup (option B was chosen): `assets/reel-studio-3-directions.html`
 Scripts: `assets/script/reel_maker.py` (do not modify), `assets/script/summarize.py`, and the pipeline built around them:
-`reel.py` (orchestrator), `suggest.py`, `junk.py`, `beats.py`, `reframe.py`, `captions.py`, `audiomix.py`, `narrate.py`, `settings.py`.
+`reel.py` (orchestrator), `suggest.py`, `junk.py`, `beats.py`, `reframe.py`, `captions.py`, `audiomix.py`, `narrate.py`, `style.py` (takes a reference video apart), `settings.py`.
 `reel.py` renders with `reel_maker.py` without music, then does captions and the whole mix itself; it reads `reel.settings.json`,
 so `assets/script/settings.py` and `ReelSettings` in `src/core/types.ts` must keep the same keys and defaults (a pytest checks it).
 
@@ -29,7 +29,8 @@ so `assets/script/settings.py` and `ReelSettings` in `src/core/types.ts` must ke
 - No network calls, no LLM/API calls, no API keys anywhere in the app. Videos never leave the user's machine.
 - `ProjectStore` (`src/store/`) is the only code that touches the file system.
 - Project folder files: `cuts.txt`, `summary.txt`, `summary.json`, `plan.txt` (the user's editing plan, written by the app, read by Claude), `narration.txt` (optional voiceover, one line per cut), an optional voiceover audio file named by `voiceover` in the settings,
-  `reel.settings.json`, `reel.mp4` (written by `reel.py`).
+  `reel.settings.json`, `reel.mp4` (written by `reel.py`), and `style.json`, `style.txt`, `style-sheet.jpg` (the reference breakdown, written by `style.py`; the app only reads them).
+- The `reference` setting is a link or a video file name; only the scripts download or measure it (yt-dlp is the one network call, and only for a link the user gave). The app never runs anything: it saves the setting and shows `style.json`.
 - tsconfig has `erasableSyntaxOnly` and `verbatimModuleSyntax`: no enums, namespaces or constructor parameter
   properties (declare fields explicitly); use `import type` for type-only imports.
 

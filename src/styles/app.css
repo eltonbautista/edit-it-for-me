@@ -107,7 +107,7 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 .opt select, .opt__num, .opt__text { border: 1px solid var(--ln); border-radius: 8px; background: var(--bg); padding: 4px 8px; font: 600 13px var(--font-ui); }
 .opt__num { width: 70px; text-align: right; }
 .opt__text { width: 150px; }
-.opt__problem { flex-basis: 100%; color: var(--bad, #b3261e); font: 500 12px var(--font-ui); }
+.opt__problem { flex-basis: 100%; color: var(--warn-ink); font: 500 12px var(--font-ui); }
 .opt:has(.opt__problem) { flex-wrap: wrap; }
 
 .plan { display: flex; flex-direction: column; gap: 8px; }
@@ -130,3 +130,18 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 
 .cmd__line { display: flex; flex-direction: column; gap: 6px; align-items: flex-start; width: 100%; }
 .cmd__label { font: 600 13px var(--font-ui); }
+
+/* Reference: a video whose edit yours should resemble */
+.ref { background: var(--pn); border: 1px solid var(--ln); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 9px; font: 13px var(--font-ui); }
+.ref__hint, .ref__wait, .ref__plan { margin: 0; color: var(--t2); line-height: 1.4; }
+.ref__problem { margin: 0; color: var(--warn-ink); line-height: 1.4; }
+.ref__input { width: 190px; }
+.ref__remove { align-self: flex-start; border: 0; background: none; color: var(--t2); font: 600 12px var(--font-ui); cursor: pointer; text-decoration: underline; padding: 0; }
+.ref__result { display: flex; flex-direction: column; gap: 8px; }
+.ref__title { font-weight: 700; overflow-wrap: anywhere; }
+.ref__facts { display: grid; grid-template-columns: auto 1fr; gap: 3px 10px; margin: 0; }
+.ref__facts dt { color: var(--t2); }
+.ref__facts dd { margin: 0; }
+.ref__bars { display: flex; align-items: flex-end; gap: 2px; height: 40px; }
+.ref__bar { flex: 1; min-width: 2px; background: var(--ac); border-radius: 2px 2px 0 0; }
+.ref__sheet { width: 100%; border-radius: 8px; display: block; }

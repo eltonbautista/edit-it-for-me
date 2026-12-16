@@ -27,6 +27,8 @@ DEFAULTS: Dict[str, Any] = {
     "cutTimes": [],
     "voiceover": None,
     "voiceoverStart": 0,
+    "reference": None,
+    "matchPacing": True,
 }
 
 
@@ -52,6 +54,8 @@ VALID = {
     "cutTimes": lambda v: isinstance(v, list) and all(_is_number(x) and x >= 0 for x in v),
     "voiceover": lambda v: v is None or isinstance(v, str),
     "voiceoverStart": lambda v: _is_number(v) and v >= 0,
+    "reference": lambda v: v is None or isinstance(v, str),
+    "matchPacing": lambda v: isinstance(v, bool),
 }
 
 

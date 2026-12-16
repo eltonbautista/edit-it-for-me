@@ -59,6 +59,10 @@ export interface ReelSettings {
   voiceover: string | null
   /** Seconds into the reel at which the voiceover file starts. */
   voiceoverStart: number
+  /** A link (YouTube, Instagram, TikTok, ...) or a video file in the folder whose edit yours should resemble. */
+  reference: string | null
+  /** Reshape the cuts' lengths to the reference's rhythm (only with a reference). */
+  matchPacing: boolean
 }
 
 /** The defaults reel.py uses for any option not in reel.settings.json. Keep in step with assets/script/settings.py. */
@@ -80,6 +84,8 @@ export const DEFAULT_SETTINGS: ReelSettings = {
   cutTimes: [],
   voiceover: null,
   voiceoverStart: 0,
+  reference: null,
+  matchPacing: true,
 }
 
 export interface ClipSummary {
@@ -98,3 +104,31 @@ export interface Summary {
   version: 1
   clips: ClipSummary[]
 }
+
+/** A reference video taken apart by style.py (style.json): what makes its edit feel the way it does. */
+export interface StyleBreakdown {
+  /** The link or file name it was made from. */
+  source: string
+  title: string | null
+  duration: number
+  width: number
+  height: number
+  /** Length in seconds of each shot, in order. */
+  shots: number[]
+  pace: { count: number; median: number; shortest: number; longest: number; trend: 'steady' | 'speeding up' | 'slowing down' }
+  /** bpm is null when the music has no clear beat; onBeat is the share (0-1) of cuts that land on it. */
+  tempo: { bpm: number | null; onBeat: number | null }
+  sound: { loudness: number | null }
+  /** Both 0-1. */
+  look: { brightness: number; motion: number }
+  /** True when style-sheet.jpg (twelve frames in one picture) was made. */
+  sheet: boolean
+}
+
+/** style.py could not get or read the reference; `error` says why in plain words. */
+export interface StyleFailure {
+  source: string
+  error: string
+}
+
+export type StyleProfile = StyleBreakdown | StyleFailure
