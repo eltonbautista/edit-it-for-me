@@ -148,6 +148,12 @@ def run(folder: Path, overrides: Optional[Dict[str, Any]] = None, say: Callable[
             say("Using your voiceover file; narration.txt is ignored")
     elif narration_file.exists():
         spoken = narrate.placements(narrate.read_lines(narration_file), lengths, 0.3)
+        for text, _, _ in spoken:
+            name = narrate.recording_name(text)
+            if text.startswith("@") and not name:
+                sys.exit("narration.txt has a line that is just '@': write the recording's file name after it, like @scene2.m4a")
+            if name and not (folder / name).is_file():
+                sys.exit(f"narration.txt points at the recording {folder / name}, which is not there")
         if s["removeSilence"]:
             say("Note: with 'remove pauses' on, narration timing follows the cuts as written, so it may drift")
 
@@ -201,8 +207,15 @@ def run(folder: Path, overrides: Optional[Dict[str, Any]] = None, say: Callable[
 
         # 7. narration voices
         if spoken:
-            say(f"Speaking {len(spoken)} narration line(s)...")
+            say(f"Adding {len(spoken)} narration line(s)...")
             for n, (text, start, room) in enumerate(spoken, 1):
+                name = narrate.recording_name(text)
+                if name:
+                    length = audiomix.duration(folder / name)
+                    if length > room:
+                        say(f"Note: {name} runs {length:.1f} s but its cut has {room:.1f} s: it will carry on into the next cut")
+                    voices.append((folder / name, start + delay))
+                    continue
                 dst = work / f"line{n}.aiff"
                 narrate.speak_to_fit(n, text, room, dst, s["voice"], 175)
                 voices.append((dst, start + delay))
@@ -240,6 +253,11 @@ def snapshot(folder: Path) -> Dict[str, Optional[int]]:
     except SystemExit:
         loaded = {}   # a settings file being edited right now may be half-written: the next look will see it whole
     names += [loaded[key] for key in ("music", "voiceover") if loaded.get(key)]
+    try:
+        lines = _imports()["narrate"].read_lines(folder / "narration.txt")
+        names += [name for name in map(_imports()["narrate"].recording_name, lines) if name]
+    except OSError:
+        pass   # no narration.txt
     names += sorted(f.name for f in folder.iterdir()
                     if f.is_file() and f.suffix.lower() in {".mp4", ".mov", ".m4v", ".mkv", ".avi", ".webm", ".mts"}
                     and f.name != OUTPUT and not f.name.startswith("."))

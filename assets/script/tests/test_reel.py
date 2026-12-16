@@ -202,6 +202,46 @@ def test_a_missing_voiceover_file_is_reported_before_rendering(project):
     assert not (project / "reel.mp4").exists()
 
 
+def test_a_narration_line_can_point_at_your_own_recording_for_that_cut(project):
+    ff("-f", "lavfi", "-i", "sine=frequency=500:duration=1.5", str(project / "scene2.wav"))
+    (project / "narration.txt").write_text("-\n@scene2.wav\n-\n")
+    reel.run(project, {"music": None, "beatSync": False}, say=lambda _: None)
+    out = project / "reel.mp4"
+    # cut 2 starts at 3.3 s: the recording starts 0.3 s into it
+    assert level_at(out, 3.8, 1.0, 500) > level_at(out, 0.5, 1.0, 500) + 12
+    assert level_at(out, 3.8, 1.0, 500) > level_at(out, 6.5, 1.0, 500) + 12
+
+
+def test_a_recording_that_does_not_exist_is_reported_before_rendering(project):
+    (project / "narration.txt").write_text("-\n@nope.wav\n-\n")
+    with pytest.raises(SystemExit, match="recording .*nope.wav, which is not there"):
+        reel.run(project, {"music": None}, say=lambda _: None)
+    assert not (project / "reel.mp4").exists()
+
+
+def test_a_recording_longer_than_its_cut_gets_a_warning(project):
+    ff("-f", "lavfi", "-i", "sine=frequency=500:duration=6", str(project / "long.wav"))
+    (project / "narration.txt").write_text("-\n@long.wav\n-\n")
+    log, say = messages()
+    reel.run(project, {"music": None, "beatSync": False}, say=say)
+    assert any("long.wav runs 6.0 s" in m for m in log)
+
+
+@pytest.mark.skipif(not shutil.which("say"), reason="macOS say not available")
+def test_recordings_and_spoken_lines_mix_in_one_narration_file(project):
+    ff("-f", "lavfi", "-i", "sine=frequency=500:duration=1.5", str(project / "scene2.wav"))
+    (project / "narration.txt").write_text("First scene here.\n@scene2.wav\n-\n")
+    log, say = messages()
+    reel.run(project, {"music": None, "beatSync": False}, say=say)
+    assert any("2 narration line" in m for m in log)
+
+
+def test_the_watch_notices_a_changed_recording_named_in_narration_txt(project):
+    ff("-f", "lavfi", "-i", "sine=duration=1", str(project / "scene2.wav"))
+    (project / "narration.txt").write_text("-\n@scene2.wav\n-\n")
+    assert "scene2.wav" in reel.snapshot(project)
+
+
 def test_the_watch_notices_a_changed_voiceover_file(project):
     ff("-f", "lavfi", "-i", "sine=duration=1", str(project / "me.wav"))
     (project / "reel.settings.json").write_text(json.dumps({"voiceover": "me.wav"}))
