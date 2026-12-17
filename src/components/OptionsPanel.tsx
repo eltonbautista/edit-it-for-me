@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { formatCutTimes, parseCutTimes } from '../core/cutTimes'
 import type { ReelSettings } from '../core/types'
 import { useProject } from '../state/useProject'
 
@@ -63,7 +64,27 @@ export function OptionsPanel() {
             <span>Lower music under speech</span>
             <input type="checkbox" checked={settings.duck} onChange={(e) => update({ duck: e.target.checked })} />
           </label>
+          <label className="opt">
+            <span>Cut on the beat</span>
+            <input type="checkbox" checked={settings.beatSync} onChange={(e) => update({ beatSync: e.target.checked })} />
+          </label>
+          <CutTimes key={`cuts-${settings.cutTimes.join(',')}`} value={settings.cutTimes} onCommit={(cutTimes) => update({ cutTimes })} />
+          <NumberBox key={`start-${settings.musicStart}`} label="Music starts at (s)" value={settings.musicStart} step={1} onCommit={(typed) => Math.max(0, typed) !== settings.musicStart && update({ musicStart: Math.max(0, typed) })} />
         </>
+      )}
+
+      <label className="opt">
+        <span>Burn in captions</span>
+        <input type="checkbox" checked={settings.captions} onChange={(e) => update({ captions: e.target.checked })} />
+      </label>
+      <label className="opt">
+        <span>Keep faces in frame</span>
+        <input type="checkbox" checked={settings.reframe} onChange={(e) => update({ reframe: e.target.checked })} />
+      </label>
+      <VoiceName key={`voice-${settings.voice}`} value={settings.voice} onCommit={(voice) => update({ voice })} />
+      <VoiceoverFile key={`voiceover-${settings.voiceover}`} value={settings.voiceover} onCommit={(voiceover) => update({ voiceover })} />
+      {settings.voiceover && (
+        <NumberBox key={`vostart-${settings.voiceoverStart}`} label="Voiceover starts at (s)" value={settings.voiceoverStart} step={0.5} onCommit={(typed) => Math.max(0, typed) !== settings.voiceoverStart && update({ voiceoverStart: Math.max(0, typed) })} />
       )}
 
       <label className="opt">
@@ -97,6 +118,79 @@ function MusicFile({ value, onCommit }: { value: string | null; onCommit: (value
         className="opt__text"
         aria-label="Music file"
         placeholder="song.mp3 (in the folder)"
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={() => {
+          const next = draft.trim() === '' ? null : draft.trim()
+          if (next !== value) onCommit(next)
+        }}
+      />
+    </label>
+  )
+}
+
+/** The macOS `say` voice used for narration.txt. Empty means the system voice. */
+function VoiceName({ value, onCommit }: { value: string | null; onCommit: (value: string | null) => void }) {
+  const [draft, setDraft] = useState(value ?? '')
+  return (
+    <label className="opt">
+      <span>Narration voice</span>
+      <input
+        className="opt__text"
+        aria-label="Narration voice"
+        placeholder="system voice"
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={() => {
+          const next = draft.trim() === '' ? null : draft.trim()
+          if (next !== value) onCommit(next)
+        }}
+      />
+    </label>
+  )
+}
+
+/** Where in the song each cut ends ("0:12, 0:21.5"). Blank leaves it automatic: cuts snap to the beat. */
+function CutTimes({ value, onCommit }: { value: number[]; onCommit: (value: number[]) => void }) {
+  const [draft, setDraft] = useState(formatCutTimes(value))
+  const [problem, setProblem] = useState<string | null>(null)
+  return (
+    <label className="opt">
+      <span>Cut at song times</span>
+      <input
+        className="opt__text"
+        aria-label="Cut at song times"
+        placeholder="blank = automatic, or 0:12, 0:21.5"
+        value={draft}
+        aria-invalid={problem !== null}
+        onChange={(event) => {
+          setDraft(event.target.value)
+          setProblem(null)
+        }}
+        onBlur={() => {
+          try {
+            const times = parseCutTimes(draft)
+            if (times.join() !== value.join()) onCommit(times)
+          } catch (error) {
+            setProblem(error instanceof Error ? error.message : String(error))
+          }
+        }}
+      />
+      {problem && <span className="opt__problem" role="alert">{problem}</span>}
+    </label>
+  )
+}
+
+/** An audio file in the project folder laid over the reel: your own recording or another tool's voice. */
+function VoiceoverFile({ value, onCommit }: { value: string | null; onCommit: (value: string | null) => void }) {
+  const [draft, setDraft] = useState(value ?? '')
+  return (
+    <label className="opt">
+      <span>Voiceover file</span>
+      <input
+        className="opt__text"
+        aria-label="Voiceover file"
+        placeholder="me.m4a (in the folder)"
         value={draft}
         onChange={(event) => setDraft(event.target.value)}
         onBlur={() => {

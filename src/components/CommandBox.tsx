@@ -7,17 +7,9 @@ import { useProject } from '../state/useProject'
 /** The last part of a path: "~/Downloads/trip/" gives "trip". */
 const folderName = (path: string) => path.replace(/\/+$/, '').split('/').pop() ?? ''
 
-/** The reel_maker.py command for the current settings, ready to paste into the terminal. */
-export function CommandBox() {
-  const { state } = useProject()
+/** One command with its own Copy button. Each button keeps its own "Copied" state, like a ref per component in Vue. */
+function CopyLine({ label, hint, command }: { label: string; hint: string; command: string }) {
   const [status, setStatus] = useState<'idle' | 'copied' | 'failed'>('idle')
-  // A browser only knows a folder's name, so by default the shell looks it up. A typed path overrides that
-  // (for several folders with the same name). The script's location is filled in when the app starts.
-  const [folderPath, setFolderPath] = useStoredText(`edit-it-for-me:folder:${state.storeName}`)
-  const [scriptPath, setScriptPath] = useStoredText('edit-it-for-me:script')
-  const folder = folderPath.trim()
-  const script = scriptPath.trim() || DEFAULT_SCRIPT_PATH || undefined
-  const command = buildCommand(state.settings, { folder: folder || state.storeName, findByName: folder === '', script })
 
   // Go back to "Copy" after a moment. Returning clearTimeout from the effect is Vue's onUnmounted for a timer.
   useEffect(() => {
@@ -36,8 +28,41 @@ export function CommandBox() {
   }
 
   return (
+    <div className="cmd__line">
+      <div className="cmd__label">{label}</div>
+      <p className="cmd__hint">{hint}</p>
+      <code className="cmd__text">{command}</code>
+      <button type="button" className="btn" aria-label={`Copy: ${label}`} onClick={() => void copy()}>
+        {status === 'copied' ? 'Copied' : 'Copy'}
+      </button>
+      {status === 'failed' && <p className="cmd__error">Couldn't copy: select the command and copy it by hand</p>}
+    </div>
+  )
+}
+
+/**
+ * The commands that make the reel. They have no options in them: reel.py reads reel.settings.json (written by the
+ * Options panel), cuts.txt and narration.txt from the folder, so changing anything here changes the next render.
+ */
+export function CommandBox() {
+  const { state } = useProject()
+  // A browser only knows a folder's name, so by default the shell looks it up. A typed path overrides that
+  // (for several folders with the same name). The script's location is filled in when the app starts.
+  const [folderPath, setFolderPath] = useStoredText(`edit-it-for-me:folder:${state.storeName}`)
+  const [scriptPath, setScriptPath] = useStoredText('edit-it-for-me:script')
+  const folder = folderPath.trim()
+  const script = scriptPath.trim() || DEFAULT_SCRIPT_PATH || undefined
+  const where = { folder: folder || state.storeName, findByName: folder === '', script }
+
+  return (
     <section className="cmd">
-      <div className="aside__head">Render command</div>
+      <div className="aside__head">Make the reel</div>
+      <CopyLine
+        label="Keep rendering while I edit"
+        hint="Run it once and leave it: it renders again whenever you change the cuts, the options, narration.txt or the clips, and this page shows each new reel."
+        command={buildCommand({ ...where, watch: true })}
+      />
+      <CopyLine label="Render once" hint="Renders the reel and stops." command={buildCommand(where)} />
       <label className="cmd__field">
         <span>Folder path (optional)</span>
         <input
@@ -51,7 +76,7 @@ export function CommandBox() {
         <span>Script path</span>
         <input
           aria-label="Script path"
-          placeholder={DEFAULT_SCRIPT_PATH || 'assets/script/reel_maker.py'}
+          placeholder={DEFAULT_SCRIPT_PATH || 'assets/script/reel.py'}
           value={scriptPath}
           onChange={(event) => setScriptPath(event.target.value)}
         />
@@ -67,9 +92,6 @@ export function CommandBox() {
       {folder.startsWith('~/') && /\s/.test(folder) && (
         <p className="cmd__hint">A path with spaces is quoted, so the shell won't expand ~. Write the full path instead (/Users/you/...).</p>
       )}
-      <code className="cmd__text">{command}</code>
-      <button type="button" className="btn" onClick={() => void copy()}>{status === 'copied' ? 'Copied' : 'Copy'}</button>
-      {status === 'failed' && <p className="cmd__error">Couldn't copy: select the command and copy it by hand</p>}
     </section>
   )
 }

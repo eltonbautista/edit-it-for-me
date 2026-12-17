@@ -1,0 +1,94 @@
+import re
+import sys
+from pathlib import Path
+
+import pytest
+
+SCRIPT_DIR = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SCRIPT_DIR))
+
+import settings  # noqa: E402
+
+
+def test_no_file_gives_the_defaults(tmp_path):
+    assert settings.load(tmp_path) == settings.DEFAULTS
+
+
+def test_a_partly_filled_file_is_merged_over_the_defaults(tmp_path):
+    (tmp_path / "reel.settings.json").write_text('{"music": "song.mp3", "duck": false}')
+    got = settings.load(tmp_path)
+    assert got["music"] == "song.mp3" and got["duck"] is False
+    assert got["fit"] == "crop" and got["beatSync"] is True
+
+
+def test_unknown_keys_are_ignored(tmp_path):
+    (tmp_path / "reel.settings.json").write_text('{"somethingNew": 1}')
+    assert settings.load(tmp_path) == settings.DEFAULTS
+
+
+def test_a_wrong_type_is_refused_by_name(tmp_path):
+    (tmp_path / "reel.settings.json").write_text('{"musicVolume": "loud"}')
+    with pytest.raises(SystemExit, match="musicVolume"):
+        settings.load(tmp_path)
+
+
+def test_a_boolean_is_not_a_number(tmp_path):
+    (tmp_path / "reel.settings.json").write_text('{"musicStart": true}')
+    with pytest.raises(SystemExit, match="musicStart"):
+        settings.load(tmp_path)
+
+
+def test_broken_json_is_refused(tmp_path):
+    (tmp_path / "reel.settings.json").write_text("{")
+    with pytest.raises(SystemExit, match="not valid JSON"):
+        settings.load(tmp_path)
+
+
+def test_overrides_win_but_none_means_not_given(tmp_path):
+    (tmp_path / "reel.settings.json").write_text('{"captions": false}')
+    assert settings.load(tmp_path, {"captions": True, "fit": None})["captions"] is True
+    assert settings.load(tmp_path, {"captions": None})["captions"] is False
+
+
+def test_defaults_match_the_apps_defaults():
+    """src/core/types.ts is the other copy of these defaults: they must not drift apart."""
+    ts = (SCRIPT_DIR.parents[1] / "src" / "core" / "types.ts").read_text()
+    block = ts.split("DEFAULT_SETTINGS")[1].split("}")[0]
+    for key, value in settings.DEFAULTS.items():
+        match = re.search(rf"\b{key}:\s*([^,\n]+)", block)
+        assert match, f"{key} is missing from DEFAULT_SETTINGS in types.ts"
+        ts_value = match.group(1).strip().strip("'\"")
+        if isinstance(value, list):
+            expected = "[]" if not value else str(value)
+        elif isinstance(value, (int, float)) and not isinstance(value, bool):
+            expected = str(value)
+        else:
+            expected = {True: "true", False: "false", None: "null"}.get(value, str(value))
+        assert ts_value == expected, f"{key}: types.ts has {ts_value}, settings.py has {expected}"
+
+
+def test_cut_times_and_voiceover_have_quiet_defaults():
+    assert settings.DEFAULTS["cutTimes"] == [] and settings.DEFAULTS["voiceover"] is None and settings.DEFAULTS["voiceoverStart"] == 0
+
+
+@pytest.mark.parametrize("bad", ['{"cutTimes": "0:12"}', '{"cutTimes": [12, "x"]}', '{"cutTimes": [-1]}', '{"voiceoverStart": -2}', '{"voiceover": 3}'])
+def test_bad_cut_times_and_voiceover_are_refused(tmp_path, bad):
+    (tmp_path / "reel.settings.json").write_text(bad)
+    with pytest.raises(SystemExit):
+        settings.load(tmp_path)
+
+
+def test_changing_one_folders_cut_times_never_changes_the_defaults(tmp_path):
+    got = settings.load(tmp_path)
+    got["cutTimes"].append(5)
+    assert settings.load(tmp_path)["cutTimes"] == []
+
+
+def test_reference_and_match_pacing_defaults_and_validation(tmp_path):
+    assert settings.DEFAULTS["reference"] is None and settings.DEFAULTS["matchPacing"] is True
+    (tmp_path / "reel.settings.json").write_text('{"reference": "https://example.com/v", "matchPacing": false}')
+    got = settings.load(tmp_path)
+    assert got["reference"] == "https://example.com/v" and got["matchPacing"] is False
+    (tmp_path / "reel.settings.json").write_text('{"reference": 5}')
+    with pytest.raises(SystemExit, match="reference"):
+        settings.load(tmp_path)

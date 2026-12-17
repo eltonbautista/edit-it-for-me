@@ -52,6 +52,49 @@ export function runStoreContract(make: MakeHarness): void {
       })
     })
 
+    describe('style.json', () => {
+      const BREAKDOWN = JSON.stringify({
+        version: 1, source: 'ref.mp4', title: null, duration: 20, width: 1080, height: 1920, shots: [2, 3],
+        pace: { count: 2, median: 2.5, shortest: 2, longest: 3, trend: 'steady' },
+        tempo: { bpm: 75, onBeat: 0.8 }, sound: { loudness: -14 }, look: { brightness: 0.5, motion: 0.02 }, sheet: true,
+      })
+
+      it('reads null when style.py has not made one', async () => {
+        const { store } = await make({})
+        expect(await store.readStyle()).toBeNull()
+      })
+
+      it('reads the breakdown, with no sheet URL when there is no picture', async () => {
+        const { store } = await make({ 'style.json': BREAKDOWN })
+        const got = await store.readStyle()
+        expect(got?.profile).toMatchObject({ source: 'ref.mp4', pace: { count: 2 }, tempo: { bpm: 75 } })
+        expect(got?.sheetUrl).toBeNull()
+        expect(got?.modified).toEqual(expect.any(Number))
+      })
+
+      it('gives the contact sheet as an object URL when style-sheet.jpg is there', async () => {
+        const { store } = await make({ 'style.json': BREAKDOWN, 'style-sheet.jpg': 'jpeg bytes' })
+        expect((await store.readStyle())?.sheetUrl).toMatch(/^blob:/)
+      })
+
+      it('reads a failure the reference ran into, with the reason', async () => {
+        const { store } = await make({ 'style.json': JSON.stringify({ source: 'https://x.y/v', error: 'blocked' }) })
+        expect((await store.readStyle())?.profile).toEqual({ source: 'https://x.y/v', error: 'blocked' })
+      })
+
+      it('rejects a file that is not a breakdown', async () => {
+        const { store } = await make({ 'style.json': '{"source":"a","pace":3}' })
+        await expect(store.readStyle()).rejects.toThrow(/style\.json/)
+      })
+
+      it('changes modified when style.py writes it again', async () => {
+        const { store, externalWrite } = await make({ 'style.json': BREAKDOWN })
+        const first = (await store.readStyle())?.modified
+        await externalWrite('style.json', BREAKDOWN.replace('ref.mp4', 'other.mp4'))
+        expect((await store.readStyle())?.modified).not.toBe(first)
+      })
+    })
+
     describe('plan.txt', () => {
       it('reads null when the file does not exist', async () => {
         const { store } = await make({})

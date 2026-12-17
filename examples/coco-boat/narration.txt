@@ -1,0 +1,14 @@
+# One line per cut in cuts.txt, same order. A line with just "-" leaves that cut silent.
+# Read by narrate.py, which speaks each line with macOS say over the render.
+# 1. Dark tunnel (12 s cut, about 11 s to speak in)
+We slip into the dark tunnel under the sluice gate, the walls close on both sides, the water still and cool, and we paddle slowly toward the small bright light at the far end.
+# 2. Tourists in conical hats (9 s cut, about 8 s to speak in)
+Then we burst back out into the sun, and a crowd of tourists in conical hats go bobbing and paddling across the bright water.
+# 3. Wide river of basket boats (4.1 s)
+The river opens wide, crowded with round basket boats.
+# 4. Palm channel (4.1 s)
+Then into the cool shade of the palm channel.
+# 5. The net throw (6.0 s)
+A fisherman spins his net and casts it across the river.
+# 6. The net arcs out (3.2 s)
+And there it flies.

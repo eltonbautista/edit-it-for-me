@@ -37,6 +37,11 @@ def read_lines(path: Path) -> List[str]:
     return [line for line in lines if line and not line.startswith("#")]
 
 
+def recording_name(line: str) -> Optional[str]:
+    """`@scene2.m4a` -> "scene2.m4a": a line that points at your own recording instead of text to speak."""
+    return line[1:].strip() or None if line.startswith("@") else None
+
+
 def slots(lengths: Sequence[float]) -> List[Tuple[float, float]]:
     """(start, length) of each cut in the reel: each starts where the one before it ends."""
     out, t = [], 0.0

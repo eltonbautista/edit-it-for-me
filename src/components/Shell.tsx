@@ -8,6 +8,7 @@ import { MediaPanel } from './MediaPanel'
 import { OptionsPanel } from './OptionsPanel'
 import { PhonePreview } from './PhonePreview'
 import { PlanBox } from './PlanBox'
+import { ReferenceBox } from './ReferenceBox'
 import { ProjectList } from './ProjectList'
 import { Rail } from './Rail'
 import { SaveErrorBanner } from './SaveErrorBanner'
@@ -37,6 +38,7 @@ function Project() {
       <aside className="aside">
         <PhonePreview key={previewClip ?? 'none'} clip={previewClip} />
         <MediaPanel selected={previewClip} onSelect={setPreviewClip} />
+        <ReferenceBox />
         <OptionsPanel />
         <PlanBox />
         <CommandBox />

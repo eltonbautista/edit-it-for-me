@@ -1,7 +1,7 @@
 import type { ReelSettings, Summary } from '../core/types'
-import { parseSettings, parseSummary } from './parse'
+import { parseSettings, parseStyle, parseSummary } from './parse'
 import { WATCHED_FILES, WriteConflictError, isClipName } from './ProjectStore'
-import type { ChangeKind, FileRead, ProjectStore } from './ProjectStore'
+import type { ChangeKind, FileRead, ProjectStore, StyleReading } from './ProjectStore'
 
 const READ_WRITE = { mode: 'readwrite' } as const
 
@@ -60,6 +60,13 @@ export class FsAccessStore implements ProjectStore {
 
   async writePlan(text: string): Promise<number> {
     return this.writeOwn(PLAN_FILE, text)
+  }
+
+  async readStyle(): Promise<StyleReading | null> {
+    const file = await this.getFile('style.json')
+    if (!file) return null
+    const sheet = await this.getFile('style-sheet.jpg')
+    return { profile: parseStyle(await file.text()), modified: file.lastModified, sheetUrl: sheet ? URL.createObjectURL(sheet) : null }
   }
 
   async listClips(): Promise<string[]> {

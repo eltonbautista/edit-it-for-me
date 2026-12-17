@@ -1,4 +1,4 @@
-import type { ReelSettings, Summary } from '../core/types'
+import type { ReelSettings, StyleProfile, Summary } from '../core/types'
 
 /** What changed on disk. Maps to cuts.txt, summary.json, reel.settings.json and reel.mp4. */
 export type ChangeKind = 'cuts' | 'summary' | 'settings' | 'render'
@@ -19,6 +19,14 @@ export class WriteConflictError extends Error {
     super('cuts.txt changed on disk since it was loaded')
     this.name = 'WriteConflictError'
   }
+}
+
+/** The reference breakdown (style.json) and, when there is one, its contact sheet as an object URL the caller revokes. */
+export interface StyleReading {
+  profile: StyleProfile
+  /** lastModified of style.json: the same value means nothing new was written. */
+  modified: number
+  sheetUrl: string | null
 }
 
 export interface FileRead {
@@ -51,6 +59,8 @@ export interface ProjectStore {
   readPlan(): Promise<FileRead | null>
   /** Creates or overwrites plan.txt and returns the new `modified`. Last write wins: there is no conflict check. */
   writePlan(text: string): Promise<number>
+  /** style.json from style.py, with its contact sheet. null when there is none yet. Rejects with an Error when it is not valid. */
+  readStyle(): Promise<StyleReading | null>
   /** Video file names in the folder, sorted, skipping hidden files and reel.mp4 (the render, not a source clip). */
   listClips(): Promise<string[]>
   /** An object URL a <video> can play, or null if the clip is not in the folder. The caller revokes it. */

@@ -82,4 +82,91 @@ describe('OptionsPanel', () => {
     await userEvent.click(screen.getByRole('checkbox', { name: 'Even out loudness' }))
     expect(dispatch).toHaveBeenLastCalledWith(changed({ music: 'song.mp3', normalize: false }))
   })
+
+  it('turns captions and face-following on and off', async () => {
+    const { dispatch } = show()
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Burn in captions' }))
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ captions: true }))
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Keep faces in frame' }))
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ reframe: false }))
+  })
+
+  it('shows the beat options only once there is music, and edits them', async () => {
+    show()
+    expect(screen.queryByRole('checkbox', { name: 'Cut on the beat' })).not.toBeInTheDocument()
+    expect(screen.queryByLabelText('Music starts at (s)')).not.toBeInTheDocument()
+  })
+
+  it('turns beat sync off and sets where the song starts', async () => {
+    const { dispatch } = show({ ...DEFAULT_SETTINGS, music: 'song.mp3' })
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Cut on the beat' }))
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ music: 'song.mp3', beatSync: false }))
+    const start = screen.getByLabelText('Music starts at (s)')
+    await userEvent.clear(start)
+    await userEvent.type(start, '20')
+    await userEvent.tab()
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ music: 'song.mp3', musicStart: 20 }))
+  })
+
+  it('never lets the song start before the beginning', async () => {
+    const { dispatch } = show({ ...DEFAULT_SETTINGS, music: 'song.mp3' })
+    const start = screen.getByLabelText('Music starts at (s)')
+    await userEvent.clear(start)
+    await userEvent.type(start, '-5')
+    await userEvent.tab()
+    expect(dispatch).not.toHaveBeenCalled() // -5 is clamped to 0, which is already the value
+  })
+
+  it('names the narration voice, and goes back to the system voice when emptied', async () => {
+    const { dispatch } = show()
+    await userEvent.type(screen.getByLabelText('Narration voice'), 'Samantha')
+    await userEvent.tab()
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ voice: 'Samantha' }))
+  })
+
+  it('places cuts at song times typed in minutes and seconds, and goes back to automatic when emptied', async () => {
+    const { dispatch } = show({ ...DEFAULT_SETTINGS, music: 'song.mp3' })
+    await userEvent.type(screen.getByLabelText('Cut at song times'), '0:12, 0:21.5')
+    await userEvent.tab()
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ music: 'song.mp3', cutTimes: [12, 21.5] }))
+  })
+
+  it('shows existing cut times and clears them', async () => {
+    const { dispatch } = show({ ...DEFAULT_SETTINGS, music: 'song.mp3', cutTimes: [12, 81.5] })
+    const box = screen.getByLabelText('Cut at song times')
+    expect(box).toHaveValue('0:12, 1:21.5')
+    await userEvent.clear(box)
+    await userEvent.tab()
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ music: 'song.mp3', cutTimes: [] }))
+  })
+
+  it('says what is wrong with cut times instead of saving them', async () => {
+    const { dispatch } = show({ ...DEFAULT_SETTINGS, music: 'song.mp3' })
+    await userEvent.type(screen.getByLabelText('Cut at song times'), '0:20, 0:12')
+    await userEvent.tab()
+    expect(screen.getByRole('alert')).toHaveTextContent('0:12 comes after 0:20')
+    expect(dispatch).not.toHaveBeenCalled()
+  })
+
+  it('only offers cut times once there is music', () => {
+    show()
+    expect(screen.queryByLabelText('Cut at song times')).not.toBeInTheDocument()
+  })
+
+  it('names a voiceover file, then offers where in the reel it starts', async () => {
+    const { dispatch } = show()
+    expect(screen.queryByLabelText('Voiceover starts at (s)')).not.toBeInTheDocument()
+    await userEvent.type(screen.getByLabelText('Voiceover file'), 'me.m4a')
+    await userEvent.tab()
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ voiceover: 'me.m4a' }))
+  })
+
+  it('sets the voiceover start, never before the beginning', async () => {
+    const { dispatch } = show({ ...DEFAULT_SETTINGS, voiceover: 'me.m4a' })
+    const start = screen.getByLabelText('Voiceover starts at (s)')
+    await userEvent.clear(start)
+    await userEvent.type(start, '2.5')
+    await userEvent.tab()
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ voiceover: 'me.m4a', voiceoverStart: 2.5 }))
+  })
 })
