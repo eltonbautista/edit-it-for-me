@@ -126,6 +126,10 @@ def x_expression(path: Sequence[Tuple[float, float]]) -> str:
 
 # ---------------------------------------------------------------- the crop for a shot
 
+def faces_file(cache: Path, src: Path, display: Tuple[int, int]) -> Path:
+    """Where the face positions found in a clip are kept."""
+    return cache / f"{cache_name('faces', src, FACES_VERSION, display)}.json"
+
 def _face_positions(src: Path, first: int, last: int, display: Tuple[int, int], detect: Detector,
                     cache: Optional[Path]) -> List[Sample]:
     """
@@ -136,7 +140,7 @@ def _face_positions(src: Path, first: int, last: int, display: Tuple[int, int], 
     store = None
     if cache is not None:
         cache.mkdir(parents=True, exist_ok=True)
-        store = cache / f"{cache_name('faces', src, FACES_VERSION, display)}.json"
+        store = faces_file(cache, src, display)
         if store.exists():
             known = {int(n): centre for n, centre in json.loads(store.read_text(encoding="utf-8")).items()}
     missing = [n for n in range(first, last) if n not in known]

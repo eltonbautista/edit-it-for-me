@@ -13,6 +13,7 @@ import { ProjectList } from './ProjectList'
 import { Rail } from './Rail'
 import { SaveErrorBanner } from './SaveErrorBanner'
 import { ShotList } from './ShotList'
+import { StatusLine } from './StatusLine'
 import { Welcome } from './Welcome'
 
 /** One open folder. Rendered with key={storeName}, so the clip chosen for preview resets when another folder opens. */
@@ -29,6 +30,7 @@ function Project() {
         </span>
       </header>
       <div className="project__board">
+        <StatusLine />
         <ConflictBanner />
         <ErrorBanner errors={state.parseErrors} />
         <SaveErrorBanner />

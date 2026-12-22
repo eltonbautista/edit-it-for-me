@@ -92,3 +92,33 @@ def test_reference_and_match_pacing_defaults_and_validation(tmp_path):
     (tmp_path / "reel.settings.json").write_text('{"reference": 5}')
     with pytest.raises(SystemExit, match="reference"):
         settings.load(tmp_path)
+
+
+def test_shape_size_first_cut_and_language_defaults():
+    got = {key: settings.DEFAULTS[key] for key in ("aspect", "resolution", "fps", "firstCut", "language")}
+    assert got == {"aspect": "9:16", "resolution": 1080, "fps": 30, "firstCut": "everything", "language": None}
+
+
+def test_shape_size_first_cut_and_language_are_read(tmp_path):
+    (tmp_path / "reel.settings.json").write_text(
+        '{"aspect": "4:5", "resolution": 2160, "fps": 24, "firstCut": "highlights", "language": "fr"}')
+    got = settings.load(tmp_path)
+    assert (got["aspect"], got["resolution"], got["fps"], got["firstCut"], got["language"]) == ("4:5", 2160, 24, "highlights", "fr")
+
+
+@pytest.mark.parametrize("bad", ['{"aspect": "3:2"}', '{"resolution": 480}', '{"resolution": "1080"}', '{"fps": 29.97}',
+                                 '{"fps": 30.0}', '{"firstCut": "all"}', '{"language": 5}'])
+def test_bad_shape_size_first_cut_and_language_are_refused(tmp_path, bad):
+    (tmp_path / "reel.settings.json").write_text(bad)
+    with pytest.raises(SystemExit, match=bad.split('"')[1]):
+        settings.load(tmp_path)
+
+
+def test_inside_gives_the_path_of_a_file_in_the_folder(tmp_path):
+    assert settings.inside(tmp_path, "sub/a b.mp4", "cuts.txt line 1") == tmp_path / "sub" / "a b.mp4"
+
+
+@pytest.mark.parametrize("name", ["..", "../a.mp4", "/etc/hosts", ".", "sub/../../a.mp4"])
+def test_inside_stops_at_anything_outside_the_folder_and_says_where(tmp_path, name):
+    with pytest.raises(SystemExit, match="cuts.txt line 4: .*outside the project folder"):
+        settings.inside(tmp_path, name, "cuts.txt line 4")

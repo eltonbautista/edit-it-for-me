@@ -63,6 +63,15 @@ export interface ReelSettings {
   reference: string | null
   /** Reshape the cuts' lengths to the reference's rhythm (only with a reference). */
   matchPacing: boolean
+  /** Shape of the reel. */
+  aspect: '9:16' | '16:9' | '1:1' | '4:5'
+  /** Length of the reel's short side, in pixels. */
+  resolution: 720 | 1080 | 2160
+  fps: 24 | 25 | 30 | 60
+  /** What the first cuts.txt holds: every clip whole, or suggested highlights. */
+  firstCut: 'everything' | 'highlights'
+  /** The language spoken in the clips, like "en"; null lets the transcriber decide. */
+  language: string | null
 }
 
 /** The defaults reel.py uses for any option not in reel.settings.json. Keep in step with assets/script/settings.py. */
@@ -86,6 +95,19 @@ export const DEFAULT_SETTINGS: ReelSettings = {
   voiceoverStart: 0,
   reference: null,
   matchPacing: true,
+  aspect: '9:16',
+  resolution: 1080,
+  fps: 30,
+  firstCut: 'everything',
+  language: null,
+}
+
+/** status.json, written by reel.py: what the render is doing now. */
+export interface RenderStatus {
+  state: 'working' | 'idle' | 'failed'
+  message: string
+  /** When it was last written, in ms since 1970. */
+  updated: number
 }
 
 export interface ClipSummary {

@@ -26,6 +26,34 @@ function NumberBox({ label, value, step, onCommit }: { label: string; value: num
   )
 }
 
+/** A text box with a private draft, committed on blur. Empty means "none" (null). */
+function TextBox({ label, name = label, placeholder, value, onCommit }: {
+  label: string
+  /** The accessible name, when the visible label is shorter. */
+  name?: string
+  placeholder: string
+  value: string | null
+  onCommit: (value: string | null) => void
+}) {
+  const [draft, setDraft] = useState(value ?? '')
+  return (
+    <label className="opt">
+      <span>{label}</span>
+      <input
+        className="opt__text"
+        aria-label={name}
+        placeholder={placeholder}
+        value={draft}
+        onChange={(event) => setDraft(event.target.value)}
+        onBlur={() => {
+          const next = draft.trim() === '' ? null : draft.trim()
+          if (next !== value) onCommit(next)
+        }}
+      />
+    </label>
+  )
+}
+
 const CAPS = ['none', '30', '60', '90']
 
 export function OptionsPanel() {
@@ -36,6 +64,40 @@ export function OptionsPanel() {
   return (
     <section className="opts">
       <div className="aside__head">Options</div>
+
+      <label className="opt">
+        <span>First cut</span>
+        <select aria-label="First cut" value={settings.firstCut} onChange={(e) => update({ firstCut: e.target.value as ReelSettings['firstCut'] })}>
+          <option value="everything">Every clip, whole</option>
+          <option value="highlights">Suggested highlights</option>
+        </select>
+      </label>
+      <label className="opt">
+        <span>Shape</span>
+        <select aria-label="Shape" value={settings.aspect} onChange={(e) => update({ aspect: e.target.value as ReelSettings['aspect'] })}>
+          <option value="9:16">9:16 (vertical)</option>
+          <option value="16:9">16:9 (wide)</option>
+          <option value="1:1">1:1 (square)</option>
+          <option value="4:5">4:5 (portrait)</option>
+        </select>
+      </label>
+      <label className="opt">
+        <span>Size</span>
+        <select aria-label="Size" value={settings.resolution} onChange={(e) => update({ resolution: Number(e.target.value) as ReelSettings['resolution'] })}>
+          <option value="720">720p</option>
+          <option value="1080">1080p</option>
+          <option value="2160">4K</option>
+        </select>
+      </label>
+      <label className="opt">
+        <span>Frame rate</span>
+        <select aria-label="Frame rate" value={settings.fps} onChange={(e) => update({ fps: Number(e.target.value) as ReelSettings['fps'] })}>
+          {[24, 25, 30, 60].map((fps) => (
+            <option key={fps} value={fps}>{fps} fps</option>
+          ))}
+        </select>
+      </label>
+      <TextBox key={`lang-${settings.language}`} label="Language" placeholder="automatic, or en, fr, ..." value={settings.language} onCommit={(language) => update({ language })} />
 
       <label className="opt">
         <span>Fit</span>
@@ -56,7 +118,7 @@ export function OptionsPanel() {
         </>
       )}
 
-      <MusicFile key={`music-${settings.music}`} value={settings.music} onCommit={(music) => update({ music })} />
+      <TextBox key={`music-${settings.music}`} label="Music" name="Music file" placeholder="song.mp3 (in the folder)" value={settings.music} onCommit={(music) => update({ music })} />
       {settings.music && (
         <>
           <NumberBox key={`vol-${settings.musicVolume}`} label="Music volume" value={settings.musicVolume} step={0.05} onCommit={(musicVolume) => update({ musicVolume })} />
@@ -81,8 +143,8 @@ export function OptionsPanel() {
         <span>Keep faces in frame</span>
         <input type="checkbox" checked={settings.reframe} onChange={(e) => update({ reframe: e.target.checked })} />
       </label>
-      <VoiceName key={`voice-${settings.voice}`} value={settings.voice} onCommit={(voice) => update({ voice })} />
-      <VoiceoverFile key={`voiceover-${settings.voiceover}`} value={settings.voiceover} onCommit={(voiceover) => update({ voiceover })} />
+      <TextBox key={`voice-${settings.voice}`} label="Narration voice" placeholder="system voice" value={settings.voice} onCommit={(voice) => update({ voice })} />
+      <TextBox key={`voiceover-${settings.voiceover}`} label="Voiceover file" placeholder="me.m4a (in the folder)" value={settings.voiceover} onCommit={(voiceover) => update({ voiceover })} />
       {settings.voiceover && (
         <NumberBox key={`vostart-${settings.voiceoverStart}`} label="Voiceover starts at (s)" value={settings.voiceoverStart} step={0.5} onCommit={(typed) => Math.max(0, typed) !== settings.voiceoverStart && update({ voiceoverStart: Math.max(0, typed) })} />
       )}
@@ -105,48 +167,6 @@ export function OptionsPanel() {
         </select>
       </label>
     </section>
-  )
-}
-
-/** The music file, named relative to the project folder. Empty means no music. */
-function MusicFile({ value, onCommit }: { value: string | null; onCommit: (value: string | null) => void }) {
-  const [draft, setDraft] = useState(value ?? '')
-  return (
-    <label className="opt">
-      <span>Music</span>
-      <input
-        className="opt__text"
-        aria-label="Music file"
-        placeholder="song.mp3 (in the folder)"
-        value={draft}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={() => {
-          const next = draft.trim() === '' ? null : draft.trim()
-          if (next !== value) onCommit(next)
-        }}
-      />
-    </label>
-  )
-}
-
-/** The macOS `say` voice used for narration.txt. Empty means the system voice. */
-function VoiceName({ value, onCommit }: { value: string | null; onCommit: (value: string | null) => void }) {
-  const [draft, setDraft] = useState(value ?? '')
-  return (
-    <label className="opt">
-      <span>Narration voice</span>
-      <input
-        className="opt__text"
-        aria-label="Narration voice"
-        placeholder="system voice"
-        value={draft}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={() => {
-          const next = draft.trim() === '' ? null : draft.trim()
-          if (next !== value) onCommit(next)
-        }}
-      />
-    </label>
   )
 }
 
@@ -177,27 +197,6 @@ function CutTimes({ value, onCommit }: { value: number[]; onCommit: (value: numb
         }}
       />
       {problem && <span className="opt__problem" role="alert">{problem}</span>}
-    </label>
-  )
-}
-
-/** An audio file in the project folder laid over the reel: your own recording or another tool's voice. */
-function VoiceoverFile({ value, onCommit }: { value: string | null; onCommit: (value: string | null) => void }) {
-  const [draft, setDraft] = useState(value ?? '')
-  return (
-    <label className="opt">
-      <span>Voiceover file</span>
-      <input
-        className="opt__text"
-        aria-label="Voiceover file"
-        placeholder="me.m4a (in the folder)"
-        value={draft}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={() => {
-          const next = draft.trim() === '' ? null : draft.trim()
-          if (next !== value) onCommit(next)
-        }}
-      />
     </label>
   )
 }

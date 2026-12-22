@@ -98,14 +98,16 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
           settingsPending.current = false
           dispatchLive({ type: 'saveFailed', what: 'settings', message: 'reel.settings.json changed on disk, so your last change was not saved' })
         }
+      } else if (kind === 'status') {
+        dispatchLive({ type: 'refreshed', status: await store.readStatus() })
       } else {
         refreshRender()
       }
     }
 
     baseDispatch({ type: 'loading' })
-    Promise.all([store.readCuts(), attempt(store.readSettings()), attempt(store.readSummary()), store.listClips(), store.getRenderUrl()])
-      .then(([cuts, settings, summary, clips, render]) => {
+    Promise.all([store.readCuts(), attempt(store.readSettings()), attempt(store.readSummary()), store.listClips(), store.getRenderUrl(), store.readStatus()])
+      .then(([cuts, settings, summary, clips, render, status]) => {
         if (cancelled) {
           if (render) URL.revokeObjectURL(render.url)
           return
@@ -118,11 +120,13 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
           summary: summary.value,
           clips,
           renderUrl: render?.url ?? null,
+          status,
           settingsError: settings.error,
           summaryError: summary.error,
         })
         // Tell the watcher which cuts.txt we read, so a rewrite that landed right after that read is reported.
-        stopWatching = store.watch((kind) => void onChange(kind).catch(console.error), undefined, { cuts: cuts?.modified ?? null })
+        // status "null" makes the first poll read status.json again, in case the render finished since we read it.
+        stopWatching = store.watch((kind) => void onChange(kind).catch(console.error), undefined, { cuts: cuts?.modified ?? null, status: null })
         clipsTimer = setInterval(refreshClips, CLIPS_CHECK_MS)
         window.addEventListener('focus', refreshClips)
         if (store instanceof FsAccessStore) void saveRecent(store.handle).catch(console.error)

@@ -11,27 +11,34 @@ It reads everything from the folder, so there is nothing to type:
   cuts.txt             which parts of which clips (made for you from the footage if it is missing)
   narration.txt        optional voiceover, one line per cut, spoken with macOS `say`
 
-Steps: suggest cuts if there are none -> snap cuts to the music's beat -> take out pauses -> follow faces in
-landscape clips -> render (render.py, soundtrack.py) -> burn captions -> mix music and narration -> reel.mp4. Your
-cuts.txt is never changed by the beat snapping: the snapped timings are used for the render only.
+Steps: make a first cut if there is none (every clip whole, or suggested highlights) -> snap cuts to the music's
+beat -> take out pauses -> follow faces in landscape clips -> render (render.py, soundtrack.py) -> burn captions ->
+mix music and narration -> reel.mp4. Your cuts.txt is never changed by the beat snapping: the snapped timings are
+used for the render only.
 .reel-cache/ keeps what has been encoded and decoded, so the next render only does what changed.
+status.json says what the render is doing, for the app.
 """
 import argparse
+import json
 import os
 import shutil
 import subprocess
 import sys
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Sequence
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_DIR = SCRIPT_DIR.parent.parent
 WORK = ".reel-work"
 CACHE = ".reel-cache"
 OUTPUT = "reel.mp4"
+STATUS = "status.json"   # not in WATCHED: every render writes it, so --watch would set itself off
+HEARTBEAT = 60.0         # seconds; the app takes a "working" older than ten minutes for a command that has gone
 WATCHED = ("cuts.txt", "reel.settings.json", "narration.txt")   # plus the music and voiceover files named in the settings
 
 
@@ -65,20 +72,122 @@ def _trimmed(shots: Sequence, frames: int) -> List:
     return out
 
 
+def _replace_text(path: Path, text: str) -> None:
+    """Writes a file the app reads, so that it never sees half of one."""
+    part = path.with_name(f"{path.stem}.part{path.suffix}")
+    part.write_text(text, encoding="utf-8")
+    os.replace(part, path)
+
+
+@contextmanager
+def _reporting(folder: Path, say: Callable[[str], None]) -> Iterator[Callable[[str], None]]:
+    """
+    Gives a `say` that also puts each message in status.json, which ends up "idle", or "failed" with the reason.
+    The time in it is refreshed while the render runs, so a long step does not look like a command that has gone.
+    """
+    status = {"state": "working", "message": "Reading the project..."}
+    lock = threading.Lock()
+    finished = threading.Event()
+
+    def write(**changes: str) -> None:
+        with lock:
+            status.update(changes)
+            _replace_text(folder / STATUS, json.dumps({**status, "updated": int(time.time() * 1000)}))
+
+    def tell(message: str) -> None:
+        write(message=message)
+        say(message)
+
+    def beat() -> None:
+        while not finished.wait(HEARTBEAT):
+            write()
+
+    write()
+    heart = threading.Thread(target=beat, daemon=True)
+    heart.start()
+    try:
+        yield tell
+        write(state="idle")
+    except BaseException as err:   # sys.exit and Ctrl+C included
+        reason = "The render was stopped" if isinstance(err, KeyboardInterrupt) else str(err) or type(err).__name__
+        write(state="failed", message=reason)
+        raise
+    finally:
+        finished.set()
+        heart.join()
+
+
 def run(folder: Path, overrides: Optional[Dict[str, Any]] = None, say: Callable[[str], None] = print,
         transcriber: Optional[Callable] = None) -> Path:
-    """Makes FOLDER/reel.mp4. `transcriber` replaces Whisper (for tests)."""
+    """Makes FOLDER/reel.mp4, keeping status.json up to date. `transcriber` replaces Whisper (for tests)."""
+    if not folder.is_dir():
+        sys.exit(f"{folder} is not a folder")
+    folder = folder.resolve()   # full paths, so ffmpeg can never take a file's name for a protocol
+    with _reporting(folder, say) as tell:
+        return _make(folder, overrides, tell, transcriber)
+
+
+def _check_names(folder: Path, s: Dict[str, Any], clips: Sequence[Path]) -> None:
+    """
+    Stops, before anything is probed, downloaded or rendered, if the project names a file outside its folder.
+    `clips` is the footage a first cut would look at (empty when there is a cuts.txt).
+    """
+    m = _imports()
+    settings, style, narrate = m["settings"], m["style"], m["narrate"]
+    reference = (s["reference"] or "").strip()   # style.ensure strips it too
+    named = {"music": s["music"], "voiceover": s["voiceover"], "reference": None if style.is_link(reference) else reference}
+    for key, name in named.items():
+        if name:
+            settings.inside(folder, name, f'"{key}" in {settings.SETTINGS_FILE}')
+    for clip in clips:
+        settings.inside(folder, clip.name, "a clip in the folder")
+    _check_cuts(folder)
+    narration_file = folder / "narration.txt"
+    if not s["voiceover"] and narration_file.exists():
+        for name in map(narrate.recording_name, narrate.read_lines(narration_file)):
+            if name:
+                settings.inside(folder, name, "narration.txt")
+
+
+def _check_cuts(folder: Path) -> None:
+    """The names in cuts.txt: reel_maker opens them itself, so its lines are read here the way it reads them."""
+    inside = _imports()["settings"].inside
+    cuts_file = folder / "cuts.txt"
+    if cuts_file.exists():
+        for n, line in enumerate(cuts_file.read_text(encoding="utf-8").splitlines(), 1):
+            parts = line.strip().rsplit(maxsplit=2)
+            if len(parts) == 3 and not parts[0].startswith("#"):
+                inside(folder, parts[0], f"cuts.txt line {n}")
+
+
+def _every_clip(folder: Path, clips: Sequence[Path], say: Callable[[str], None]) -> str:
+    """A cuts.txt that plays each clip whole, for editing down by hand."""
+    lines = ["# Every clip, whole: take out what you don't want."]
+    for clip in clips:
+        if clip.name.startswith("#"):
+            say(f"Note: left out {clip.name}: cuts.txt reads a line starting with # as a comment, so rename the file")
+        else:
+            lines.append(f"{clip.name} 0 end")
+    if len(lines) == 1:
+        sys.exit(f"No video clips found in {folder}")
+    return "\n".join(lines) + "\n"
+
+
+def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str], None],
+          transcriber: Optional[Callable]) -> Path:
     m = _imports()
     audiomix, beats, captions, narrate, reframe = m["audiomix"], m["beats"], m["captions"], m["narrate"], m["reframe"]
     style, render, soundtrack = m["style"], m["render"], m["soundtrack"]
     settings, suggest, reel_maker, summarize = m["settings"], m["suggest"], m["reel_maker"], m["summarize"]
     started = time.time()
 
-    if not folder.is_dir():
-        sys.exit(f"{folder} is not a folder")
     s = settings.load(folder, overrides)
+    fmt = render.output_format(s["aspect"], s["resolution"], s["fps"])
     cuts_file = folder / "cuts.txt"
     output = folder / OUTPUT
+    not_footage = [s["reference"]] if s["reference"] and not style.is_link(s["reference"]) else []
+    clips = [] if cuts_file.exists() else suggest.footage(folder, not_footage)
+    _check_names(folder, s, clips)
 
     # 0. the reference: a video whose edit yours should resemble
     profile = None
@@ -91,7 +200,10 @@ def run(folder: Path, overrides: Optional[Dict[str, Any]] = None, say: Callable[
             say("Reference: " + style.headline(found))
 
     # 1. cuts
-    if not cuts_file.exists():
+    if not cuts_file.exists() and s["firstCut"] == "everything":
+        say("No cuts.txt yet: starting with every clip, whole")
+        _replace_text(cuts_file, _every_clip(folder, clips, say))
+    elif not cuts_file.exists():
         say("No cuts.txt yet: suggesting cuts from the footage (scene changes, minus dark, blurry and shaky parts)")
         low, high = suggest.MIN_LENGTH, suggest.MAX_LENGTH
         target = s["maxLength"]
@@ -103,18 +215,19 @@ def run(folder: Path, overrides: Optional[Dict[str, Any]] = None, say: Callable[
             except ValueError:
                 pass
         found = suggest.suggest_folder(folder, target=target, say=say, min_length=low, max_length=high,
-                                         exclude=[s["reference"]] if s["reference"] and not style.is_link(s["reference"]) else [])
+                                         exclude=not_footage)
         if not found.picks:
             sys.exit("Could not suggest any cuts: every part of every clip was flagged. Write cuts.txt by hand.")
-        cuts_file.write_text(suggest.format_cuts(found), encoding="utf-8")
+        _replace_text(cuts_file, suggest.format_cuts(found))
         say(f"Wrote cuts.txt with {len(found.picks)} cuts: delete the ones you don't want")
 
+    _check_cuts(folder)   # again: it may have been rewritten while the reference was fetched
     segments = reel_maker.load_segments(folder, cuts_file, output)
     lengths = [seg.length for seg in segments]
     follow_reference = profile is not None and bool(s["matchPacing"])
     if follow_reference:
         caps = [seg.info.duration - seg.start for seg in segments]
-        lengths = style.pace_lengths(lengths, profile, reel_maker.FPS, caps)
+        lengths = style.pace_lengths(lengths, profile, fmt.fps, caps)
         say(f"Cut lengths reshaped to the reference's rhythm (reel {sum(lengths):.1f} s)")
 
     # 2. music, and the beat
@@ -130,7 +243,7 @@ def run(folder: Path, overrides: Optional[Dict[str, Any]] = None, say: Callable[
         caps = [seg.info.duration - seg.start for seg in segments]
         if s["cutTimes"]:
             try:
-                lengths = beats.manual_lengths(lengths, s["cutTimes"], music_from, reel_maker.FPS, caps)
+                lengths = beats.manual_lengths(lengths, s["cutTimes"], music_from, fmt.fps, caps)
             except ValueError as err:
                 sys.exit(f"cutTimes in {settings.SETTINGS_FILE}: {err}")
             say(f"Cuts placed at your {len(s['cutTimes'])} song time(s) (reel {sum(lengths):.1f} s)")
@@ -140,7 +253,7 @@ def run(folder: Path, overrides: Optional[Dict[str, Any]] = None, say: Callable[
             grid = beats.analyze(song, start=music_from)
             if grid is not None and grid.clear:
                 music_from += grid.phase   # start the song exactly on a beat, so the reel's first frame is beat 0
-                lengths = beats.snap_lengths(lengths, grid.period, reel_maker.FPS, caps)
+                lengths = beats.snap_lengths(lengths, grid.period, fmt.fps, caps)
                 say(f"Beat: {60 / grid.period:.0f} bpm. Every cut now ends on a beat (reel {sum(lengths):.1f} s)")
             else:
                 say("No clear beat in the music: the cuts are left as written")
@@ -158,8 +271,7 @@ def run(folder: Path, overrides: Optional[Dict[str, Any]] = None, say: Callable[
 
         with ThreadPoolExecutor() as pool:
             pieces = list(pool.map(spoken_parts, segments, lengths))
-    fps = reel_maker.FPS
-    lengths = [sum(shot.frames for shot in render.make_shots(cut, fps)) / fps for cut in pieces]   # as they will play
+    lengths = [sum(shot.frames for shot in render.make_shots(cut, fmt.fps)) / fmt.fps for cut in pieces]   # as they will play
 
     # 4. narration: check it fits before spending time rendering
     voices: List = []
@@ -185,20 +297,19 @@ def run(folder: Path, overrides: Optional[Dict[str, Any]] = None, say: Callable[
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir()
     try:
-        shots = render.make_shots([piece for cut in pieces for piece in cut], fps)
+        shots = render.make_shots([piece for cut in pieces for piece in cut], fmt.fps)
         if s["maxLength"]:
-            shots = _trimmed(shots, round(s["maxLength"] * fps))
+            shots = _trimmed(shots, round(s["maxLength"] * fmt.fps))
         cache = folder / CACHE
-        fmt = render.Format(reel_maker.W, reel_maker.H, fps)
         try:
             # 5. follow faces in landscape clips, then render the picture and the clips' own sound
             crops = {}
+            probed = {src: summarize.probe_clip(src) for src in {shot.src for shot in shots}}
+            sizes = {src: (info["width"], info["height"]) for src, info in probed.items()}   # as displayed
             if s["reframe"]:
-                sizes = {src: summarize.probe_clip(src) for src in {shot.src for shot in shots}}
                 for shot in shots:
-                    start, end = shot.start / fps, (shot.start + shot.frames) / fps
-                    display = (sizes[shot.src]["width"], sizes[shot.src]["height"])
-                    crop = reframe.crop_filter(shot.src, start, end, display, fmt.width / fmt.height, cache=cache)
+                    start, end = shot.start / fmt.fps, (shot.start + shot.frames) / fmt.fps
+                    crop = reframe.crop_filter(shot.src, start, end, sizes[shot.src], fmt.width / fmt.height, cache=cache)
                     if crop:
                         say(f"Following the face in {shot.src.name} ({start:.1f}-{end:.1f} s)")
                         crops[shot] = crop
@@ -206,8 +317,9 @@ def run(folder: Path, overrides: Optional[Dict[str, Any]] = None, say: Callable[
             video = render.render_picture(shots, fmt, s["fit"], cache, crops, say)
             sounds = {src: soundtrack.clip_sound(src, cache) for src in {shot.src for shot in shots}}
             sound = work / "sound.wav"
-            soundtrack.assemble(shots, fps, sounds, sound)
-            for unused in set(cache.glob("sound-*")) - set(sounds.values()):   # decoded sound is big: 690 MB an hour
+            soundtrack.assemble(shots, fmt.fps, sounds, sound)
+            used = {*sounds.values(), *(reframe.faces_file(cache, src, size) for src, size in sizes.items())}
+            for unused in {*cache.glob("sound-*"), *cache.glob("faces-*.json")} - used:   # decoded sound is 690 MB an hour
                 unused.unlink()
         except RuntimeError as err:
             sys.exit(f"The render failed:\n{str(err)[-1200:]}")

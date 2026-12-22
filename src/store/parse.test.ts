@@ -1,5 +1,5 @@
 import { DEFAULT_SETTINGS } from '../core/types'
-import { parseSettings, parseStyle, parseSummary } from './parse'
+import { parseSettings, parseStatus, parseStyle, parseSummary } from './parse'
 
 describe('parseSummary', () => {
   const clip = {
@@ -53,6 +53,38 @@ describe('parseSettings', () => {
     ['a non-finite number', '{"silenceDb":null}'],
   ])('throws for %s', (_name, text) => {
     expect(() => parseSettings(text)).toThrow(/reel\.settings\.json/)
+  })
+})
+
+describe('parseSettings: shape, size, first cut and language', () => {
+  it('reads them', () => {
+    const chosen = { aspect: '4:5', resolution: 2160, fps: 24, firstCut: 'highlights', language: 'fr' } as const
+    expect(parseSettings(JSON.stringify(chosen))).toEqual({ ...DEFAULT_SETTINGS, ...chosen })
+  })
+
+  it.each(['{"aspect":"3:2"}', '{"resolution":480}', '{"resolution":"1080"}', '{"fps":29.97}', '{"firstCut":"all"}', '{"language":5}'])(
+    'refuses %s by name',
+    (text) => {
+      expect(() => parseSettings(text)).toThrow(`"${text.split('"')[1]}"`)
+    },
+  )
+})
+
+describe('parseStatus', () => {
+  const status = { state: 'working', message: 'Rendering 3 cuts...', updated: 1700000000000 }
+
+  it('reads what reel.py writes', () => {
+    expect(parseStatus(JSON.stringify(status))).toEqual(status)
+  })
+
+  it.each([
+    ['broken JSON', '{"state":"wor'],
+    ['not an object', '[]'],
+    ['an unknown state', JSON.stringify({ ...status, state: 'asleep' })],
+    ['a missing message', '{"state":"idle","updated":1}'],
+    ['a time that is not a number', JSON.stringify({ ...status, updated: 'now' })],
+  ])('counts %s as no status', (_name, text) => {
+    expect(parseStatus(text)).toBeNull()
   })
 })
 

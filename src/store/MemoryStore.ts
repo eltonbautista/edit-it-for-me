@@ -1,5 +1,5 @@
-import type { ReelSettings, Summary } from '../core/types'
-import { parseSettings, parseStyle, parseSummary } from './parse'
+import type { ReelSettings, RenderStatus, Summary } from '../core/types'
+import { parseSettings, parseStatus, parseStyle, parseSummary } from './parse'
 import { WATCHED_FILES, isClipName } from './ProjectStore'
 import { WriteConflictError } from './ProjectStore'
 import type { ChangeKind, FileRead, ProjectStore, StyleReading } from './ProjectStore'
@@ -73,6 +73,11 @@ export class MemoryStore implements ProjectStore {
 
   async writeSettings(settings: ReelSettings): Promise<void> {
     this.writeOwn('reel.settings.json', JSON.stringify(settings, null, 2) + '\n')
+  }
+
+  async readStatus(): Promise<RenderStatus | null> {
+    const file = this.read('status.json')
+    return file ? parseStatus(file.text) : null
   }
 
   async readPlan(): Promise<FileRead | null> {

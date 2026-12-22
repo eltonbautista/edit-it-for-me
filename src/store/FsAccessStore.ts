@@ -1,5 +1,5 @@
-import type { ReelSettings, Summary } from '../core/types'
-import { parseSettings, parseStyle, parseSummary } from './parse'
+import type { ReelSettings, RenderStatus, Summary } from '../core/types'
+import { parseSettings, parseStatus, parseStyle, parseSummary } from './parse'
 import { WATCHED_FILES, WriteConflictError, isClipName } from './ProjectStore'
 import type { ChangeKind, FileRead, ProjectStore, StyleReading } from './ProjectStore'
 
@@ -51,6 +51,15 @@ export class FsAccessStore implements ProjectStore {
 
   async writeSettings(settings: ReelSettings): Promise<void> {
     await this.writeOwn(WATCHED_FILES.settings, JSON.stringify(settings, null, 2) + '\n')
+  }
+
+  async readStatus(): Promise<RenderStatus | null> {
+    try {
+      const file = await this.getFile(WATCHED_FILES.status)
+      return file ? parseStatus(await file.text()) : null
+    } catch {
+      return null // e.g. replaced while being read: the next write is seen by the watch
+    }
   }
 
   async readPlan(): Promise<FileRead | null> {

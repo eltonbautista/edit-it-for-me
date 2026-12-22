@@ -1,7 +1,7 @@
 import { duplicateCut, moveCut, removeCut, splitCut, trimCut } from '../core/cutOps'
 import { parseCuts, serializeCuts } from '../core/cutsFile'
 import { DEFAULT_SETTINGS } from '../core/types'
-import type { Cut, CutsDoc, ParseError, ReelSettings, Summary } from '../core/types'
+import type { Cut, CutsDoc, ParseError, ReelSettings, RenderStatus, Summary } from '../core/types'
 import type { FileRead } from '../store/ProjectStore'
 
 export interface ProjectState {
@@ -22,6 +22,8 @@ export interface ProjectState {
   /** `modified` of cuts.txt as of our last read or write; null when the file does not exist. */
   lastModified: number | null
   renderUrl: string | null
+  /** What the render command last said it was doing; null when it never has. */
+  status: RenderStatus | null
   /** Clips this browser could not decode (no preview), so their rows say the times are typed by hand. */
   unplayable: string[]
   /** Why the last write failed. Edits stay in the doc; nothing retries until the person does (or edits again). */
@@ -51,6 +53,7 @@ export type ProjectAction =
       summary: Summary | null
       clips: string[]
       renderUrl: string | null
+      status?: RenderStatus | null
       settingsError?: string | null
       summaryError?: string | null
     }
@@ -73,6 +76,7 @@ export type ProjectAction =
       settings?: ReelSettings | null
       clips?: string[]
       renderUrl?: string | null
+      status?: RenderStatus | null
       settingsError?: string | null
       summaryError?: string | null
     }
@@ -94,6 +98,7 @@ export const initialState: ProjectState = {
   dirty: false,
   lastModified: null,
   renderUrl: null,
+  status: null,
   unplayable: [],
   saveError: null,
   settingsError: null,
@@ -181,6 +186,7 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
         durations: durationsFrom(action.summary),
         clips: action.clips,
         renderUrl: action.renderUrl,
+        status: action.status ?? null,
         settingsError: action.settingsError ?? null,
         summaryError: action.summaryError ?? null,
       }
@@ -263,6 +269,7 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
       if (action.summaryError !== undefined) next.summaryError = action.summaryError
       if (!clipsSame && action.clips !== undefined) next.clips = action.clips
       if (action.renderUrl !== undefined) next.renderUrl = action.renderUrl
+      if (action.status !== undefined) next.status = action.status
       return next
     }
   }

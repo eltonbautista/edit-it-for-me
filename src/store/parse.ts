@@ -1,5 +1,5 @@
 import { DEFAULT_SETTINGS } from '../core/types'
-import type { ReelSettings, StyleBreakdown, StyleProfile, Summary } from '../core/types'
+import type { ReelSettings, RenderStatus, StyleBreakdown, StyleProfile, Summary } from '../core/types'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -48,6 +48,11 @@ const VALIDATORS: Record<keyof ReelSettings, (value: unknown) => boolean> = {
   voiceoverStart: (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0,
   reference: (v) => v === null || typeof v === 'string',
   matchPacing: isBoolean,
+  aspect: (v) => v === '9:16' || v === '16:9' || v === '1:1' || v === '4:5',
+  resolution: (v) => v === 720 || v === 1080 || v === 2160,
+  fps: (v) => v === 24 || v === 25 || v === 30 || v === 60,
+  firstCut: (v) => v === 'everything' || v === 'highlights',
+  language: (v) => v === null || typeof v === 'string',
 }
 
 /**
@@ -64,6 +69,22 @@ export function parseSettings(text: string): ReelSettings {
     settings[key] = data[key]
   }
   return settings as unknown as ReelSettings
+}
+
+/** Reads status.json (written by reel.py). Never throws: a file that cannot be read counts as no status (null). */
+export function parseStatus(text: string): RenderStatus | null {
+  let data: unknown
+  try {
+    data = JSON.parse(text)
+  } catch {
+    return null
+  }
+  const ok =
+    isRecord(data) &&
+    (data.state === 'working' || data.state === 'idle' || data.state === 'failed') &&
+    typeof data.message === 'string' &&
+    isNumber(data.updated)
+  return ok ? (data as unknown as RenderStatus) : null
 }
 
 const isNumberOrNull = (v: unknown) => v === null || isNumber(v)

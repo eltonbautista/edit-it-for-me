@@ -201,11 +201,16 @@ def _load_cache(folder: Path) -> Dict[str, dict]:
         return {}
 
 
+def footage(folder: Path, exclude: Sequence[str] = ()) -> List[Path]:
+    """The clips in the folder, by name: not hidden files, not renders, not the names in `exclude`."""
+    return sorted(f for f in folder.iterdir()
+                  if f.is_file() and f.suffix.lower() in VIDEO_EXTS and not f.name.startswith(".")
+                  and f.name != "reel.mp4" and not f.name.startswith("reel_") and f.name not in exclude)
+
+
 def analyze_folder(folder: Path, say=print, exclude: Sequence[str] = ()) -> List[Analysis]:
     """Analyses of every clip in the folder (cached by file size and modified time, so a second run is instant)."""
-    paths = sorted(f for f in folder.iterdir()
-                   if f.is_file() and f.suffix.lower() in VIDEO_EXTS and not f.name.startswith(".")
-                   and f.name != "reel.mp4" and not f.name.startswith("reel_") and f.name not in exclude)
+    paths = footage(folder, exclude)
     if not paths:
         raise SystemExit(f"No video clips found in {folder}")
     cache = _load_cache(folder)

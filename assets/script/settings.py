@@ -29,6 +29,11 @@ DEFAULTS: Dict[str, Any] = {
     "voiceoverStart": 0,
     "reference": None,
     "matchPacing": True,
+    "aspect": "9:16",
+    "resolution": 1080,
+    "fps": 30,
+    "firstCut": "everything",
+    "language": None,
 }
 
 
@@ -56,6 +61,11 @@ VALID = {
     "voiceoverStart": lambda v: _is_number(v) and v >= 0,
     "reference": lambda v: v is None or isinstance(v, str),
     "matchPacing": lambda v: isinstance(v, bool),
+    "aspect": lambda v: v in ("9:16", "16:9", "1:1", "4:5"),
+    "resolution": lambda v: type(v) is int and v in (720, 1080, 2160),
+    "fps": lambda v: type(v) is int and v in (24, 25, 30, 60),   # whole numbers: the sound is cut in samples per frame
+    "firstCut": lambda v: v in ("everything", "highlights"),
+    "language": lambda v: v is None or isinstance(v, str),
 }
 
 
@@ -74,6 +84,17 @@ def parse(text: str) -> Dict[str, Any]:
                 raise SystemExit(f'{SETTINGS_FILE}: "{key}" has an invalid value')
             merged[key] = data[key]
     return merged
+
+
+def inside(folder: Path, name: str, where: str) -> Path:
+    """
+    The path of a file a project file names. Stops, saying `where` the name is, when it leads out of the folder
+    (an absolute path, "..", or a link), so a shared project can't make the scripts read other files.
+    """
+    path = folder / name
+    if folder.resolve() not in path.resolve().parents:
+        raise SystemExit(f"{where}: {name} is outside the project folder. Put the file in the folder and name it there.")
+    return path
 
 
 def load(folder: Path, overrides: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:

@@ -42,6 +42,10 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 .banner ul { margin: 6px 0 0; padding-left: 18px; font-weight: 500; }
 .banner__actions { display: flex; gap: 8px; }
 
+/* what the render command is doing; a failure can carry several lines of ffmpeg output */
+.render-status { margin: 14px 24px 0; max-height: 9em; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font: 12px/1.5 var(--font-ui); color: var(--t2); }
+.render-status--problem { color: var(--warn-ink); font-weight: 600; }
+
 /* storyboard */
 .board { padding: 18px 24px; display: flex; flex-direction: column; gap: 10px; }
 .board__head { display: flex; align-items: baseline; gap: 10px; }

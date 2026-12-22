@@ -1,7 +1,9 @@
 import json
+import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import numpy as np
@@ -84,7 +86,7 @@ def test_the_users_cuts_file_is_never_changed_and_nothing_is_left_behind(project
     there = {path.name for path in project.iterdir()}
     reel.run(project, say=lambda _: None)
     assert (project / "cuts.txt").read_text() == before
-    assert {path.name for path in project.iterdir()} - there == {"reel.mp4", ".reel-cache"}
+    assert {path.name for path in project.iterdir()} - there == {"reel.mp4", ".reel-cache", "status.json"}
 
 
 def test_without_beat_sync_the_cuts_are_left_as_written(project):
@@ -102,7 +104,7 @@ def test_with_no_cuts_file_it_suggests_cuts_writes_them_and_renders(tmp_path):
     ff("-f", "lavfi", "-i", "testsrc2=s=640x360:d=8:r=30", "-f", "lavfi", "-i", "sine=frequency=200:duration=8",
        "-af", "volume=0.05", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(tmp_path / "a.mp4"))
     log, say = messages()
-    reel.run(tmp_path, say=say)
+    reel.run(tmp_path, {"firstCut": "highlights"}, say=say)
     assert (tmp_path / "cuts.txt").read_text().startswith("# Suggested by suggest.py")
     assert (tmp_path / "reel.mp4").exists()
     assert any("suggesting cuts" in m for m in log)
@@ -286,7 +288,7 @@ def test_a_reference_that_cannot_be_had_does_not_stop_the_reel(project):
 
 def test_with_no_cuts_the_suggestion_aims_for_the_reference_and_never_uses_it_as_footage(with_reference):
     (with_reference / "cuts.txt").unlink()
-    (with_reference / "reel.settings.json").write_text(json.dumps({"reference": "ref.mp4", "beatSync": False}))
+    (with_reference / "reel.settings.json").write_text(json.dumps({"reference": "ref.mp4", "beatSync": False, "firstCut": "highlights"}))
     log, say = messages()
     reel.run(with_reference, say=say)
     cuts = (with_reference / "cuts.txt").read_text()
@@ -439,9 +441,17 @@ def test_sounds_and_shots_a_render_no_longer_uses_are_deleted(project):
     reel.run(project, {"beatSync": False}, say=lambda _: None)
     cache = project / ".reel-cache"
     assert len(list(cache.glob("sound-*"))) == 2 and len(list(cache.glob("shot-*"))) == 3
+    assert len(list(cache.glob("faces-*.json"))) == 2
     (project / "cuts.txt").write_text("a.mp4 0 3.3\n")
     reel.run(project, {"beatSync": False}, say=lambda _: None)
     assert len(list(cache.glob("sound-*"))) == 1 and len(list(cache.glob("shot-*"))) == 1
+    assert len(list(cache.glob("faces-*.json"))) == 1
+
+
+def test_face_positions_are_kept_while_face_following_is_off(project):
+    reel.run(project, {"beatSync": False}, say=lambda _: None)
+    reel.run(project, {"beatSync": False, "reframe": False}, say=lambda _: None)
+    assert len(list((project / ".reel-cache").glob("faces-*.json"))) == 2
 
 
 def test_a_clip_that_cannot_be_rendered_says_why(project, monkeypatch):
@@ -454,3 +464,187 @@ def test_a_clip_that_cannot_be_rendered_says_why(project, monkeypatch):
     with pytest.raises(SystemExit, match="The render failed:\n.*boom"):
         reel.run(project, say=lambda _: None)
     assert not (project / ".reel-work").exists()
+
+
+# ---------------------------------------------------------------- shape, size, frame rate
+
+def picture(path: Path) -> dict:
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height,r_frame_rate",
+                          "-of", "json", str(path)], capture_output=True, text=True, check=True).stdout
+    return json.loads(out)["streams"][0]
+
+
+@pytest.mark.parametrize("aspect, size", [("9:16", (720, 1280)), ("16:9", (1280, 720)), ("1:1", (720, 720)), ("4:5", (720, 900))])
+def test_each_shape_gives_its_size(tmp_path, aspect, size):
+    solid_clip(tmp_path / "red.mp4", "red")
+    (tmp_path / "cuts.txt").write_text("red.mp4 0 1\n")
+    (tmp_path / "reel.settings.json").write_text(json.dumps({"aspect": aspect, "resolution": 720, "fps": 25}))
+    reel.run(tmp_path, say=lambda _: None)
+    got = picture(tmp_path / "reel.mp4")
+    assert (got["width"], got["height"]) == size and got["r_frame_rate"] == "25/1"
+
+
+def test_song_times_are_placed_on_the_chosen_frame_rates_frames(tmp_path):
+    solid_clip(tmp_path / "red.mp4", "red")
+    solid_clip(tmp_path / "blue.mp4", "blue")
+    click_wav(tmp_path / "song.wav")
+    (tmp_path / "cuts.txt").write_text("red.mp4 0 3\nblue.mp4 0 2\n")
+    (tmp_path / "reel.settings.json").write_text(json.dumps({"music": "song.wav", "cutTimes": [2.52], "fps": 24}))
+    reel.run(tmp_path, say=lambda _: None)
+    (change,), _ = colour_changes(tmp_path / "reel.mp4")
+    assert change == 60                                  # 2.52 s at 24 fps; counted at 30 fps first it would be frame 61
+
+
+def test_beat_and_pacing_count_in_the_chosen_frame_rate(with_reference, monkeypatch):
+    import beats
+    import style
+    counted = []
+
+    def spying(real, at):
+        def spy(*args):
+            counted.append((real.__name__, args[at]))
+            return real(*args)
+        return spy
+
+    monkeypatch.setattr(beats, "snap_lengths", spying(beats.snap_lengths, 2))
+    monkeypatch.setattr(style, "pace_lengths", spying(style.pace_lengths, 2))
+    (with_reference / "reel.settings.json").write_text(json.dumps({"reference": "ref.mp4", "music": "song.wav", "fps": 60}))
+    reel.run(with_reference, say=lambda _: None)
+    assert counted == [("pace_lengths", 60), ("snap_lengths", 60)]
+
+
+# ---------------------------------------------------------------- the first cut
+
+def test_the_first_cut_keeps_every_clip_whole(project):
+    (project / "cuts.txt").unlink()
+    shutil.copy(project / "a.mp4", project / "reel_old.mp4")          # an earlier render is not footage
+    (project / "reel.settings.json").write_text(json.dumps({"reference": "ref.mp4"}))
+    shutil.copy(project / "a.mp4", project / "ref.mp4")               # nor is the reference
+    reel.run(project, {"matchPacing": False, "beatSync": False}, say=lambda _: None)
+    lines = [line for line in (project / "cuts.txt").read_text().splitlines() if not line.startswith("#")]
+    assert lines == ["a.mp4 0 end", "b.mp4 0 end"]
+    assert duration(project / "reel.mp4") == pytest.approx(16.0, abs=0.15)
+
+
+def test_a_clip_that_cuts_txt_would_read_as_a_comment_is_left_out_and_said_so(tmp_path):
+    solid_clip(tmp_path / "red.mp4", "red")
+    shutil.copy(tmp_path / "red.mp4", tmp_path / "#2 take.mp4")
+    log, say = messages()
+    reel.run(tmp_path, say=say)
+    assert "#2 take" not in (tmp_path / "cuts.txt").read_text()
+    assert any("#2 take.mp4" in m and "rename" in m for m in log)
+
+
+# ---------------------------------------------------------------- nothing outside the folder
+
+def outside_names(project: Path, outside: Path):
+    os.symlink(outside, project / "link.mp4")
+    return {"up": f"../{outside.parent.name}/{outside.name}", "absolute": str(outside), "link": "link.mp4"}
+
+
+PLACES = {
+    "cuts.txt line 1": lambda p, name: (p / "cuts.txt").write_text(f"{name} 0 2\n"),
+    '"music"': lambda p, name: (p / "reel.settings.json").write_text(json.dumps({"music": name})),
+    '"voiceover"': lambda p, name: (p / "reel.settings.json").write_text(json.dumps({"voiceover": name})),
+    '"reference"': lambda p, name: (p / "reel.settings.json").write_text(json.dumps({"reference": f" {name} "})),
+    "narration.txt": lambda p, name: (p / "narration.txt").write_text(f"-\n@{name}\n-\n"),
+}
+
+
+def nothing_may_run(monkeypatch):
+    def refuse(*args, **kwargs):
+        raise AssertionError(f"a program was started: {args}")
+    monkeypatch.setattr(subprocess, "Popen", refuse)
+
+
+@pytest.mark.parametrize("how", ["up", "absolute", "link"])
+@pytest.mark.parametrize("where", list(PLACES))
+def test_a_file_outside_the_folder_is_refused_before_anything_runs(project, tmp_path_factory, monkeypatch, where, how):
+    outside = tmp_path_factory.mktemp("elsewhere") / "x.mp4"
+    shutil.copy(project / "a.mp4", outside)
+    name = outside_names(project, outside)[how]
+    PLACES[where](project, name)
+    nothing_may_run(monkeypatch)
+    with pytest.raises(SystemExit) as stop:
+        reel.run(project, say=lambda _: None)
+    assert where in str(stop.value) and name in str(stop.value) and "outside the project folder" in str(stop.value)
+    assert not (project / "reel.mp4").exists() and not (project / ".reel-cache").exists()
+
+
+@pytest.mark.parametrize("first_cut", ["everything", "highlights"])
+def test_a_linked_clip_from_elsewhere_is_refused_before_a_first_cut_looks_at_it(project, tmp_path_factory, monkeypatch, first_cut):
+    outside = tmp_path_factory.mktemp("elsewhere") / "x.mp4"
+    shutil.copy(project / "a.mp4", outside)
+    os.symlink(outside, project / "link.mp4")
+    (project / "cuts.txt").unlink()
+    nothing_may_run(monkeypatch)
+    with pytest.raises(SystemExit, match="link.mp4 is outside the project folder"):
+        reel.run(project, {"firstCut": first_cut}, say=lambda _: None)
+    assert not (project / "cuts.txt").exists()
+
+
+def test_cuts_rewritten_while_the_reference_is_fetched_are_checked_again(project, tmp_path_factory, monkeypatch):
+    import style
+    outside = tmp_path_factory.mktemp("elsewhere") / "x.mp4"
+    shutil.copy(project / "a.mp4", outside)
+
+    def slow_fetch(*_args):
+        (project / "cuts.txt").write_text(f"{outside} 0 2\n")
+        return {"error": "blocked"}
+
+    monkeypatch.setattr(style, "ensure", slow_fetch)
+    (project / "reel.settings.json").write_text(json.dumps({"reference": "https://example.com/v"}))
+    with pytest.raises(SystemExit, match="cuts.txt line 1: .*outside the project folder"):
+        reel.run(project, say=lambda _: None)
+    assert not (project / "reel.mp4").exists()
+
+
+def test_a_clip_in_a_subfolder_still_works(project):
+    (project / "day one").mkdir()
+    shutil.move(str(project / "a.mp4"), str(project / "day one" / "a.mp4"))
+    (project / "cuts.txt").write_text("day one/a.mp4 0 2\n")
+    reel.run(project, {"beatSync": False}, say=lambda _: None)
+    assert duration(project / "reel.mp4") == pytest.approx(2.0, abs=0.15)
+
+
+# ---------------------------------------------------------------- status.json
+
+def status(folder: Path) -> dict:
+    return json.loads((folder / "status.json").read_text())
+
+
+def test_status_says_what_it_is_doing_and_then_that_it_is_done(project):
+    seen = []
+    before = time.time() * 1000
+    reel.run(project, say=lambda message: seen.append((message, status(project))))
+    assert all(got["state"] == "working" and got["message"] == message for message, got in seen)
+    end = status(project)
+    assert end["state"] == "idle" and end["message"].startswith("Done: ") and end["updated"] >= before
+    assert "status.json" not in reel.snapshot(project)          # or --watch would set itself off
+
+
+@pytest.mark.parametrize("error, reason", [(None, "gone.mp3"), (KeyboardInterrupt(), "The render was stopped"),
+                                           (ValueError("boom"), "boom")])
+def test_status_says_why_a_render_failed(project, monkeypatch, error, reason):
+    if error is None:
+        (project / "reel.settings.json").write_text(json.dumps({"music": "gone.mp3"}))
+    else:
+        import render
+
+        def broken(*_args, **_kwargs):
+            raise error
+
+        monkeypatch.setattr(render, "render_picture", broken)
+    with pytest.raises(BaseException):
+        reel.run(project, say=lambda _: None)
+    assert status(project)["state"] == "failed" and reason in status(project)["message"]
+
+
+def test_a_long_step_keeps_the_status_fresh(tmp_path, monkeypatch):
+    monkeypatch.setattr(reel, "HEARTBEAT", 0.01)
+    with reel._reporting(tmp_path, lambda _: None) as say:
+        say("Encoding...")
+        first = status(tmp_path)["updated"]
+        time.sleep(0.1)
+        later = status(tmp_path)
+    assert later["updated"] > first and later["message"] == "Encoding..."

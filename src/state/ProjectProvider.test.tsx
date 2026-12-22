@@ -41,6 +41,35 @@ const external = async (store: MemoryStore, text: string) => {
 afterEach(() => vi.useRealTimers())
 
 describe('ProjectProvider', () => {
+  it('shows what the render command is doing, and follows it', async () => {
+    const working = { state: 'working', message: 'Rendering 3 cuts...', updated: 1 }
+    const { store } = await mount({ 'status.json': JSON.stringify(working) })
+    expect(api.state.status).toEqual(working)
+    const done = { state: 'idle', message: 'Done', updated: 2 }
+    store.externalWrite('status.json', JSON.stringify(done))
+    await act(async () => {
+      store.tick()
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(api.state.status).toEqual(done)
+  })
+
+  it('notices a render that finished between reading the status and starting to watch', async () => {
+    const { store } = await mount({ 'status.json': '{"state":"working","message":"Rendering...","updated":1}' }, (s) => {
+      const read = s.readStatus.bind(s)
+      vi.spyOn(s, 'readStatus').mockImplementationOnce(async () => {
+        const first = await read()
+        s.externalWrite('status.json', '{"state":"idle","message":"Done","updated":2}')
+        return first
+      })
+    })
+    await act(async () => {
+      store.tick()
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(api.state.status?.state).toBe('idle')
+  })
+
   it('opens a folder without cuts.txt as an empty doc and writes nothing', async () => {
     const { writeCuts } = await mount({})
     expect(api.state.doc.cuts).toEqual([])

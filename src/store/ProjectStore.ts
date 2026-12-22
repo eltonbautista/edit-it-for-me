@@ -1,7 +1,7 @@
-import type { ReelSettings, StyleProfile, Summary } from '../core/types'
+import type { ReelSettings, RenderStatus, StyleProfile, Summary } from '../core/types'
 
-/** What changed on disk. Maps to cuts.txt, summary.json, reel.settings.json and reel.mp4. */
-export type ChangeKind = 'cuts' | 'summary' | 'settings' | 'render'
+/** What changed on disk. Maps to cuts.txt, summary.json, reel.settings.json, reel.mp4 and status.json. */
+export type ChangeKind = 'cuts' | 'summary' | 'settings' | 'render' | 'status'
 
 /** File name behind each kind of change. */
 export const WATCHED_FILES: Record<ChangeKind, string> = {
@@ -9,6 +9,7 @@ export const WATCHED_FILES: Record<ChangeKind, string> = {
   summary: 'summary.json',
   settings: 'reel.settings.json',
   render: 'reel.mp4',
+  status: 'status.json',
 }
 
 export const VIDEO_EXTENSIONS = ['.mp4', '.mov', '.m4v', '.mkv', '.avi', '.webm', '.mts']
@@ -55,6 +56,8 @@ export interface ProjectStore {
   /** null when reel.settings.json does not exist; otherwise the file merged over DEFAULT_SETTINGS. Rejects when invalid. */
   readSettings(): Promise<ReelSettings | null>
   writeSettings(settings: ReelSettings): Promise<void>
+  /** What reel.py last said it was doing (status.json). null when there is none, or it cannot be read. */
+  readStatus(): Promise<RenderStatus | null>
   /** The user's editing plan (plan.txt) for Claude to read. null when the file does not exist. */
   readPlan(): Promise<FileRead | null>
   /** Creates or overwrites plan.txt and returns the new `modified`. Last write wins: there is no conflict check. */

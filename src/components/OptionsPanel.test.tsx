@@ -161,6 +161,31 @@ describe('OptionsPanel', () => {
     expect(dispatch).toHaveBeenLastCalledWith(changed({ voiceover: 'me.m4a' }))
   })
 
+  it.each([
+    ['Shape', '16:9', { aspect: '16:9' }],
+    ['Size', '2160', { resolution: 2160 }],
+    ['Frame rate', '24', { fps: 24 }],
+    ['First cut', 'highlights', { firstCut: 'highlights' }],
+  ])('chooses the %s', async (label, value, patch) => {
+    const { dispatch } = show()
+    await userEvent.selectOptions(screen.getByLabelText(label), value)
+    expect(dispatch).toHaveBeenLastCalledWith(changed(patch))
+  })
+
+  it('names the spoken language, and goes back to automatic when emptied', async () => {
+    const { dispatch } = show()
+    await userEvent.type(screen.getByLabelText('Language'), 'fr')
+    await userEvent.tab()
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ language: 'fr' }))
+  })
+
+  it('clears a language that was set', async () => {
+    const { dispatch } = show({ ...DEFAULT_SETTINGS, language: 'fr' })
+    await userEvent.clear(screen.getByLabelText('Language'))
+    await userEvent.tab()
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ language: null }))
+  })
+
   it('sets the voiceover start, never before the beginning', async () => {
     const { dispatch } = show({ ...DEFAULT_SETTINGS, voiceover: 'me.m4a' })
     const start = screen.getByLabelText('Voiceover starts at (s)')

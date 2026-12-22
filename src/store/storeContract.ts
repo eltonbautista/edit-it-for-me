@@ -95,6 +95,34 @@ export function runStoreContract(make: MakeHarness): void {
       })
     })
 
+    describe('status.json', () => {
+      const STATUS = '{"state":"working","message":"Rendering 3 cuts...","updated":1700000000000}'
+
+      it('reads null when the render command has never run', async () => {
+        expect(await (await make({})).store.readStatus()).toBeNull()
+      })
+
+      it('reads what the render is doing', async () => {
+        const { store } = await make({ 'status.json': STATUS })
+        expect(await store.readStatus()).toEqual({ state: 'working', message: 'Rendering 3 cuts...', updated: 1700000000000 })
+      })
+
+      it('counts a file it cannot read as none', async () => {
+        const { store } = await make({ 'status.json': '{"state":' })
+        expect(await store.readStatus()).toBeNull()
+      })
+
+      it('reports each time the render command writes it', async () => {
+        const { store, externalWrite, tick } = await make({})
+        const seen: ChangeKind[] = []
+        store.watch((kind) => seen.push(kind), 50)
+        await tick()
+        await externalWrite('status.json', STATUS)
+        await tick()
+        expect(seen).toEqual(['status'])
+      })
+    })
+
     describe('plan.txt', () => {
       it('reads null when the file does not exist', async () => {
         const { store } = await make({})
