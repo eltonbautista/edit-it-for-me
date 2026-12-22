@@ -114,6 +114,22 @@ def test_bad_shape_size_first_cut_and_language_are_refused(tmp_path, bad):
         settings.load(tmp_path)
 
 
+def test_caption_look_defaults_and_is_read(tmp_path):
+    keys = ("captionStyle", "captionPosition", "captionColor")
+    assert [settings.DEFAULTS[key] for key in keys] == ["outline", "bottom", "#FFD400"]
+    (tmp_path / "reel.settings.json").write_text(
+        '{"captionStyle": "box", "captionPosition": "top", "captionColor": "#00ff9A"}')
+    assert [settings.load(tmp_path)[key] for key in keys] == ["box", "top", "#00ff9A"]
+
+
+@pytest.mark.parametrize("bad", ['{"captionStyle": "neon"}', '{"captionPosition": "left"}', '{"captionColor": "yellow"}',
+                                 '{"captionColor": "#FFD40"}', '{"captionColor": "#FFD400\\n"}', '{"captionColor": 5}'])
+def test_a_bad_caption_look_is_refused(tmp_path, bad):
+    (tmp_path / "reel.settings.json").write_text(bad)
+    with pytest.raises(SystemExit, match=bad.split('"')[1]):
+        settings.load(tmp_path)
+
+
 def test_inside_gives_the_path_of_a_file_in_the_folder(tmp_path):
     assert settings.inside(tmp_path, "sub/a b.mp4", "cuts.txt line 1") == tmp_path / "sub" / "a b.mp4"
 

@@ -13,8 +13,9 @@ It reads everything from the folder, so there is nothing to type:
 
 Steps: make a first cut if there is none (every clip whole, or suggested highlights) -> snap cuts to the music's
 beat -> take out pauses -> transcribe the clips (transcribe.py, once each) -> follow faces in landscape clips ->
-render (render.py, soundtrack.py) -> burn captions -> mix music and narration -> reel.mp4. Your cuts.txt is never
-changed by the beat snapping: the snapped timings are used for the render only.
+draw captions from the transcripts -> render (render.py, soundtrack.py) -> mix music and narration -> reel.mp4,
+and the words as subtitle files in exports/. Your cuts.txt is never changed by the beat snapping: the snapped
+timings are used for the render only.
 .reel-cache/ keeps what has been encoded and decoded, so the next render only does what changed.
 status.json says what the render is doing, for the app.
 """
@@ -53,7 +54,7 @@ def _imports():
     """The heavy modules, imported only when a reel is made (so the re-exec above can happen first)."""
     sys.path.insert(0, str(SCRIPT_DIR))
     try:
-        import audiomix, beats, captions, narrate, reframe, render, settings, soundtrack, style, suggest, transcribe  # noqa: F401
+        import audiomix, beats, captions, exports, narrate, reframe, render, settings, soundtrack, style, suggest, transcribe  # noqa: F401
         import reel_maker, summarize  # noqa: F401
     except ImportError as err:
         sys.exit(f"Missing {err.name}. One-time setup: python3 -m venv .venv && .venv/bin/pip install -r assets/script/requirements.txt")
@@ -177,10 +178,10 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
           transcriber: Optional[Callable]) -> Path:
     m = _imports()
     audiomix, beats, captions, narrate, reframe = m["audiomix"], m["beats"], m["captions"], m["narrate"], m["reframe"]
-    style, render, soundtrack, transcribe = m["style"], m["render"], m["soundtrack"], m["transcribe"]
+    style, render, soundtrack, transcribe, exports = m["style"], m["render"], m["soundtrack"], m["transcribe"], m["exports"]
     settings, suggest, reel_maker, summarize = m["settings"], m["suggest"], m["reel_maker"], m["summarize"]
     started = time.time()
-    for name in (render.CACHE, WORK, transcribe.FOLDER):
+    for name in (render.CACHE, WORK, transcribe.FOLDER, exports.FOLDER):
         settings.own_folder(folder, name)
 
     s = settings.load(folder, overrides)
@@ -298,7 +299,9 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
 
     # 5. who says what when: slow the first time, so only after everything that could stop the render
     listen = transcriber or transcribe.whisper(s["language"])
-    transcribe.ensure(folder, list(dict.fromkeys(seg.src for seg in segments)), s["language"], listen, say)
+    used_clips = list(dict.fromkeys(seg.src for seg in segments))
+    transcripts = transcribe.ensure(folder, used_clips, s["language"], listen, say)
+    by_clip = {str(src): transcripts.get(transcribe.clip_name(folder, src), {}) for src in used_clips}
 
     work = folder / WORK
     shutil.rmtree(work, ignore_errors=True)
@@ -308,6 +311,8 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
         if s["maxLength"]:
             shots = _trimmed(shots, round(s["maxLength"] * fmt.fps))
         cache = folder / render.CACHE
+        words = captions.reel_words(shots, by_clip, fmt.fps)
+        cues = captions.group_words(words)
         try:
             # 6. follow faces in landscape clips, then render the picture and the clips' own sound
             crops = {}
@@ -320,29 +325,26 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
                     if crop:
                         say(f"Following the face in {shot.src.name} ({start:.1f}-{end:.1f} s)")
                         crops[shot] = crop
+            track = None
+            if s["captions"]:
+                say(f"Drawing {len(cues)} caption(s)" if cues else "No speech in the transcripts, so no captions")
+                track = captions.caption_track(cues, words, s["captionStyle"], s["captionPosition"], s["captionColor"],
+                                               fmt, cache)
             say(f"Rendering {len(segments)} cuts...")
-            video = render.render_picture(shots, fmt, s["fit"], cache, crops, say)
+            video = render.render_picture(shots, fmt, s["fit"], cache, crops, say, [track] if track else [])
             sounds = {src: soundtrack.clip_sound(src, cache) for src in {shot.src for shot in shots}}
             sound = work / "sound.wav"
             soundtrack.assemble(shots, fmt.fps, sounds, sound)
             used = {*sounds.values(), *(reframe.faces_file(cache, src, size) for src, size in sizes.items())}
-            for unused in {*cache.glob("sound-*"), *cache.glob("faces-*.json")} - used:   # decoded sound is 690 MB an hour
+            if track:
+                used |= {png for _, _, png in track.items}
+            stale = {*cache.glob("sound-*"), *cache.glob("faces-*.json"), *cache.glob("caption-*")}
+            for unused in stale - used:   # decoded sound is 690 MB an hour
                 unused.unlink()
         except RuntimeError as err:
             sys.exit(f"The render failed:\n{str(err)[-1200:]}")
 
-        # 7. captions
-        if s["captions"]:
-            say("Listening for speech to caption...")
-            hear = transcriber or captions.make_transcriber()
-            captioned = work / "captioned.mp4"
-            # the picture is silent, so Whisper listens to the sound that goes with it
-            made = captions.caption_video(video, captioned, (fmt.width, fmt.height), lambda _: hear(sound))
-            say(f"{len(made)} caption(s) burned in" if made else "No believable speech, so no captions")
-            if made:
-                video = captioned
-
-        # 8. narration voices
+        # 7. narration voices
         if spoken:
             say(f"Adding {len(spoken)} narration line(s)...")
             for n, (text, start, room) in enumerate(spoken, 1):
@@ -361,7 +363,7 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
             say(f"Laying {recording.name} over the reel at {float(s['voiceoverStart']):g} s")
             voices.append((recording, float(s["voiceoverStart"])))
 
-        # 9. the soundtrack
+        # 8. the soundtrack
         music_file = None
         if music is not None:
             music_file = work / "music.wav"
@@ -373,6 +375,7 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
         audiomix.mix(video, sound, final, music=music_file, music_volume=float(s["musicVolume"]), duck=bool(s["duck"]),
                      voices=voices, normalize=bool(s["normalize"]))
         os.replace(final, output)   # the app never sees a half-written reel
+        exports.write_exports(folder, cues, words)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -448,7 +451,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     p = argparse.ArgumentParser(description="One command from a folder of clips to a finished reel.")
     p.add_argument("folder", type=Path, help="the project folder")
     p.add_argument("--watch", action="store_true", help="keep running and re-render whenever something changes")
-    p.add_argument("--captions", action=argparse.BooleanOptionalAction, default=None, help="burn Whisper captions in")
+    p.add_argument("--captions", action=argparse.BooleanOptionalAction, default=None, help="burn captions in")
     p.add_argument("--beat-sync", dest="beatSync", action=argparse.BooleanOptionalAction, default=None,
                    help="snap cuts to the music's beat")
     p.add_argument("--reframe", action=argparse.BooleanOptionalAction, default=None,

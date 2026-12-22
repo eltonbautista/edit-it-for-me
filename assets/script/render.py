@@ -15,6 +15,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterator, List, Mapping, Sequence, Tuple
 
+from PIL import Image
+
 import reel_maker
 
 CACHE = ".reel-cache"   # in the project folder; safe to delete
@@ -37,6 +39,14 @@ class Shot:
     frames: int
 
 
+@dataclass(frozen=True)
+class Track:
+    """Images drawn over the picture, all of one size with their corner at (x, y): captions, say."""
+    x: int
+    y: int
+    items: Tuple[Tuple[int, int, Path], ...]   # (first reel frame, frames, png); in order, none overlapping
+
+
 def output_format(aspect: str, resolution: int, fps: int) -> Format:
     """`aspect` like "9:16"; `resolution` is the length of the short side."""
     across, down = (int(part) for part in aspect.split(":"))
@@ -44,7 +54,7 @@ def output_format(aspect: str, resolution: int, fps: int) -> Format:
     return Format(round(across * scale / 2) * 2, round(down * scale / 2) * 2, fps)
 
 
-def _round(x: float) -> int:
+def round_half_up(x: float) -> int:
     """Halves go up, including ones that floating point puts a hair under the half."""
     return math.floor(x + 0.5 + 1e-6)
 
@@ -58,8 +68,8 @@ def make_shots(pieces: Sequence[Tuple[Path, float, float]], fps: int) -> List[Sh
     """(clip, start in seconds, length in seconds) pieces as whole frames, continuous ones joined."""
     shots: List[Shot] = []
     for src, start, length in pieces:
-        first = _round(start * fps)
-        shot = Shot(src, first, max(1, _round((start + length) * fps) - first))
+        first = round_half_up(start * fps)
+        shot = Shot(src, first, max(1, round_half_up((start + length) * fps) - first))
         if shots and follows(shots[-1], shot):
             joined = shots.pop()
             shot = Shot(src, joined.start, joined.frames + shot.frames)
@@ -129,26 +139,77 @@ def _last_frame_time(src: Path) -> float:
     raise RuntimeError(f"{src.name} has no picture frames")
 
 
-def _encode(shot: Shot, fps: int, last: float, filters: str, output: Path) -> None:
+def _slice(track: Track, first: int, frames: int) -> Track:
+    """The part of the track that falls in these reel frames, counted from the first of them."""
+    items = []
+    for start, length, png in track.items:
+        begin, end = max(start - first, 0), min(start + length - first, frames)
+        if begin < end:
+            items.append((begin, end - begin, png))
+    return Track(track.x, track.y, tuple(items))
+
+
+def _image_list(track: Track, frames: int, fps: int, blank: Path, output: Path) -> None:
+    """
+    Writes a shot's part of a track as one video input for ffmpeg: its images, and `blank` in the gaps between them.
+    ffmpeg holds the last one to the end of the shot.
+    """
+    entries = []
+    at = 0
+    for start, length, png in track.items:
+        if start > at:
+            entries.append((at, start, blank))
+        entries.append((start, start + length, png))
+        at = start + length
+    if at < frames:
+        entries.append((at, frames, blank))
+    with replacing(output) as part:
+        # without its own frame rate each image is timed in 25ths of a second, whatever its duration says
+        part.write_text("ffconcat version 1.0\n" + "".join(
+            f"file {_quoted(png.resolve())}\noption framerate {fps}\n"
+            f"duration {round(end / fps, 6) - round(start / fps, 6):.6f}\n"
+            for start, end, png in entries), encoding="utf-8")
+
+
+def _encode(shot: Shot, fps: int, last: float, filters: str, tracks: Sequence[Track], output: Path) -> None:
     # a shot that starts after the picture ends seeks to just before the last frame, which is then held
     seek = max(0.0, min(shot.start / fps, last - 0.001))
-    with replacing(output) as part:
-        progress = reel_maker.run(["ffmpeg", "-y", "-v", "error", "-progress", "pipe:1",
-                                   "-ss", f"{seek:.6f}", "-i", str(shot.src),
-                                   "-map", "0:v:0", "-vf", filters, "-an",
-                                   "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-                                   "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
-                                   "-video_track_timescale", "30000", str(part)]).stdout
-        made = int(progress.rsplit("frame=", 1)[-1].split()[0])
-        if made != shot.frames:   # joining it would put everything after it out of step with the sound
-            raise RuntimeError(f"{shot.src.name}: encoded {made} frames where {shot.frames} were planned")
+    inputs: List[str] = []
+    # an untagged picture would have the images converted with the wrong colour matrix: the reel is written as bt709
+    graph = f"[0:v:0]{filters},setparams=colorspace=bt709[v0]"
+    temporary: List[Path] = []
+    try:
+        for n, track in enumerate(tracks, 1):
+            listing, blank = (output.with_name(f"{output.stem}.{n}.{kind}") for kind in ("txt", "png"))
+            temporary += [listing, blank]
+            with Image.open(track.items[0][2]) as first, replacing(blank) as part:
+                Image.new("RGBA", first.size).save(part)
+            _image_list(track, shot.frames, fps, blank, listing)
+            inputs += ["-f", "concat", "-safe", "0", "-i", str(listing)]
+            graph += (f";[{n}:v]scale=out_color_matrix=bt709:out_range=tv,format=yuva420p[o{n}];"
+                      f"[v{n - 1}][o{n}]overlay={track.x}:{track.y},format=yuv420p[v{n}]")
+        with replacing(output) as part:
+            progress = reel_maker.run(["ffmpeg", "-y", "-v", "error", "-progress", "pipe:1",
+                                       "-ss", f"{seek:.6f}", "-i", str(shot.src), *inputs,
+                                       "-filter_complex", graph, "-map", f"[v{len(tracks)}]", "-an",
+                                       "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                                       "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
+                                       "-video_track_timescale", "30000", str(part)]).stdout
+            made = int(progress.rsplit("frame=", 1)[-1].split()[0])
+            if made != shot.frames:   # joining it would put everything after it out of step with the sound
+                raise RuntimeError(f"{shot.src.name}: encoded {made} frames where {shot.frames} were planned")
+    finally:
+        for path in temporary:
+            path.unlink(missing_ok=True)
 
 
 def render_picture(shots: Sequence[Shot], fmt: Format, fit: str, cache: Path,
-                   crops: Mapping[Shot, str] = {}, say: Callable[[str], None] = print) -> Path:
+                   crops: Mapping[Shot, str] = {}, say: Callable[[str], None] = print,
+                   tracks: Sequence[Track] = ()) -> Path:
     """
     The shots, in order, as one silent mp4 inside `cache`. `fit` is "crop" or "blur"; `crops` gives an ffmpeg crop
-    to apply to a shot before it is fitted. Shots in the cache that this render does not use are deleted.
+    to apply to a shot before it is fitted; `tracks` are drawn over the reel. Each shot gets only its own part of a
+    track, so it is not encoded again when it moves. Shots in the cache that this render does not use are deleted.
     """
     cache.mkdir(parents=True, exist_ok=True)
     can_tonemap = reel_maker.has_filter("zscale")
@@ -159,19 +220,23 @@ def render_picture(shots: Sequence[Shot], fmt: Format, fit: str, cache: Path,
 
     files: List[Path] = []
     missing = {}
+    at = 0   # where the shot starts in the reel, in frames
     for shot in shots:
         crop = crops.get(shot, "")
         tonemap = can_tonemap and shot.src in hdr
-        name = cache_name("shot", shot.src, VERSION, shot.start, shot.frames, fmt, fit, crop, tonemap)
+        over = [part for part in (_slice(track, at, shot.frames) for track in tracks) if part.items]
+        at += shot.frames
+        drawn = [(t.x, t.y, [(start, length, png.name) for start, length, png in t.items]) for t in over]
+        name = cache_name("shot", shot.src, VERSION, shot.start, shot.frames, fmt, fit, crop, tonemap, drawn)
         path = cache / f"{name}.mp4"
         files.append(path)
         if not path.exists():
-            missing[path] = (shot, _filters(shot, fmt, fit, crop, tonemap))
+            missing[path] = (shot, _filters(shot, fmt, fit, crop, tonemap), over)
 
-    ends = {src: _last_frame_time(src) for src in {shot.src for shot, _ in missing.values()}}
+    ends = {src: _last_frame_time(src) for src in {shot.src for shot, _, _ in missing.values()}}
     with ThreadPoolExecutor(max_workers=max(1, (os.cpu_count() or 2) // 2)) as pool:
-        running = {pool.submit(_encode, shot, fmt.fps, ends[shot.src], filters, path): shot
-                   for path, (shot, filters) in missing.items()}
+        running = {pool.submit(_encode, shot, fmt.fps, ends[shot.src], filters, over, path): shot
+                   for path, (shot, filters, over) in missing.items()}
         for done, future in enumerate(as_completed(running), 1):
             future.result()
             say(f"[{done}/{len(running)}] encoded {running[future].src.name}")

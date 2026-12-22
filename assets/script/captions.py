@@ -1,28 +1,29 @@
 #!/usr/bin/env python3
 """
-captions.py - transcribe what is said with Whisper and burn it into the video as subtitles.
+captions.py - what is said, as captions on the reel; and the Whisper that hears it.
 
 Whisper happily "hears" words in wind and engine noise, so every segment is checked before it is used: Whisper's
 own confidence numbers, whether the text is mostly one writing system, and whether it has real letters at all.
-What survives is grouped into short two-line captions, drawn as images (this ffmpeg has no text filters) and
-overlaid on the picture. The sound is untouched.
+The transcripts keep what survives. reel_words() picks the words the reel plays, group_words() makes short two-line
+captions of them, and caption_track() draws those as images (this ffmpeg has no text filters) for render.py.
 
-Usage:
-  python3 captions.py reel.mp4 -o reel_captioned.mp4 [--language en] [--model small]
+Run as a program it is only the child process of make_transcriber().
 """
 import argparse
+import hashlib
 import json
 import os
 import subprocess
 import sys
-import tempfile
 import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Sequence
+from typing import Callable, List, Mapping, Optional, Sequence, Tuple
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, features
+
+from render import Format, Shot, Track, round_half_up, replacing
 
 NO_SPEECH_MAX = 0.6      # Whisper's own "this is not speech" probability
 LOGPROB_MIN = -1.0       # Whisper's average confidence in its words
@@ -41,7 +42,10 @@ FONTS = [
     "/Library/Fonts/Arial Bold.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
 ]
-BATCH = 40               # captions overlaid per ffmpeg pass
+WIDE_FONT = "/System/Library/Fonts/Supplemental/Arial Unicode.ttf"
+ARIAL_SCRIPTS = {"LATIN", "GREEK", "CYRILLIC", "HEBREW", "ARABIC"}   # other letters need WIDE_FONT
+MAX_SHOWN = 80           # characters; only a very long "word" reaches this
+LOOK = 1                 # raise when captions are drawn differently, so cached images are drawn again
 
 
 @dataclass
@@ -194,7 +198,7 @@ def make_transcriber(model_name: str = "small", language: Optional[str] = None,
     the same macOS framework, and loading both in one process can crash it, so they never share one.
     """
     def transcribe(path: Path) -> List[dict]:
-        cmd = [sys.executable, str(Path(__file__).resolve()), "--segments-json", str(path), "--model", model_name]
+        cmd = [sys.executable, str(Path(__file__).resolve()), str(path), "--model", model_name]
         if language:
             cmd += ["--language", language]
         if prompt:
@@ -211,10 +215,35 @@ def make_transcriber(model_name: str = "small", language: Optional[str] = None,
     return transcribe
 
 
+# ---------------------------------------------------------------- the words of the reel
+
+def reel_words(shots: Sequence[Shot], transcripts: Mapping[str, dict], fps: int) -> List[Word]:
+    """
+    The words the reel says, in its order and timed from its start. `transcripts` is keyed by str(shot.src). A word
+    counts in the shot that holds its middle, so one that was cut out is not captioned.
+    """
+    words: List[Word] = []
+    offset = 0
+    for shot in shots:
+        start, end, at = shot.start / fps, (shot.start + shot.frames) / fps, offset / fps
+        heard = []
+        for word in transcripts.get(str(shot.src), {}).get("words", []):
+            if not start <= (word["start"] + word["end"]) / 2 < end:
+                continue
+            # one line, without the control characters and half characters a subtitle file or font can't take
+            text = "".join(c for c in " ".join(word["text"].split()) if unicodedata.category(c) not in ("Cc", "Cs"))
+            if text:
+                heard.append(Word(at + max(word["start"], start) - start, at + min(word["end"], end) - start, text))
+        words += sorted(heard, key=lambda w: w.start)
+        offset += shot.frames
+    return words
+
+
 # ---------------------------------------------------------------- drawing
 
-def find_font(size: int) -> ImageFont.FreeTypeFont:
-    for path in FONTS:
+def find_font(size: int, wide: bool = False) -> ImageFont.FreeTypeFont:
+    """A bold font; `wide` puts one with Chinese, Japanese, Indian and other letters first."""
+    for path in ([WIDE_FONT] if wide else []) + FONTS:
         if Path(path).exists():
             try:
                 return ImageFont.truetype(path, size)
@@ -223,89 +252,125 @@ def find_font(size: int) -> ImageFont.FreeTypeFont:
     return ImageFont.load_default(size)
 
 
-def render_png(text: str, path: Path, picture_width: int) -> Image.Image:
-    """A transparent image holding the caption (white, thick dark outline), sized for a picture this wide."""
-    size = max(24, round(picture_width * 0.062))
-    font = find_font(size)
-    stroke = max(3, size // 9)
-    lines = wrap(text)
-    probe = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
-    boxes = [probe.textbbox((0, 0), line, font=font, stroke_width=stroke) for line in lines]
-    line_h = max(b[3] - b[1] for b in boxes) + size // 5
-    width = max(b[2] - b[0] for b in boxes) + 2 * stroke + 8
-    img = Image.new("RGBA", (width, line_h * len(lines) + 2 * stroke), (0, 0, 0, 0))
+def _shown(group: Sequence[Word]) -> List[Tuple[str, int]]:
+    """The pieces of text to draw, each with the word it belongs to. Text no caption should hold is cut short."""
+    pieces: List[Tuple[str, int]] = []
+    room = MAX_SHOWN
+    for index, word in enumerate(group):
+        for piece in word.text.split():
+            if len(piece) >= room:
+                return pieces + [(piece[:max(0, room - 1)] + "…", index)]
+            pieces.append((piece, index))
+            room -= len(piece) + 1
+    return pieces
+
+
+def _draw(pieces: Sequence[Tuple[str, int]], lit: Optional[int], style: str, color: str, position: str,
+          short_side: int, width: int, height: int) -> Image.Image:
+    """
+    A transparent image of one caption: at most two lines, shrunk until they fit. `lit` is the word drawn in
+    `color`; `position` says which edge of the image the text sits against.
+    """
+    text = " ".join(piece for piece, _ in pieces)
+    lines = []
+    rest = list(pieces)
+    for line in wrap(text):
+        lines.append(rest[:len(line.split())])
+        del rest[:len(line.split())]
+    joined = [" ".join(piece for piece, _ in line) for line in lines]
+    wide = any(c.isalpha() and _script(c) not in ARIAL_SCRIPTS for c in text)
+
+    size = max(24, round(short_side * 0.062))
+    pad = height // 10   # room for the outline or the box round the text
+    font = find_font(size, wide)
+    widest = max(font.getlength(line) for line in joined)
+    while widest > width - 2 * pad and size > 1:
+        size = max(1, min(size - 1, int(size * (width - 2 * pad) / widest)))
+        font = find_font(size, wide)
+        widest = max(font.getlength(line) for line in joined)
+
+    line_h = round(size * 1.25)
+    block = line_h * len(lines)
+    top = {"top": pad, "middle": (height - block) // 2, "bottom": height - pad - block}[position]
+    img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
-    for i, (line, box) in enumerate(zip(lines, boxes)):
-        x = (width - (box[2] - box[0])) // 2 - box[0]
-        draw.text((x, i * line_h + stroke - box[1] + stroke), line, font=font, fill="white",
-                  stroke_width=stroke, stroke_fill=(0, 0, 0, 255))
-    img.save(path)
+    look = {"font": font}
+    if style == "box":
+        side, above = min(size // 3, pad), size // 8
+        draw.rounded_rectangle([(width - widest) / 2 - side, top - above,
+                                (width + widest) / 2 + side, top + block + above], radius=size // 4, fill=(0, 0, 0, 170))
+    else:
+        look.update(stroke_width=max(3, size // 9), stroke_fill=(0, 0, 0, 255))
+
+    for row, (line, words) in enumerate(zip(joined, lines)):
+        x, y = (width - font.getlength(line)) / 2, top + row * line_h
+        if style != "highlight":
+            draw.text((x, y), line, fill="white", **look)
+            continue
+        # word by word, so one can have its own colour; where Pillow shapes right-to-left text, so does the order
+        first_strong = next((d for d in map(unicodedata.bidirectional, line) if d in ("L", "R", "AL")), "L")
+        for piece, index in (reversed(words) if first_strong != "L" and features.check("raqm") else words):
+            draw.text((x, y), piece, fill=color if index == lit else "white", **look)
+            x += font.getlength(piece + " ")
     return img
 
 
-def burn(video: Path, captions: Sequence[Caption], output: Path, picture: Sequence[int],
-         lift: float = 0.2) -> None:
-    """Writes `output`: `video` with the captions overlaid (in the lower part, `lift` of the height above the bottom)."""
+def caption_track(captions: Sequence[Caption], words: Sequence[Word], style: str, position: str, color: str,
+                  fmt: Format, folder: Path) -> Optional[Track]:
+    """
+    The captions as images in `folder`, placed on the reel's frames. `words` are those the captions were grouped
+    from; "highlight" gets an image for each, lit until the next one is said. An image is named by what it shows,
+    so the same caption is the same file from one render to the next.
+    """
     if not captions:
-        if video != output:
-            output.write_bytes(video.read_bytes())
-        return
-    pw, ph = picture
-    with tempfile.TemporaryDirectory() as tmp:
-        current = video
-        for b, first in enumerate(range(0, len(captions), BATCH)):
-            batch = captions[first:first + BATCH]
-            pngs = []
-            for i, cap in enumerate(batch):
-                png = Path(tmp) / f"c{b}_{i:03d}.png"
-                pngs.append((render_png(cap.text, png, pw), png))
-            cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(current)]
-            for _, png in pngs:
-                cmd += ["-i", str(png)]
-            chain, last = [], "0:v"
-            for i, ((img, _), cap) in enumerate(zip(pngs, batch), 1):
-                y = int(ph * (1 - lift)) - img.height
-                chain.append(f"[{last}][{i}:v]overlay=x=(W-w)/2:y={y}:enable='between(t,{cap.start:.3f},{cap.end:.3f})'[o{i}]")
-                last = f"o{i}"
-            final = output if first + BATCH >= len(captions) else Path(tmp) / f"pass{b}.mp4"
-            cmd += ["-filter_complex", ";".join(chain), "-map", f"[{last}]", "-map", "0:a?", "-c:v", "libx264",
-                    "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "copy", str(final)]
-            result = subprocess.run(cmd, capture_output=True, text=True)
-            if result.returncode:
-                raise RuntimeError(f"burning captions failed:\n{result.stderr.strip()[-600:]}")
-            current = final
+        return None
+    folder.mkdir(parents=True, exist_ok=True)
+    width = fmt.width - 2 * (round(fmt.width * 0.05 / 2) * 2)
+    short_side = min(fmt.width, fmt.height)
+    height = round(max(24, short_side * 0.062) * 1.6) * 2   # two lines and their padding, whatever the caption says
+    edge_top, edge_bottom = (0.12, 0.2) if fmt.height > fmt.width else (0.08, 0.08)   # phone apps cover the edges
+    y = {"top": fmt.height * edge_top, "middle": (fmt.height - height) / 2,
+         "bottom": fmt.height * (1 - edge_bottom) - height}[position]
 
+    remaining = iter(words)
+    timed: List[Tuple[float, float, List[Tuple[str, int]], Optional[int]]] = []
+    for caption in captions:
+        group = [next(remaining)]
+        while " ".join(w.text for w in group) != caption.text:
+            group.append(next(remaining))
+        pieces = _shown(group)
+        if style != "highlight":
+            timed.append((caption.start, caption.end, pieces, None))
+            continue
+        starts = [caption.start] + [w.start for w in group[1:]]
+        timed += [(start, end, pieces, i) for i, (start, end) in enumerate(zip(starts, starts[1:] + [caption.end]))]
 
-def caption_video(video: Path, output: Path, picture: Sequence[int], transcribe: Transcriber) -> List[Caption]:
-    """Transcribes `video`'s sound and burns the believable speech into a copy at `output`. Returns the captions."""
-    captions = group_words(words_of(transcribe(video)))
-    burn(video, captions, output, picture)
-    return captions
+    firsts = [round_half_up(start * fmt.fps) for start, *_ in timed]
+    items: List[Tuple[int, int, Path]] = []
+    for (start, end, pieces, lit), first, following in zip(timed, firsts, firsts[1:] + [None]):
+        stop = max(first + 1, round_half_up(end * fmt.fps))
+        if following is not None:
+            stop = min(stop, following)   # one caption at a time
+        if stop <= first:
+            continue
+        made_of = (LOOK, pieces, lit, style, color if style == "highlight" else None, position, short_side, width, height)
+        png = folder / f"caption-{hashlib.sha1(repr(made_of).encode('utf-8')).hexdigest()}.png"
+        if not png.exists():
+            with replacing(png) as part:
+                _draw(pieces, lit, style, color, position, short_side, width, height).save(part)
+        items.append((first, stop - first, png))
+    return Track((fmt.width - width) // 2, round(y / 2) * 2, tuple(items))
 
 
 def main(argv: Optional[Sequence[str]] = None) -> None:
-    p = argparse.ArgumentParser(description="Burn Whisper captions into a video.")
-    p.add_argument("video", type=Path)
-    p.add_argument("-o", "--output", type=Path, help="default: VIDEO_captioned.mp4 next to it")
-    p.add_argument("--language", help="e.g. en (default: Whisper decides, and no captions if it is unsure)")
-    p.add_argument("--model", default="small", help="Whisper model size (default small)")
-    p.add_argument("--segments-json", action="store_true", help=argparse.SUPPRESS)   # used by make_transcriber
-    p.add_argument("--prompt", help=argparse.SUPPRESS)   # used by make_transcriber
+    """The child process of make_transcriber(): prints what Whisper hears in one file, as JSON."""
+    p = argparse.ArgumentParser(description="Print Whisper's segments for a sound or video file as JSON.")
+    p.add_argument("audio", type=Path)
+    p.add_argument("--language")
+    p.add_argument("--model", default="small")
+    p.add_argument("--prompt")
     args = p.parse_args(argv)
-    if args.segments_json:
-        print(json.dumps(whisper_segments(args.video, args.model, args.language, args.prompt)))
-        return
-    if not args.video.exists():
-        sys.exit(f"{args.video} not found")
-    out = args.output or args.video.with_name(args.video.stem + "_captioned.mp4")
-    size = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
-                           "-of", "csv=p=0", str(args.video)], check=True, capture_output=True, text=True).stdout.strip()
-    pw, ph = (int(v) for v in size.split(","))
-    from render import replacing   # here, so the Whisper child process loads no more than it needs
-
-    with replacing(out) as part:
-        captions = caption_video(args.video, part, (pw, ph), make_transcriber(args.model, args.language))
-    print(f"{len(captions)} caption(s) -> {out}" if captions else f"No believable speech found: copied to {out} unchanged")
+    print(json.dumps(whisper_segments(args.audio, args.model, args.language, args.prompt)))
 
 
 if __name__ == "__main__":

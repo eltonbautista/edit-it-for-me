@@ -139,6 +139,30 @@ export function OptionsPanel() {
         <span>Burn in captions</span>
         <input type="checkbox" checked={settings.captions} onChange={(e) => update({ captions: e.target.checked })} />
       </label>
+      {settings.captions && (
+        <>
+          <label className="opt">
+            <span>Caption style</span>
+            <select aria-label="Caption style" value={settings.captionStyle} onChange={(e) => update({ captionStyle: e.target.value as ReelSettings['captionStyle'] })}>
+              <option value="outline">Outline</option>
+              <option value="box">Box</option>
+              <option value="highlight">Highlight each word</option>
+            </select>
+          </label>
+          <label className="opt">
+            <span>Caption position</span>
+            <select aria-label="Caption position" value={settings.captionPosition} onChange={(e) => update({ captionPosition: e.target.value as ReelSettings['captionPosition'] })}>
+              <option value="bottom">Bottom</option>
+              <option value="middle">Middle</option>
+              <option value="top">Top</option>
+            </select>
+          </label>
+          <label className="opt">
+            <span>Highlight colour</span>
+            <input type="color" aria-label="Highlight colour" value={settings.captionColor} onChange={(e) => update({ captionColor: e.target.value })} />
+          </label>
+        </>
+      )}
       <label className="opt">
         <span>Keep faces in frame</span>
         <input type="checkbox" checked={settings.reframe} onChange={(e) => update({ reframe: e.target.checked })} />

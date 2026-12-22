@@ -11,7 +11,6 @@ import pytest
 SCRIPT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPT_DIR))
 
-import captions  # noqa: E402
 import narrate  # noqa: E402
 import reel  # noqa: E402
 import suggest  # noqa: E402
@@ -73,13 +72,11 @@ def test_the_summary_writes_through_no_link(folder):
     assert json.loads((folder / "summary.json").read_text())["clips"] and untouched(outside)
 
 
-def test_the_other_command_line_tools_write_through_no_link(folder, monkeypatch):
+def test_suggesting_cuts_writes_through_no_link(folder):
     (folder / "cuts.txt").unlink()
-    outside = plant(folder, "cuts.txt", "a_captioned.mp4")
+    outside = plant(folder, "cuts.txt")
     suggest.main([str(folder), "--write", "--force"])
-    monkeypatch.setattr(captions, "make_transcriber", lambda *_: lambda video: [])
-    captions.main([str(folder / "a.mp4")])
-    assert (folder / "a_captioned.mp4").stat().st_size > 100 and untouched(outside)
+    assert (folder / "cuts.txt").stat().st_size > 20 and untouched(outside)
 
 
 @pytest.mark.skipif(not shutil.which("say"), reason="macOS say not available")
@@ -96,7 +93,7 @@ def contents(directory: Path) -> dict:
 
 
 @pytest.mark.parametrize("where", ["outside", "inside"])
-@pytest.mark.parametrize("name", [".reel-cache", ".reel-work", "transcripts", "transcripts/sub"])
+@pytest.mark.parametrize("name", [".reel-cache", ".reel-work", "transcripts", "transcripts/sub", "exports"])
 def test_a_linked_folder_is_refused_before_anything_in_it_is_written_or_deleted(folder, name, where):
     (folder / "sub").mkdir()
     shutil.copy(folder / "a.mp4", folder / "sub" / "b.mp4")

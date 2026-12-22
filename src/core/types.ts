@@ -43,8 +43,13 @@ export interface ReelSettings {
   duck: boolean
   normalize: boolean
   maxLength: number | null
-  /** Burn Whisper subtitles into the video. */
+  /** Burn captions, drawn from the transcripts, into the video. */
   captions: boolean
+  /** White with a dark outline, white on a box, or outlined with the word being said in `captionColor`. */
+  captionStyle: 'outline' | 'box' | 'highlight'
+  captionPosition: 'bottom' | 'middle' | 'top'
+  /** The highlight colour, like "#FFD400". */
+  captionColor: string
   /** Snap each cut to the music's beat (only with music). */
   beatSync: boolean
   /** Follow faces when a landscape clip is cropped to vertical. */
@@ -86,6 +91,9 @@ export const DEFAULT_SETTINGS: ReelSettings = {
   normalize: true,
   maxLength: null,
   captions: false,
+  captionStyle: 'outline',
+  captionPosition: 'bottom',
+  captionColor: '#FFD400',
   beatSync: true,
   reframe: true,
   musicStart: 0,

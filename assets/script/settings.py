@@ -4,6 +4,7 @@ the app writes this file, reel.py reads it, so changing an option in the app cha
 """
 import copy
 import json
+import re
 from pathlib import Path
 from typing import Any, Dict, Optional
 
@@ -20,6 +21,9 @@ DEFAULTS: Dict[str, Any] = {
     "normalize": True,
     "maxLength": None,
     "captions": False,
+    "captionStyle": "outline",
+    "captionPosition": "bottom",
+    "captionColor": "#FFD400",
     "beatSync": True,
     "reframe": True,
     "musicStart": 0,
@@ -52,6 +56,9 @@ VALID = {
     "normalize": lambda v: isinstance(v, bool),
     "maxLength": lambda v: v is None or _is_number(v),
     "captions": lambda v: isinstance(v, bool),
+    "captionStyle": lambda v: v in ("outline", "box", "highlight"),
+    "captionPosition": lambda v: v in ("bottom", "middle", "top"),
+    "captionColor": lambda v: isinstance(v, str) and re.fullmatch("#[0-9A-Fa-f]{6}", v) is not None,
     "beatSync": lambda v: isinstance(v, bool),
     "reframe": lambda v: isinstance(v, bool),
     "musicStart": _is_number,

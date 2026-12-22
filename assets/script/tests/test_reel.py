@@ -124,29 +124,38 @@ def test_a_missing_music_file_is_reported_before_anything_is_rendered(project):
     assert not (project / "reel.mp4").exists()
 
 
-def test_captions_from_a_stand_in_transcriber_are_burned_in(project):
-    heard = []
+def hello_there(wav):
+    """A stand-in transcriber: every clip says the same two words."""
+    return [{"start": 0.5, "end": 2.0, "text": "Hello there", "no_speech_prob": 0.0, "avg_logprob": -0.2,
+             "compression_ratio": 1.0, "words": [{"start": 0.5, "end": 1.2, "word": " Hello"},
+                                                {"start": 1.2, "end": 2.0, "word": " there"}]}]
 
-    def listen(path):
-        if path.name == "sound.wav":                                 # the reel's sound, not a clip being transcribed
-            heard.append(level(path, 0.5, 2))
-        return [{"start": 0.5, "end": 2.0, "text": "Hello there", "no_speech_prob": 0.0, "avg_logprob": -0.2,
-                 "compression_ratio": 1.0, "words": [{"start": 0.5, "end": 1.2, "word": " Hello"}, {"start": 1.2, "end": 2.0, "word": " there"}]}]
+
+def test_captions_come_from_the_transcripts_and_subtitle_files_are_written_either_way(project):
     log, say = messages()
-    plain = reel.run(project, {"beatSync": False}, say=say)
-    shutil.copy(plain, project / "plain.mp4")
-    reel.run(project, {"beatSync": False, "captions": True}, say=say, transcriber=listen)
-    assert any("caption(s) burned in" in m for m in log)
-    assert heard and heard[0] > -60                                  # it was given the reel's sound to listen to
+    quick = {"beatSync": False, "music": "", "captions": False}
+    reel.run(project, quick, say=say, transcriber=hello_there)
+    srt = (project / "exports" / "reel.srt").read_text()
+    assert srt.startswith("1\n00:00:00,500 --> 00:00:02,000\nHello there\n")
+    assert not list((project / ".reel-cache").glob("caption-*"))
+    plain = {p.name for p in (project / ".reel-cache").glob("shot-*")}
 
-    def frame(path):
-        raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", "1.0", "-i", str(path), "-frames:v", "1", "-f", "rawvideo",
-                              "-pix_fmt", "gray", "-"], capture_output=True, check=True).stdout
-        return np.frombuffer(raw, np.uint8).astype(int)
-    assert np.abs(frame(project / "reel.mp4") - frame(project / "plain.mp4")).sum() > 50_000
+    reel.run(project, {**quick, "captions": True, "captionStyle": "highlight"}, say=say, transcriber=hello_there)
+    assert any("caption(s)" in m for m in log)
+    assert len(list((project / ".reel-cache").glob("caption-*"))) == 3   # one for each word said: two from a.mp4, and the second again from b.mp4
+    captioned = {p.name for p in (project / ".reel-cache").glob("shot-*")}
+    assert len(plain & captioned) == 1   # the cut with no words in it did not have to be encoded again
+
+    reel.run(project, quick, say=say, transcriber=hello_there)
+    assert not list((project / ".reel-cache").glob("caption-*"))
 
 
-@pytest.mark.skipif(not shutil.which("say"), reason="macOS say not available")
+def test_captions_with_no_speech_say_so(project):
+    log, say = messages()
+    reel.run(project, {"captions": True}, say=say)
+    assert any("no captions" in m for m in log) and (project / "reel.mp4").exists()
+
+
 def test_narration_is_spoken_over_the_cuts(project):
     (project / "narration.txt").write_text("First scene here.\n-\nThird scene.\n")
     log, say = messages()

@@ -135,7 +135,8 @@ If a link can't be downloaded (Instagram and TikTok sometimes refuse, or ask for
 | **Beat sync** | Finds the song's beat and moves each cut's end to the nearest beat, in whole frames so it never drifts. | **Cut on the beat** |
 | **Your own cut times** | Puts cuts at exact moments of the song that you choose. Overrides beat sync. | **Cut at song times** |
 | **Auto-reframe** | Crops a landscape clip to vertical around the faces in it, panning smoothly. Clips with no face keep the usual middle crop. | **Keep faces in frame** |
-| **Captions** | Whisper transcribes what is said and burns subtitles in. Every line is checked first (confidence, repeats, stray characters) so wind and engine noise don't become words. A clip with no real speech gets no captions. | **Burn in captions** |
+| **Captions** | Drawn from the transcripts, so a word you cut is gone and a word you corrected reads right. White outline, a dark box, or each word highlighted as it is said; at the bottom, middle or top. | **Burn in captions** |
+| **Subtitle files** | `exports/reel.srt`, `reel.vtt` and `reel.txt` are written with every render, captions on or off. | automatic |
 | **Narration** | Speaks one line per cut from `narration.txt` with a computer voice (macOS `say`). | `narration.txt` and **Narration voice** |
 | **Recordings** | Uses your own recording for a cut (`@scene2.m4a` in `narration.txt`), or one recording over the whole reel. | **Voiceover file** |
 | **The mix** | Blends the clips' sound, the song (fades in and out, optional lowering under speech) and the voice, levelled so each can be heard. The picture lands exactly where planned, so everything stays in time. | The audio options |
@@ -148,7 +149,7 @@ If a link can't be downloaded (Instagram and TikTok sometimes refuse, or ask for
 - **Beat sync:** finds the song's beat and moves every cut's end to the nearest beat, in whole frames so it never drifts. Your `cuts.txt` isn't changed; the snapped timings are used for the render only. "Music starts at" picks where in the song to begin (it starts on the first beat after that), so there is no need to trim the song by hand.
 - **Your own cut times:** if the song changes somewhere the steady beat can't see (a new section at 0:12), type those moments into "Cut at song times" (`cutTimes` in the settings, e.g. `0:12, 0:21.5`). Each time is where a cut ends, in the song's own clock, so the cut lands exactly there and beat snapping is skipped. Cuts after the last time keep the length written in `cuts.txt`. Blank means automatic.
 - **Auto-reframe:** a landscape clip is cropped to vertical around the faces in it (OpenCV), panning smoothly as they move. Clips with no face keep the usual middle crop.
-- **Captions:** Whisper transcribes what is said and the subtitles are burned in. Whisper invents words from wind and engine noise, so every line is checked first (its own confidence, repeated text, stray characters from other alphabets) and a clip with no real speech gets no captions.
+- **Captions:** the words in the transcripts are drawn onto the reel. Whisper invents words from wind and engine noise, so every line is checked first when a clip is transcribed (its own confidence, repeated text, stray characters from other alphabets) and a clip with no real speech gets no captions. Hebrew and Arabic are only drawn in the right order if Pillow can find FriBiDi (`brew install fribidi`).
 - **Narration:** one line per cut in `narration.txt`, spoken with macOS `say` (pick any installed voice in "Narration voice"), with the music dipping under the voice.
 - **Make it like this one (reference):** paste a YouTube, Instagram or TikTok link, or save a video in the folder and type its name, in the **Reference** box. `style.py` takes it apart on your computer: shot lengths and whether it speeds up, the music's tempo and whether the cuts land on the beat, loudness, brightness, how much moves, and one picture of twelve frames. The download (low resolution) is deleted as soon as it is measured; only `style.json`, `style.txt` and `style-sheet.jpg` stay, and `style.txt` is a few lines, so showing it to Claude costs a few hundred tokens instead of tens of thousands for frames. With **Match its pacing** on, your cuts are reshaped to its rhythm (same total length, same shape: slow start, quick middle...), a missing `cuts.txt` is suggested with its shot lengths and length, whatever **First cut** says, and if the reference clearly ignores the beat your cuts are not snapped to the song's beat either. Your `cuts.txt` is never rewritten. Instagram and TikTok sometimes refuse downloads: the box then shows the reason, and saving the video into the folder works every time.
 - **A recording per cut:** in `narration.txt`, write `@scene2.m4a` instead of a sentence and that file is used for the cut, starting 0.3 s in. Spoken lines and recordings can be mixed in one file. A recording longer than its cut gets a warning and carries on into the next cut.
@@ -234,6 +235,9 @@ Whatever the voice, it is levelled to sit above the music, and the music dips un
 | **Cut at song times** | Where each cut ends, in the song's own clock: `0:12, 0:21.5`. Blank means automatic. It shows what is wrong (out of order, not a time) instead of saving a bad value. | `cutTimes` (none) |
 | **Music starts at (s)** | Where in the song the reel begins. | `musicStart` (0) |
 | **Burn in captions** | Subtitles from what is said. | `captions` (off) |
+| **Caption style** | Outline, box, or highlight each word. | `captionStyle` (`outline`) |
+| **Caption position** | Bottom, middle or top. | `captionPosition` (`bottom`) |
+| **Highlight colour** | The colour of the word being said, in the highlight style. | `captionColor` (`#FFD400`) |
 | **Keep faces in frame** | Follow faces when a landscape clip is cropped to vertical. | `reframe` (on) |
 | **Narration voice** | The macOS voice for `narration.txt`. Empty means the system voice. | `voice` (system) |
 | **Voiceover file** | A recording in the folder laid over the reel. Replaces `narration.txt`. | `voiceover` (none) |
@@ -267,6 +271,7 @@ The app and `reel.py` work with these files:
 | `style.json`, `style.txt`, `style-sheet.jpg` | `reel.py` (`style.py`) | The breakdown of your reference video |
 | `summary.txt`, `summary.json` | `summarize.py` | What's in each clip |
 | `reel.mp4` | `reel.py` | The latest render |
+| `exports/reel.srt`, `reel.vtt`, `reel.txt` | `reel.py` | Subtitles and the transcript of the reel as it now plays |
 | `transcripts/<clip>.json` | `reel.py`, once per clip | Each word and when it is said, for the script and the waveform. A clip in `sub/` has its file in `transcripts/sub/`. Your corrections are kept; it is only made again if the clip's size changes, or if it has no words and you then set another language. |
 | `status.json` | `reel.py` | What the render is doing now, or why it failed; shown in the app |
 | `.reel-cache/` | `reel.py` | Encoded shots, decoded sound and face positions, so a re-render only does what changed. Safe to delete. |
@@ -331,7 +336,7 @@ src/store       ProjectStore interface, in-memory and File System Access stores,
 src/state       reducer and provider: sync, debounced saves, conflicts
 src/components  the Storyboard UI
 assets/script   reel.py (the one command), render.py and soundtrack.py (frame-exact picture and sound),
-                reel_maker.py (the standalone tool, unmodified), suggest.py, junk.py, beats.py, reframe.py, captions.py, audiomix.py, narrate.py, style.py, summarize.py, settings.py
+                reel_maker.py (the standalone tool, unmodified), suggest.py, junk.py, beats.py, reframe.py, captions.py, exports.py, audiomix.py, narrate.py, style.py, summarize.py, settings.py
 docs/superpowers/  design spec and implementation plan
 ```
 

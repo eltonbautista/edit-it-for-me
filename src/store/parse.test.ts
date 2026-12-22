@@ -110,3 +110,15 @@ describe('parseStyle', () => {
     expect(() => parseStyle('nope')).toThrow(/style\.json is not valid JSON/)
   })
 })
+
+describe('parseSettings: caption look', () => {
+  it('reads style, position and colour', () => {
+    const chosen = { captionStyle: 'box', captionPosition: 'top', captionColor: '#00ff9A' } as const
+    expect(parseSettings(JSON.stringify(chosen))).toMatchObject(chosen)
+  })
+
+  it.each(['{"captionStyle":"neon"}', '{"captionPosition":"left"}', '{"captionColor":"yellow"}', '{"captionColor":"#FFD40"}', '{"captionColor":5}'])(
+    'refuses %s',
+    (text) => expect(() => parseSettings(text)).toThrow(/invalid value/),
+  )
+})

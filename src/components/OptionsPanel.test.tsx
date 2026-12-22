@@ -1,4 +1,4 @@
-import { screen } from '@testing-library/react'
+import { fireEvent, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { DEFAULT_SETTINGS } from '../core/types'
 import { loadedState, renderWithProject } from '../test/renderWithProject'
@@ -89,6 +89,23 @@ describe('OptionsPanel', () => {
     expect(dispatch).toHaveBeenLastCalledWith(changed({ captions: true }))
     await userEvent.click(screen.getByRole('checkbox', { name: 'Keep faces in frame' }))
     expect(dispatch).toHaveBeenLastCalledWith(changed({ reframe: false }))
+  })
+
+  it('shows the caption style, position and colour only with captions on', () => {
+    show()
+    for (const label of ['Caption style', 'Caption position', 'Highlight colour']) {
+      expect(screen.queryByLabelText(label)).not.toBeInTheDocument()
+    }
+  })
+
+  it('chooses how captions look', async () => {
+    const { dispatch } = show({ ...DEFAULT_SETTINGS, captions: true })
+    await userEvent.selectOptions(screen.getByLabelText('Caption style'), 'highlight')
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ captions: true, captionStyle: 'highlight' }))
+    await userEvent.selectOptions(screen.getByLabelText('Caption position'), 'top')
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ captions: true, captionPosition: 'top' }))
+    fireEvent.change(screen.getByLabelText('Highlight colour'), { target: { value: '#00ff00' } })
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ captions: true, captionColor: '#00ff00' }))
   })
 
   it('shows the beat options only once there is music, and edits them', async () => {

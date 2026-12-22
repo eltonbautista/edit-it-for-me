@@ -64,7 +64,7 @@ def tighten(words: List[Word], loudness: np.ndarray) -> List[Word]:
     return out
 
 
-def _clip_name(folder: Path, clip: Path) -> str:
+def clip_name(folder: Path, clip: Path) -> str:
     """The clip's path from the project folder, however cuts.txt wrote it ("./a.mp4" and "a.mp4" are one clip)."""
     name = os.path.relpath(clip, folder)
     if name.split(os.sep)[0] == "..":   # a full path that reaches the folder by another route
@@ -83,7 +83,8 @@ def _read(path: Path) -> Optional[dict]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         whole = (data["version"] == VERSION and isinstance(data["size"], int)
-                 and all(isinstance(w["text"], str) and w["start"] <= w["end"] for w in data["words"]))
+                 and all(isinstance(w["text"], str) and isinstance(w["start"], (int, float))
+                         and isinstance(w["end"], (int, float)) and w["start"] <= w["end"] for w in data["words"]))
     except (OSError, ValueError, KeyError, TypeError):
         return None
     return data if whole else None
@@ -92,7 +93,7 @@ def _read(path: Path) -> Optional[dict]:
 def load(folder: Path, clip: str) -> Optional[dict]:
     """The transcript of `clip` (as cuts.txt names it); None if missing, unreadable or for another clip size."""
     src = settings.inside(folder, clip, "a transcript's clip")
-    data = _read(_path(folder, _clip_name(folder, src)))
+    data = _read(_path(folder, clip_name(folder, src)))
     return data if data and src.is_file() and data["size"] == src.stat().st_size else None
 
 
@@ -145,7 +146,7 @@ def ensure(folder: Path, clips: Sequence[Path], language: Optional[str], transcr
     out: Dict[str, dict] = {}
     missing: Dict[str, Tuple[Path, Path]] = {}
     for clip in clips:
-        name = _clip_name(folder, clip)
+        name = clip_name(folder, clip)
         path = _path(folder, name)
         data = _read(path) if path.exists() else None
         if path.exists() and data is None:
