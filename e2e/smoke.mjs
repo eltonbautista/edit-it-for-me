@@ -1,0 +1,134 @@
+// The app in a real browser: npm run e2e. Needs Google Chrome and ffmpeg; downloads nothing.
+// It builds the app, makes a 6 s clip, and uses the browser's private file system as the project folder.
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+import { mkdtempSync, rmSync } from 'node:fs'
+import { readFile } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import { tmpdir } from 'node:os'
+import { extname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { chromium } from 'playwright-core'
+import { build } from 'vite'
+
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.mp4': 'video/mp4', '.woff2': 'font/woff2' }
+const SCREENSHOT = join(tmpdir(), 'edit-it-for-me-e2e.png')
+const CUTS = 'talk.mp4 0 6\n'
+// one word every half second
+const WORDS = 'one two three four five six seven eight nine ten eleven twelve.'.split(' ')
+  .map((text, i) => ({ start: i / 2, end: i / 2 + 0.4, text, speaker: null }))
+
+const started = Date.now()
+const work = mkdtempSync(join(tmpdir(), 'edit-it-for-me-e2e-'))
+let server
+let browser
+
+try {
+  const site = join(work, 'site')
+  await build({ root: fileURLToPath(new URL('..', import.meta.url)), logLevel: 'error', build: { outDir: site, emptyOutDir: true } })
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=360x640:rate=30:duration=6',
+    '-f', 'lavfi', '-i', 'sine=frequency=440:duration=6', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-g', '30', '-c:a', 'aac', join(site, 'talk.mp4')])
+
+  server = createServer(async (request, response) => {
+    const { pathname } = new URL(request.url, 'http://localhost') // which also resolves any ".."
+    const file = join(site, pathname === '/' ? 'index.html' : pathname)
+    try {
+      const body = await readFile(file)
+      response.writeHead(200, { 'content-type': TYPES[extname(file)] ?? 'application/octet-stream' })
+      response.end(body)
+    } catch {
+      response.writeHead(404).end()
+    }
+  })
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
+
+  browser = await chromium.launch({ channel: 'chrome', headless: true })
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  page.setDefaultTimeout(5000)
+  const errors = []
+  page.on('pageerror', (error) => errors.push(error.message))
+  page.on('console', (message) => message.type() === 'error' && errors.push(`${message.text()} ${message.location().url}`))
+
+  const transcript = { version: 1, clip: 'talk.mp4', size: 1, language: 'en', words: WORDS, peaks: [] }
+  await page.addInitScript(({ cuts, transcript }) => {
+    window.showDirectoryPicker = async () => {
+      const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle('interview', { create: true })
+      const write = async (at, name, content) => {
+        const writable = await (await at.getFileHandle(name, { create: true })).createWritable()
+        await writable.write(content)
+        await writable.close()
+      }
+      await write(folder, 'talk.mp4', await (await fetch('/talk.mp4')).blob())
+      await write(folder, 'cuts.txt', cuts)
+      await write(await folder.getDirectoryHandle('transcripts', { create: true }), 'talk.mp4.json', transcript)
+      return folder
+    }
+  }, { cuts: CUTS, transcript: JSON.stringify(transcript) })
+
+  const readCuts = () => page.evaluate(async () => {
+    const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle('interview')
+    return (await (await folder.getFileHandle('cuts.txt')).getFile()).text()
+  })
+  const savedCuts = async (wanted) => {
+    let cuts = ''
+    for (let tries = 0; tries < 100; tries++) {
+      cuts = await readCuts()
+      if (wanted(cuts)) return cuts
+      await page.waitForTimeout(50)
+    }
+    assert.fail(`cuts.txt did not change as expected:\n${cuts}`)
+  }
+  const word = (text) => page.locator('[data-w]', { hasText: new RegExp(`^${text}\\s*$`) })
+  const deleteFiveToSeven = async () => {
+    await word('five').click()
+    await word('seven').click({ modifiers: ['Shift'] })
+    await page.keyboard.press('Delete')
+  }
+
+  await page.goto(`http://127.0.0.1:${server.address().port}/`)
+  await page.getByRole('button', { name: 'Open folder' }).first().click()
+  await word('twelve.').waitFor()
+  assert.equal(await page.locator('[data-w]').count(), WORDS.length, 'the script shows every word')
+
+  await deleteFiveToSeven()
+  const cut = await savedCuts((cuts) => cuts !== CUTS)
+  assert.equal(cut, 'talk.mp4 0:00.00 0:01.95\ntalk.mp4 0:03.45 0:06.00\n', 'two cuts around the removed words')
+
+  await page.keyboard.press('ControlOrMeta+z')
+  await savedCuts((cuts) => cuts === CUTS)
+  await deleteFiveToSeven()
+  await savedCuts((cuts) => cuts === cut)
+
+  // play it, noting the source time of every frame shown
+  await page.getByRole('slider', { name: 'Position in the edit' }).fill('0')
+  await page.evaluate(() => {
+    const video = document.querySelector('.prev__frame video')
+    window.shownTimes = []
+    const note = (_, frame) => {
+      window.shownTimes.push(frame.mediaTime)
+      video.requestVideoFrameCallback(note)
+    }
+    video.requestVideoFrameCallback(note)
+  })
+  const button = page.locator('.prev__transport button')
+  await button.focus()
+  await page.keyboard.press('Space') // once: it must not also press the focused button
+  await page.waitForTimeout(300)
+  assert.equal(await button.textContent(), 'Pause', 'Space plays')
+  await page.getByRole('button', { name: 'Play', exact: true }).waitFor({ timeout: 10000 })
+  const frames = await page.evaluate(() => window.shownTimes)
+  // the cuts are 0 to 1.95 s and 3.45 s on: not one frame from between them may show
+  const removed = frames.filter((time) => time >= 1.95 && time < 3.4)
+  assert.deepEqual(removed, [], 'no frame of the removed part was shown')
+  assert.ok(frames.some((time) => time > 1.8 && time < 1.95) && frames.some((time) => time > 5.8), `both parts played: ${frames.join(' ')}`)
+
+  await word('nine').click()
+  await page.locator('[data-w][aria-current]', { hasText: 'nine' }).waitFor()
+  await page.screenshot({ path: SCREENSHOT })
+  assert.deepEqual(errors, [], 'no console errors')
+  console.log(`ok: script, delete, undo and playback work (${((Date.now() - started) / 1000).toFixed(1)} s). Screenshot: ${SCREENSHOT}`)
+} finally {
+  await browser?.close()
+  server?.close()
+  rmSync(work, { recursive: true, force: true })
+}

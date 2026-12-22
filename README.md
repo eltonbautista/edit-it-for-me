@@ -35,7 +35,7 @@ The app can't run programs. That is on purpose, so it stays safe and simple. Ins
 - **Storyboard shot list** of every cut: edit In/Out times, drag to reorder, split, duplicate, delete, add a cut from the preview's playhead. Warnings for missing clips, cuts past a clip's end, and a running length against an optional cap (30, 60, 90 s).
 - **Safe sync with Claude.** Edits are saved to `cuts.txt` shortly after you make them. If Claude rewrites the file while you have unsaved edits, you choose which version to keep, so nothing is overwritten silently. If a line can't be parsed, the app goes read-only and leaves the file alone.
 - **Your file stays yours.** Lines, comments, spacing and line endings you didn't touch are written back exactly as they were.
-- **Preview** of the latest `reel.mp4`, or of any source clip.
+- **Preview** of the edit as you change it, played straight from your clips without rendering (with captions, in the reel's shape), of the latest `reel.mp4`, or of any source clip.
 - **Summary notes** on the selected cut: what was said and where the picture changes inside it.
 - **Options and command.** Fit, remove pauses, music (with ducking, beat sync, your own cut times and where the song starts), captions, face-following, narration voice, your own voiceover, loudness, length cap. Options are saved to `reel.settings.json` and read by `reel.py`, so the command you copy has none in it.
 - **Reference box.** Paste a link to an edit you like (or name a saved video) and see its pace, beat, sound and look, then have your cuts follow its rhythm.
@@ -83,11 +83,11 @@ The first time, with no `cuts.txt` in the folder, it writes one with every clip 
 
 **Step 4. (Optional) Write a plan.** In the **Editing plan** box, say what you want in your own words: "open on the dark tunnel for about 10 seconds, then the other scenes, 35 seconds in all, cut to the beat of the song from 0:20". It saves to `plan.txt`. Then tell Claude: *"Read plan.txt and write cuts.txt."* Claude works from a short text summary of your clips (`python3 assets/script/summarize.py /path/to/clips` makes it), so no tokens go on watching footage. You can skip this and edit the cuts yourself instead.
 
-**Step 5. Adjust the cuts.** In the **Storyboard**, each row is one cut. Change its **In** and **Out** times, drag rows to reorder, or open the **⋯** menu to **Split**, **Duplicate** or **Delete**. The preview on the right has **Set In**, **Set Out** and **Add cut** buttons that use the playhead. Your changes are saved to `cuts.txt` a moment after you make them, and Claude's changes appear in the app within a couple of seconds.
+**Step 5. Adjust the cuts.** In the **Storyboard**, each row is one cut. Change its **In** and **Out** times, drag rows to reorder, or open the **⋯** menu to **Split**, **Duplicate** or **Delete**. The preview's **Edit** tab plays your cuts at once (Space plays or pauses; click a word in the script to jump to it). Its **Source clip** tab has **Set In**, **Set Out** and **Add cut** buttons that use the playhead. Your changes are saved to `cuts.txt` a moment after you make them, and Claude's changes appear in the app within a couple of seconds.
 
 **Step 6. Choose your options.** In the **Options** panel set the music, captions, voice and so on ([every field is explained below](#5-every-field-explained)). They save to `reel.settings.json`.
 
-**Step 7. Watch the result.** The render command notices each change and re-renders. The preview switches to the new reel when it is done (use **Reel** / **Source clip** to flip between the result and a source clip).
+**Step 7. Watch the result.** The render command notices each change and re-renders. The preview's **Render** tab shows the new reel when it is done.
 
 **Step 8. Repeat.** Change a cut, an option or the narration, and the next reel appears by itself. Ask Claude things like "drop cut 4" or "make the opening longer". If you and Claude both edit `cuts.txt` at the same moment, the app asks whether to **Reload** Claude's version or **Keep mine**, so nothing is overwritten silently.
 
@@ -254,7 +254,7 @@ Text and number boxes save when you click away (the Reference box also saves on 
 | Panel | What it does |
 | --- | --- |
 | **Clips** | Every video in the folder. Click one to preview the source clip. |
-| **Preview** | Plays the latest `reel.mp4` or a source clip, with **Set In**, **Set Out** and **Add cut** to build cuts from the playhead. |
+| **Preview** | **Edit** plays your cuts without rendering. It is a quick likeness: faces are not followed, a blurred fit shows black bars, and music, narration and pause removal are only in the render. **Render** plays the latest `reel.mp4`. **Source clip** has **Set In**, **Set Out** and **Add cut** to build cuts from the playhead. |
 | **Summary notes** | For the selected cut: what was said, and where the picture changes inside it (needs `summary.json`). |
 
 ---
@@ -325,6 +325,7 @@ npm run dev      # start the app
 npm test         # Vitest, once
 npm run build    # typecheck and production build
 npm run lint     # oxlint
+npm run e2e      # the built app in your installed Google Chrome (needs ffmpeg; downloads nothing)
 
 # script tests (needs the one-time .venv setup above; includes a real Whisper run when the model is cached)
 .venv/bin/python -m pytest assets/script/tests -v

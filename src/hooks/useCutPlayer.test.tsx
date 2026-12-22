@@ -1,0 +1,258 @@
+import { act, renderHook } from '@testing-library/react'
+import type { ReactNode } from 'react'
+import type { Cut } from '../core/types'
+import type { ProjectState } from '../state/projectReducer'
+import { ProjectContext } from '../state/useProject'
+import { MemoryStore } from '../store/MemoryStore'
+import { loadedState } from '../test/renderWithProject'
+import { useCutPlayer } from './useCutPlayer'
+
+/** As much of a <video> as the player uses. `play` advances nothing: tests move currentTime and call `frame`. */
+class FakeVideo extends EventTarget {
+  src = ''
+  paused = true
+  seeking = false
+  ended = false
+  duration = NaN
+  seeks: number[] = []
+  private time = 0
+  private callback: (() => void) | null = null
+  get currentTime() {
+    return this.time
+  }
+  set currentTime(time: number) {
+    this.seeks.push(time)
+    this.time = time
+    this.ended = false
+  }
+  play() {
+    this.paused = false
+    return Promise.resolve()
+  }
+  pause() {
+    this.paused = true
+  }
+  removeAttribute() {
+    this.src = ''
+  }
+  load() {}
+  requestVideoFrameCallback(callback: () => void) {
+    this.callback = callback
+    return 1
+  }
+  cancelVideoFrameCallback() {
+    this.callback = null
+  }
+  /** Playback reaches `time` between two frames. */
+  reach(time: number) {
+    this.time = time
+  }
+  /** Playback reaches `time` and a frame is shown. */
+  frame(time: number) {
+    this.time = time
+    this.callback?.()
+  }
+}
+
+const cut = (file: string, start: number, end: number | null, id = `${file}${start}`): Cut => ({ id, file, start, end })
+const settle = () => act(async () => new Promise((resolve) => setTimeout(resolve)))
+
+async function play(cuts: Cut[], overrides: Partial<ProjectState> = {}) {
+  const store = new MemoryStore({ name: 'trip', files: { 'a.mp4': 'video', 'b.mp4': 'video' } })
+  const state = loadedState(null, { durations: { 'a.mp4': 10, 'b.mp4': 8 }, clips: ['a.mp4', 'b.mp4'], ...overrides })
+  const dispatch = vi.fn()
+  const api = { state, dispatch, store, openFolder: async () => {}, reopenRecent: async () => {} }
+  const wrapper = ({ children }: { children: ReactNode }) => <ProjectContext.Provider value={api}>{children}</ProjectContext.Provider>
+  const hook = renderHook((next: Cut[]) => useCutPlayer(next), { wrapper, initialProps: cuts })
+  const video = new FakeVideo()
+  act(() => hook.result.current.videoRef(video as unknown as HTMLVideoElement))
+  await settle()
+  let at = -1
+  hook.result.current.onTick((time) => (at = time))
+  const run = async (step: () => void) => {
+    act(step)
+    await settle()
+  }
+  return {
+    video, dispatch,
+    player: () => hook.result.current,
+    at: () => at,
+    toggle: () => run(() => hook.result.current.toggle()),
+    seek: (time: number) => run(() => hook.result.current.seek(time)),
+    frame: (time: number) => run(() => video.frame(time)),
+    edit: async (next: Cut[]) => {
+      hook.rerender(next)
+      await settle()
+    },
+    fire: (type: string) => run(() => video.dispatchEvent(new Event(type))),
+  }
+}
+
+describe('useCutPlayer', () => {
+  const two = [cut('a.mp4', 1, 2), cut('a.mp4', 5, 6)]
+
+  it('shows the first frame of the edit before anything is played', async () => {
+    const { video, player } = await play(two)
+    expect(video.src).toMatch(/^blob:/)
+    expect(video.currentTime).toBe(1)
+    expect(player().playing).toBe(false)
+  })
+
+  it('jumps to the next cut at the end of one, and stops at the last', async () => {
+    const { video, toggle, frame, player, at } = await play(two)
+    await toggle()
+    await frame(1.5)
+    expect(at()).toBeCloseTo(0.5)
+    await frame(2)
+    expect(video.currentTime).toBe(5)
+    expect(player().playing).toBe(true)
+    expect(at()).toBe(1)
+    await frame(6)
+    expect(player().playing).toBe(false)
+    expect(video.paused).toBe(true)
+    await toggle() // and play starts over
+    expect(video.currentTime).toBe(1)
+  })
+
+  it('leaves a cut just before its end, without waiting for the frame that lies past it', async () => {
+    const { video, toggle } = await play(two)
+    await toggle()
+    vi.useFakeTimers()
+    act(() => video.frame(1.95)) // the last frame wanted
+    expect(video.currentTime).toBe(1.95)
+    video.reach(1.99)
+    act(() => void vi.advanceTimersByTime(40))
+    expect(video.currentTime).toBe(5)
+    vi.useRealTimers()
+  })
+
+  it('does not seek where one cut carries straight on into the next', async () => {
+    const { video, toggle, frame, at } = await play([cut('a.mp4', 1, 2), cut('a.mp4', 2, 3)])
+    await toggle()
+    video.seeks = []
+    await frame(2.01)
+    await frame(2.5)
+    expect(video.seeks).toEqual([])
+    expect(at()).toBeCloseTo(1.5)
+  })
+
+  it('plays two cuts of the same footage one after the other', async () => {
+    const { video, toggle, frame, player, at } = await play([cut('a.mp4', 1, 2, 'x'), cut('a.mp4', 1, 2, 'y')])
+    await toggle()
+    await frame(2)
+    expect(video.currentTime).toBe(1)
+    expect(at()).toBe(1)
+    await frame(2)
+    expect(player().playing).toBe(false)
+  })
+
+  it('changes the source when the next cut is in another clip', async () => {
+    const { video, toggle, frame } = await play([cut('a.mp4', 1, 2), cut('b.mp4', 3, 4)])
+    const first = video.src
+    await toggle()
+    await frame(2)
+    expect(video.src).not.toBe(first)
+    expect(video.currentTime).toBe(3)
+    expect(video.paused).toBe(false)
+  })
+
+  it('seeks to an edit time, playing or not', async () => {
+    const { video, seek, player } = await play(two)
+    await seek(1.25)
+    expect(video.currentTime).toBeCloseTo(5.25)
+    expect(player().playing).toBe(false)
+  })
+
+  it('skips a clip that is missing, and says so', async () => {
+    const { video, toggle, frame, player } = await play([cut('a.mp4', 1, 2), cut('gone.mp4', 0, 1), cut('a.mp4', 5, 6)])
+    await toggle()
+    await frame(2)
+    expect(video.currentTime).toBe(5)
+    expect(player().skipped).toEqual(['gone.mp4'])
+  })
+
+  it('skips a clip the browser cannot play', async () => {
+    const { video, toggle, fire, player, dispatch } = await play([cut('b.mp4', 1, 2), cut('a.mp4', 5, 6)])
+    await toggle()
+    await fire('error')
+    expect(video.currentTime).toBe(5)
+    expect(player().skipped).toEqual(['b.mp4'])
+    expect(dispatch).toHaveBeenCalledWith({ type: 'previewFailed', file: 'b.mp4' })
+  })
+
+  it('stops when no cut can be played, and when there are none', async () => {
+    const none = await play([cut('gone.mp4', 0, 1)])
+    await none.toggle()
+    expect(none.player().playing).toBe(false)
+    const empty = await play([])
+    await empty.toggle()
+    expect(empty.player().playing).toBe(false)
+    expect(empty.video.src).toBe('')
+  })
+
+  it('plays an open-ended cut of an unmeasured clip to where the video ends, and reports its length', async () => {
+    const { video, toggle, frame, fire, dispatch } = await play([cut('a.mp4', 1, null), cut('b.mp4', 3, 4)], { durations: {} })
+    await toggle()
+    video.duration = 9
+    await fire('loadedmetadata')
+    expect(dispatch).toHaveBeenCalledWith({ type: 'durationFound', file: 'a.mp4', duration: 9 })
+    await frame(8)
+    expect(video.currentTime).toBe(8)
+    video.ended = true
+    await fire('ended')
+    expect(video.currentTime).toBe(3)
+  })
+
+  it('goes on to the next cut when one starts past the end of its clip', async () => {
+    const { video, toggle, fire } = await play([cut('a.mp4', 20, 30), cut('b.mp4', 3, 4)], { durations: {} })
+    await toggle()
+    video.duration = 10
+    await fire('loadedmetadata')
+    expect(video.currentTime).toBe(3)
+  })
+
+  it('keeps playing from the same footage when the cuts are edited around it', async () => {
+    const { video, toggle, frame, edit, player, at } = await play(two)
+    await toggle()
+    await frame(5 - 3) // into the second cut
+    await frame(5.5)
+    video.seeks = []
+    await edit([cut('a.mp4', 5, 5.2, 'new1'), cut('a.mp4', 5.3, 6, 'new2')]) // the first cut gone, this one split
+    expect(player().playing).toBe(true)
+    expect(video.seeks).toEqual([])
+    expect(at()).toBeCloseTo(0.4)
+    await frame(6)
+    expect(player().playing).toBe(false)
+  })
+
+  it('stops, at the nearest footage, when what was playing is removed', async () => {
+    const { video, toggle, frame, edit, player } = await play(two)
+    await toggle()
+    await frame(1.5)
+    await edit([two[1]])
+    expect(player().playing).toBe(false)
+    expect(video.paused).toBe(true)
+    expect(video.currentTime).toBe(5)
+    await edit([])
+    expect(video.src).toBe('')
+  })
+
+  it('stays where it is when the cuts are edited after playing to the end', async () => {
+    const { video, toggle, frame, edit, at } = await play(two)
+    await toggle()
+    await frame(2)
+    await frame(5.5)
+    await frame(6)
+    await edit([cut('a.mp4', 5, 6, two[1].id)])
+    expect(video.currentTime).not.toBe(5)
+    expect(at()).toBeCloseTo(0.5)
+  })
+
+  it('stops showing itself as playing when the browser pauses the video', async () => {
+    const { video, toggle, fire, player } = await play(two)
+    await toggle()
+    video.paused = true
+    await fire('pause')
+    expect(player().playing).toBe(false)
+  })
+})

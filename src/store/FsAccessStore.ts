@@ -142,10 +142,11 @@ export class FsAccessStore implements ProjectStore {
     }
   }
 
-  /** The file, or null if it does not exist. Any other error is a real problem and propagates. */
-  private async getFile(name: string): Promise<File | null> {
+  /** The file at a name or "/" path, or null if it does not exist. Any other error is a real problem and propagates. */
+  private async getFile(path: string): Promise<File | null> {
     try {
-      return await (await this.handle.getFileHandle(name)).getFile()
+      const { folder, name } = await this.folderOf(path)
+      return await (await folder.getFileHandle(name)).getFile()
     } catch (error) {
       if (error instanceof DOMException && error.name === 'NotFoundError') return null
       throw error

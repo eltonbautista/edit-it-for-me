@@ -1,6 +1,7 @@
-import { screen } from '@testing-library/react'
+import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { Transcript } from '../core/types'
+import { MemoryStore } from '../store/MemoryStore'
 import { loadedState, renderWithProject } from '../test/renderWithProject'
 import { Shell } from './Shell'
 
@@ -37,5 +38,21 @@ describe('Shell tabs', () => {
     expect(tab('Script')).toHaveFocus()
     await userEvent.keyboard('{ArrowRight}')
     open('Storyboard')
+  })
+})
+
+describe('Shell player', () => {
+  const words = [{ start: 1, end: 1.4, text: 'hello', speaker: null }, { start: 3, end: 3.4, text: 'there', speaker: null }]
+  const state = { ...loadedState('a.mp4 0.5 5\n', { clips: ['a.mp4'] }), transcripts: { 'a.mp4': { ...transcript, words } } }
+
+  it('seeks to a clicked word, coming back to the edit preview from a source clip', async () => {
+    const { container } = renderWithProject(<Shell />, state, new MemoryStore({ name: 'trip', files: { 'a.mp4': 'video' } }))
+    await userEvent.click(screen.getByRole('button', { name: 'a.mp4' }))
+    expect(screen.getByRole('button', { name: 'Source clip' })).toHaveAttribute('aria-pressed', 'true')
+    await userEvent.click(screen.getByText('there'))
+    expect(screen.getByRole('button', { name: 'Edit' })).toHaveAttribute('aria-pressed', 'true')
+    const video = () => container.querySelector<HTMLVideoElement>('.prev__frame video')!
+    await waitFor(() => expect(video().currentTime).toBe(3))
+    expect(screen.getByText('there')).toHaveAttribute('aria-current', 'true')
   })
 })

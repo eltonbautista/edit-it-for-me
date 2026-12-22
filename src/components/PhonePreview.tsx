@@ -3,76 +3,93 @@ import { MIN_CUT_SECONDS } from '../core/types'
 import { newId } from '../core/id'
 import { formatTime } from '../core/time'
 import { useClipUrl } from '../hooks/useClipUrl'
+import type { CutPlayerApi } from '../hooks/useCutPlayer'
 import { useProject } from '../state/useProject'
+import { EditPreview } from './EditPreview'
 
-/**
- * Plays reel.mp4 when there is one, otherwise the clip chosen in the media panel.
- * While a source clip plays, Set In / Set Out / Add cut turn the playhead position into a new cut.
- */
-export function PhonePreview({ clip }: { clip: string | null }) {
+export type PreviewView = 'edit' | 'render' | 'source'
+
+/** A source clip. Set In / Set Out / Add cut turn the playhead position into a new cut. */
+function SourceClip({ clip }: { clip: string }) {
   const { state, dispatch } = useProject()
   const video = useRef<HTMLVideoElement>(null) // like a template ref="video" in Vue: .current is the DOM element
-  const hasRender = state.renderUrl !== null
-  // Choosing a clip starts on the source clip. The parent gives this component key={clip}, so it re-mounts per clip.
-  const [view, setView] = useState<'reel' | 'source'>(clip ? 'source' : 'reel')
   const [inPoint, setInPoint] = useState<number | null>(null)
   const [outPoint, setOutPoint] = useState<number | null>(null)
-
-  const showing = view === 'reel' && hasRender ? 'reel' : clip ? 'source' : hasRender ? 'reel' : null
-  const sourceUrl = useClipUrl(showing === 'source' ? clip : null)
-  const src = showing === 'reel' ? state.renderUrl : sourceUrl
+  const src = useClipUrl(clip)
 
   const playhead = () => video.current?.currentTime ?? 0
   const invalid = outPoint !== null && outPoint - (inPoint ?? 0) <= MIN_CUT_SECONDS
 
   const addCut = () => {
-    if (!clip || invalid) return
+    if (invalid) return
     dispatch({ type: 'edit', edit: { op: 'add', cut: { id: newId(), file: clip, start: inPoint ?? 0, end: outPoint } } })
     setInPoint(null)
     setOutPoint(null)
   }
 
   return (
+    <>
+      <div className="prev__phone">
+        {src && (
+          <video
+            ref={video}
+            src={src}
+            controls
+            playsInline
+            onLoadedMetadata={(event) => {
+              const length = event.currentTarget.duration
+              if (state.durations[clip] === undefined && Number.isFinite(length)) dispatch({ type: 'durationFound', file: clip, duration: length })
+            }}
+            onError={() => dispatch({ type: 'previewFailed', file: clip })}
+          />
+        )}
+      </div>
+      <div className="prev__cut">
+        <button type="button" className="btn" onClick={() => setInPoint(playhead())}>Set In</button>
+        <button type="button" className="btn" onClick={() => setOutPoint(playhead())}>Set Out</button>
+        <button type="button" className="btn btn--primary" disabled={state.readOnly || invalid} onClick={addCut}>Add cut</button>
+        <span className="prev__points">
+          {inPoint === null ? 'start' : formatTime(inPoint)} → {outPoint === null ? 'end' : formatTime(outPoint)}
+        </span>
+      </div>
+    </>
+  )
+}
+
+interface PhonePreviewProps {
+  /** The clip chosen in the media panel. */
+  clip: string | null
+  view: PreviewView
+  onView(view: PreviewView): void
+  player: CutPlayerApi
+}
+
+/** The edit played live, the last render, or one source clip. */
+export function PhonePreview({ clip, view, onView, player }: PhonePreviewProps) {
+  const { renderUrl } = useProject().state
+  const tabs = [
+    { id: 'edit', name: 'Edit', ready: true },
+    { id: 'render', name: 'Render', ready: renderUrl !== null },
+    { id: 'source', name: 'Source clip', ready: clip !== null },
+  ] as const
+  const showing = tabs.find((tab) => tab.id === view)?.ready ? view : 'edit'
+
+  return (
     <section className="prev">
-      {showing === null ? (
-        <p className="prev__empty">Pick a clip or run reel_maker.py to see a result</p>
-      ) : (
-        <>
-          {hasRender && clip && (
-            <div className="prev__tabs">
-              <button type="button" className={`btn${showing === 'reel' ? ' btn--primary' : ''}`} onClick={() => setView('reel')}>Reel</button>
-              <button type="button" className={`btn${showing === 'source' ? ' btn--primary' : ''}`} onClick={() => setView('source')}>Source clip</button>
-            </div>
-          )}
-          <div className="prev__phone">
-            {src && (
-              <video
-                ref={video}
-                src={src}
-                controls
-                playsInline
-                onLoadedMetadata={(event) => {
-                  const length = event.currentTarget.duration
-                  if (showing === 'source' && clip && state.durations[clip] === undefined && Number.isFinite(length)) {
-                    dispatch({ type: 'durationFound', file: clip, duration: length })
-                  }
-                }}
-                onError={() => showing === 'source' && clip && dispatch({ type: 'previewFailed', file: clip })}
-              />
-            )}
-          </div>
-          {showing === 'source' && clip && (
-            <div className="prev__cut">
-              <button type="button" className="btn" onClick={() => setInPoint(playhead())}>Set In</button>
-              <button type="button" className="btn" onClick={() => setOutPoint(playhead())}>Set Out</button>
-              <button type="button" className="btn btn--primary" disabled={state.readOnly || invalid} onClick={addCut}>Add cut</button>
-              <span className="prev__points">
-                {inPoint === null ? 'start' : formatTime(inPoint)} → {outPoint === null ? 'end' : formatTime(outPoint)}
-              </span>
-            </div>
-          )}
-        </>
+      <div className="prev__tabs">
+        {tabs.map((tab) => (
+          <button key={tab.id} type="button" className={`btn${showing === tab.id ? ' btn--primary' : ''}`} aria-pressed={showing === tab.id}
+            disabled={!tab.ready} onClick={() => onView(tab.id)}>
+            {tab.name}
+          </button>
+        ))}
+      </div>
+      {showing === 'edit' && <EditPreview player={player} />}
+      {showing === 'render' && renderUrl && (
+        <div className="prev__phone"><video src={renderUrl} controls playsInline /></div>
       )}
+      {/* key: another clip starts with fresh In and Out points */}
+      {showing === 'source' && clip && <SourceClip key={clip} clip={clip} />}
     </section>
   )
 }

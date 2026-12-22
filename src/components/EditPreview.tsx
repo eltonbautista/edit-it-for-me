@@ -1,0 +1,65 @@
+import { useEffect, useState } from 'react'
+import { editTime } from '../core/playback'
+import type { CutPlayerApi } from '../hooks/useCutPlayer'
+import { useProject } from '../state/useProject'
+import { CaptionOverlay } from './CaptionOverlay'
+import { mmss } from './mmss'
+
+/** Space plays or pauses, except where it types or ticks something. */
+function useSpaceBar(toggle: () => void) {
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== ' ' || event.metaKey || event.ctrlKey || event.altKey) return
+      if ((event.target as Element).closest?.('textarea, select, input:not([type="range"]), [contenteditable]')) return
+      event.preventDefault() // no scrolling, and no press of the button that has the focus
+      if (!event.repeat) toggle()
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [toggle])
+}
+
+/** Play or pause, and where in the edit we are. Its own component, so only this redraws as the time moves. */
+function Transport({ player }: { player: CutPlayerApi }) {
+  const { doc, durations } = useProject().state
+  const { playing, toggle, seek, onTick } = player
+  useSpaceBar(toggle) // here, so that Space is only taken while there is something to play
+  const [at, setAt] = useState(0)
+  useEffect(() => onTick((time) => setAt(Math.round(time * 10) / 10)), [onTick])
+  // until every clip's length is known there is no total to scrub along
+  const measured = doc.cuts.every((cut) => cut.end !== null || durations[cut.file] !== undefined)
+  const total = measured ? editTime(doc.cuts, durations, doc.cuts.length, 0) : 0
+
+  return (
+    <div className="prev__transport">
+      <button type="button" className="btn" onClick={toggle} title="Space">{playing ? 'Pause' : 'Play'}</button>
+      <input type="range" aria-label="Position in the edit" min={0} max={total} step={0.1} value={Math.min(at, total)}
+        disabled={!measured} onChange={(event) => seek(Number(event.target.value))} />
+      <span className="prev__points">{measured ? `${mmss(at)} / ${mmss(total)}` : '…'}</span>
+    </div>
+  )
+}
+
+/** The edit as it will play, straight from the source clips: nothing is rendered. */
+export function EditPreview({ player }: { player: CutPlayerApi }) {
+  const { doc, settings } = useProject().state
+
+  if (doc.cuts.length === 0) {
+    return <p className="prev__empty">Nothing to play yet. Add a cut, or start the render command below: it writes a first cut from your clips.</p>
+  }
+  const [across, down] = settings.aspect.split(':').map(Number)
+  const skipped = player.skipped.filter((file) => doc.cuts.some((cut) => cut.file === file))
+  return (
+    <>
+      <div className="prev__frame" style={{ aspectRatio: `${across} / ${down}`, width: `min(100%, ${Math.round((360 * across) / down)}px)` }}
+        onClick={player.toggle}>
+        <video ref={player.videoRef} playsInline preload="auto" style={{ objectFit: settings.fit === 'blur' ? 'contain' : 'cover' }} />
+        {settings.captions && <CaptionOverlay onTick={player.onTick} />}
+      </div>
+      <Transport player={player} />
+      {skipped.length > 0 && (
+        <p className="shot__warn" role="status">Skipped, as it can't be played here: {skipped.join(', ')}</p>
+      )}
+    </>
+  )
+}

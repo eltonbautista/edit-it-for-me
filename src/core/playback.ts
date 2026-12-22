@@ -1,0 +1,67 @@
+/** Where the edit is when it is played: "edit time" counts from the start of the reel, "source time" within a clip. */
+import type { ScriptWord } from './script'
+import type { Cut } from './types'
+
+/** Seconds by clip, as cuts.txt names it. */
+type Durations = Record<string, number>
+
+/** One word of the edit, timed in edit time. */
+export interface TimedWord {
+  key: string
+  start: number
+  end: number
+  text: string
+}
+
+/** The length given to a cut that runs to the end of a clip not measured yet: far past any real one. */
+const NOT_YET_KNOWN = 1e6
+/** Allows for floating point, and for the player rounding a time it was given. */
+const EPS = 1e-3
+
+/** How long a cut plays. */
+function lengthOf(cut: Cut, durations: Durations): number {
+  const end = Math.min(cut.end ?? Infinity, durations[cut.file] ?? Infinity)
+  return end === Infinity ? NOT_YET_KNOWN : Math.max(0, end - cut.start)
+}
+
+/** The cut and source time at an edit time; null before the start and from the end on. */
+export function locate(cuts: Cut[], durations: Durations, at: number): { cutIndex: number; time: number } | null {
+  if (at < 0) return null
+  let offset = 0
+  for (let cutIndex = 0; cutIndex < cuts.length; cutIndex++) {
+    const next = offset + lengthOf(cuts[cutIndex], durations)
+    if (at < next) return { cutIndex, time: cuts[cutIndex].start + (at - offset) }
+    offset = next
+  }
+  return null
+}
+
+/** The edit time of a source time in one cut, held inside that cut. cuts.length gives the length of the edit. */
+export function editTime(cuts: Cut[], durations: Durations, cutIndex: number, time: number): number {
+  let offset = 0
+  for (let i = 0; i < cutIndex && i < cuts.length; i++) offset += lengthOf(cuts[i], durations)
+  const cut = cuts[cutIndex]
+  return cut ? offset + Math.min(Math.max(time - cut.start, 0), lengthOf(cut, durations)) : offset
+}
+
+/** The words the edit says, in order. The rules are reel_words in captions.py, so preview and render agree. */
+export function editWords(words: ScriptWord[], cuts: Cut[], durations: Durations): TimedWord[] {
+  const offsets = [0]
+  for (const cut of cuts) offsets.push(offsets[offsets.length - 1] + lengthOf(cut, durations))
+  const timed = words.flatMap(({ key, cutIndex, word }) => {
+    // one line, without control characters and half characters
+    const text = word.text.split(/\s+/).join(' ').replace(/[\p{Cc}\p{Cs}]/gu, '').trim()
+    if (!text) return []
+    const cut = cuts[cutIndex]
+    const at = (time: number) => offsets[cutIndex] + Math.min(Math.max(time - cut.start, 0), lengthOf(cut, durations))
+    return [{ key, cutIndex, start: at(word.start), end: at(word.end), text }]
+  })
+  timed.sort((a, b) => a.cutIndex - b.cutIndex || a.start - b.start)
+  return timed.map(({ key, start, end, text }) => ({ key, start, end, text }))
+}
+
+/** The word being said at an edit time, if any. */
+export function wordAt(words: TimedWord[], at: number): TimedWord | undefined {
+  const word = words[words.findLastIndex((w) => w.start <= at + EPS)]
+  return word && at < word.end ? word : undefined
+}

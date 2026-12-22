@@ -1,0 +1,315 @@
+import { useEffect, useLayoutEffect, useState } from 'react'
+import { clipName } from '../core/clipName'
+import { editTime, locate } from '../core/playback'
+import type { Cut } from '../core/types'
+import { useProject } from '../state/useProject'
+import type { ProjectStore } from '../store/ProjectStore'
+
+/**
+ * How close to a cut's end counts as there. Chrome puts a frame on screen a refresh before currentTime gets to it, so
+ * anything much under a frame at 30 fps shows the first removed one.
+ */
+const LEAD = 0.04
+
+interface Project {
+  cuts: Cut[]
+  durations: Record<string, number>
+  unplayable: string[]
+  clips: string[]
+  store: ProjectStore | null
+  found(file: string, duration: number): void
+  failed(file: string): void
+}
+
+/** Where the player is: a source time in one cut. */
+interface Place {
+  index: number
+  id: string
+  file: string
+  time: number
+}
+
+const placeAt = (cuts: Cut[], index: number, time = cuts[index].start): Place => ({ index, id: cuts[index].id, file: cuts[index].file, time })
+
+/**
+ * Plays a cut list on one <video>. It works on the element directly and lives outside React's rendering: only
+ * "playing" and the files it skips are React state.
+ */
+class CutPlayer {
+  private readonly setPlaying: (playing: boolean) => void
+  private readonly setSkipped: (files: string[]) => void
+  private project: Project | null = null
+  private video: HTMLVideoElement | null = null
+  private place: Place | null = null
+  private playing = false
+  private finished = false
+  /** The clip in the video element; null while there is none. */
+  private loaded: string | null = null
+  /** Counts what was asked of the video, so a clip that arrives late is dropped. */
+  private turn = 0
+  private frameRequest = 0
+  private nearEnd: ReturnType<typeof setTimeout> | undefined
+  private readonly urls = new Map<string, Promise<string | null>>()
+  private readonly missing = new Set<string>()
+  private readonly listeners = new Set<(at: number) => void>()
+
+  constructor(setPlaying: (playing: boolean) => void, setSkipped: (files: string[]) => void) {
+    this.setPlaying = setPlaying
+    this.setSkipped = setSkipped
+  }
+
+  update(project: Project) {
+    const before = this.project
+    this.project = project
+    // a clip that was added may be one that was missing
+    if (before && before.clips !== project.clips && this.missing.size > 0) {
+      this.missing.clear()
+      this.setSkipped([])
+    }
+    if (before && before.cuts !== project.cuts) this.follow()
+    else this.emit()
+  }
+
+  attach(video: HTMLVideoElement) {
+    this.video = video
+    const on = {
+      loadedmetadata: () => this.measured(),
+      timeupdate: () => this.check(), // keeps going where frames are not shown: a hidden tab, sound without picture
+      seeked: () => this.check(),
+      ended: () => this.playing && this.next(),
+      pause: () => this.playing && video.paused && !video.ended && this.loaded !== null && this.stop(), // e.g. a media key
+      error: () => this.broken(),
+    }
+    for (const [type, listener] of Object.entries(on)) video.addEventListener(type, listener)
+    const onFrame = () => {
+      this.check()
+      this.frameRequest = video.requestVideoFrameCallback(onFrame)
+    }
+    this.frameRequest = video.requestVideoFrameCallback?.(onFrame) ?? 0 // jsdom has none
+    const cuts = this.project?.cuts ?? []
+    if (!this.place && cuts.length > 0) this.place = placeAt(cuts, 0)
+    this.show()
+
+    return () => {
+      for (const [type, listener] of Object.entries(on)) video.removeEventListener(type, listener)
+      video.cancelVideoFrameCallback?.(this.frameRequest)
+      this.stop()
+      this.unload()
+      this.video = null
+    }
+  }
+
+  dispose() {
+    for (const url of this.urls.values()) void url.then((made) => made && URL.revokeObjectURL(made), () => {})
+    this.urls.clear()
+  }
+
+  readonly toggle = () => {
+    const cuts = this.project?.cuts ?? []
+    if (this.playing) return this.stop()
+    if (!this.video || cuts.length === 0) return
+    if (!this.place || this.finished) this.place = placeAt(cuts, 0)
+    this.finished = false
+    this.playing = true
+    this.setPlaying(true)
+    this.show()
+  }
+
+  readonly seek = (at: number) => {
+    if (!this.project) return
+    const { cuts, durations } = this.project
+    const spot = locate(cuts, durations, at)
+    if (!spot) return
+    this.finished = false
+    this.place = placeAt(cuts, spot.cutIndex, spot.time)
+    this.show()
+  }
+
+  readonly onTick = (listener: (at: number) => void) => {
+    this.listeners.add(listener)
+    listener(this.at())
+    return () => void this.listeners.delete(listener)
+  }
+
+  private at() {
+    if (!this.project || !this.place) return 0
+    return editTime(this.project.cuts, this.project.durations, this.place.index, this.place.time)
+  }
+
+  private emit() {
+    const at = this.at()
+    for (const listener of this.listeners) listener(at)
+  }
+
+  private stop() {
+    this.playing = false
+    this.setPlaying(false)
+    clearTimeout(this.nearEnd)
+    this.video?.pause()
+  }
+
+  private unload() {
+    this.turn++
+    this.loaded = null
+    this.video?.removeAttribute('src')
+    this.video?.load()
+  }
+
+  private resume() {
+    if (!this.playing) return
+    this.video?.play()?.catch((error: unknown) => {
+      // AbortError: the source changed before play could start, and the new one is already asked to play
+      if (!(error instanceof DOMException && error.name === 'AbortError')) this.stop()
+    })
+  }
+
+  private cannotPlay(file: string) {
+    return this.missing.has(file) || (this.project?.unplayable.includes(file) ?? false)
+  }
+
+  /** Puts the current place on screen, and carries on playing if it was. */
+  private show() {
+    const { video, place, project } = this
+    if (!video || !place || !project?.store) return
+    const turn = ++this.turn
+    if (this.cannotPlay(place.file)) return this.skip()
+    if (this.loaded === place.file) {
+      if (place.time >= video.duration - LEAD) return this.next() // play() at the very end would start the clip over
+      video.currentTime = place.time
+      this.resume()
+      return this.emit()
+    }
+    this.loaded = null
+    video.pause()
+    this.emit()
+    let url = this.urls.get(place.file)
+    if (!url) {
+      url = project.store.getClipUrl(clipName(place.file) ?? place.file)
+      this.urls.set(place.file, url)
+    }
+    url.catch(() => null).then((source) => {
+      if (turn !== this.turn || !this.place) return
+      if (!source) {
+        this.urls.delete(place.file)
+        this.missing.add(place.file)
+        return this.skip()
+      }
+      video.src = source
+      video.currentTime = this.place.time // before the video has loaded, this is where it will start
+      this.loaded = place.file
+      this.resume()
+    })
+  }
+
+  /** The current cut's clip can't be played: say so and go past it. */
+  private skip() {
+    const files = (this.project?.cuts ?? []).map((cut) => cut.file)
+    this.setSkipped([...new Set(files.filter((file) => this.cannotPlay(file)))])
+    this.next()
+  }
+
+  private next() {
+    const cuts = this.project?.cuts ?? []
+    const from = this.place
+    if (!from) return
+    const index = from.index + 1
+    if (index >= cuts.length) {
+      this.finished = true
+      return this.stop()
+    }
+    const cut = cuts[index]
+    this.place = placeAt(cuts, index)
+    // where one cut carries straight on into the next, the video is already there
+    const carriesOn = this.playing && this.loaded === cut.file && cuts[from.index].end === cut.start && !this.video?.ended
+    if (carriesOn) this.emit()
+    else this.show()
+  }
+
+  /** While playing: note where the video is, and move on at the end of the cut. */
+  private check() {
+    const { video, place, project } = this
+    if (!video || !place || !project || this.loaded !== place.file || video.seeking) return
+    if (!this.playing) return this.emit()
+    const left = Math.min(project.cuts[place.index]?.end ?? Infinity, video.duration || Infinity) - LEAD - video.currentTime
+    clearTimeout(this.nearEnd)
+    if (left <= 0) return this.next()
+    place.time = video.currentTime // only ever a time inside the cut
+    // frames come too far apart to stop at the right one: the last stretch is timed
+    if (left < 0.1) this.nearEnd = setTimeout(() => this.check(), left * 1000)
+    this.emit()
+  }
+
+  private measured() {
+    const { video, loaded, project } = this
+    if (!video || !loaded || !project) return
+    if (Number.isFinite(video.duration) && project.durations[loaded] === undefined) project.found(loaded, video.duration)
+    if (this.place && this.place.time >= video.duration - LEAD) this.next() // the cut starts past the clip's end
+  }
+
+  private broken() {
+    const file = this.loaded
+    if (!file) return
+    this.project?.failed(file)
+    this.missing.add(file)
+    this.urls.delete(file)
+    this.loaded = null
+    this.skip()
+  }
+
+  /** The cuts changed: find the footage that was on screen again, or stop next to where it was. */
+  private follow() {
+    const cuts = this.project!.cuts
+    const was = this.place
+    if (cuts.length === 0) {
+      this.place = null
+      this.stop()
+      this.unload()
+      return this.emit()
+    }
+    if (!was) {
+      this.place = placeAt(cuts, 0)
+      return this.show()
+    }
+    const holding = cuts
+      .map((cut, index) => ({ cut, index }))
+      .filter(({ cut }) => cut.file === was.file && was.time >= cut.start - 0.001 && was.time < (cut.end ?? Infinity))
+    // the same cut if it still holds it, else the copy nearest to where it was (the same footage can be there twice)
+    const distance = ({ cut, index }: (typeof holding)[number]) => (cut.id === was.id ? -1 : Math.abs(index - was.index))
+    const found = holding.sort((a, b) => distance(a) - distance(b))[0]
+    if (found) {
+      this.place = placeAt(cuts, found.index, was.time)
+      return this.emit()
+    }
+    this.stop()
+    this.place = placeAt(cuts, Math.min(was.index, cuts.length - 1))
+    this.show()
+  }
+}
+
+/**
+ * The player of the edit. Put videoRef on a <video>. Like a Vue composable that wraps a plain class: React only
+ * hears about playing/paused, so nothing re-renders while it plays; follow the position with onTick.
+ */
+export function useCutPlayer(cuts: Cut[]) {
+  const { state, dispatch, store } = useProject()
+  const [playing, setPlaying] = useState(false)
+  const [skipped, setSkipped] = useState<string[]>([])
+  // A ref that is also state: the effect below runs again when the <video> appears or goes.
+  const [video, videoRef] = useState<HTMLVideoElement | null>(null)
+  const [player] = useState(() => new CutPlayer(setPlaying, setSkipped))
+  const { durations, unplayable, clips } = state
+
+  useLayoutEffect(() => {
+    player.update({
+      cuts, durations, unplayable, clips, store,
+      found: (file, duration) => dispatch({ type: 'durationFound', file, duration }),
+      failed: (file) => dispatch({ type: 'previewFailed', file }),
+    })
+  }, [player, cuts, durations, unplayable, clips, store, dispatch])
+  useEffect(() => (video ? player.attach(video) : undefined), [player, video])
+  useEffect(() => () => player.dispose(), [player])
+
+  return { videoRef, playing, skipped, toggle: player.toggle, seek: player.seek, onTick: player.onTick }
+}
+
+export type CutPlayerApi = ReturnType<typeof useCutPlayer>

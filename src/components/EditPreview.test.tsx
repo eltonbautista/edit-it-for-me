@@ -1,0 +1,96 @@
+import { act, fireEvent, screen } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import type { CutPlayerApi } from '../hooks/useCutPlayer'
+import { DEFAULT_SETTINGS } from '../core/types'
+import type { ReelSettings, Transcript } from '../core/types'
+import { loadedState, renderWithProject } from '../test/renderWithProject'
+import { EditPreview } from './EditPreview'
+
+const transcript: Transcript = {
+  version: 1, clip: 'a.mp4', size: 1, language: 'en', peaks: [],
+  words: ['We', 'slip', 'into', 'the', 'dark', 'tunnel.'].map((text, i) => ({ text, start: i * 0.3, end: i * 0.3 + 0.25, speaker: null })),
+}
+
+function show(settings: Partial<ReelSettings> = {}, cuts = 'a.mp4 0 4\n', skipped: string[] = []) {
+  const listeners = new Set<(at: number) => void>()
+  const player: CutPlayerApi = {
+    videoRef: () => {}, playing: false, skipped, toggle: vi.fn(), seek: vi.fn(),
+    onTick: (listener) => {
+      listeners.add(listener)
+      listener(0)
+      return () => void listeners.delete(listener)
+    },
+  }
+  const state = loadedState(cuts, { transcripts: { 'a.mp4': transcript }, settings: { ...DEFAULT_SETTINGS, ...settings } })
+  const result = renderWithProject(
+    <>
+      <textarea aria-label="Plan" />
+      <button type="button">Other</button>
+      <input type="checkbox" aria-label="Tick" />
+      <EditPreview player={player} />
+    </>,
+    state,
+  )
+  return { ...result, player, tick: (at: number) => act(() => listeners.forEach((listener) => listener(at))) }
+}
+const caption = (container: HTMLElement) => container.querySelector('.caption')
+const lines = (container: HTMLElement) => [...container.querySelectorAll('.caption__text > div')].map((line) => line.textContent)
+
+describe('EditPreview', () => {
+  it('plays and pauses with Space, without pressing the focused button or scrolling', async () => {
+    const { player } = show()
+    const button = screen.getByRole('button', { name: 'Other' })
+    const click = vi.fn()
+    button.addEventListener('click', click)
+    button.focus()
+    await userEvent.keyboard(' ')
+    expect(player.toggle).toHaveBeenCalledTimes(1)
+    expect(click).not.toHaveBeenCalled()
+    expect(fireEvent.keyDown(document.body, { key: ' ' })).toBe(false) // false: the default was prevented
+  })
+
+  it('leaves Space to text fields and checkboxes', async () => {
+    const { player } = show()
+    await userEvent.type(screen.getByRole('textbox', { name: 'Plan' }), 'a b')
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Tick' }))
+    await userEvent.keyboard(' ')
+    expect(screen.getByRole('textbox', { name: 'Plan' })).toHaveValue('a b')
+    expect(player.toggle).not.toHaveBeenCalled()
+  })
+
+  it('leaves Space to the buttons while there is nothing to play', () => {
+    const { player } = show({}, '')
+    expect(fireEvent.keyDown(screen.getByRole('button', { name: 'Other' }), { key: ' ' })).toBe(true)
+    expect(player.toggle).not.toHaveBeenCalled()
+  })
+
+  it('names only skipped clips that are still in the edit', () => {
+    show({}, 'a.mp4 0 4\n', ['gone.mp4', 'a.mp4'])
+    expect(screen.getByRole('status')).toHaveTextContent(/: a\.mp4$/)
+  })
+
+  it('shows the caption for the moment, and none when captions are off', () => {
+    const { container, tick } = show({ captions: true })
+    expect(lines(container)).toEqual(['We slip into', 'the dark tunnel.'])
+    tick(3)
+    expect(caption(container)).toBeNull()
+    expect(caption(show({ captions: false }).container)).toBeNull()
+  })
+
+  it('colours the word being said in the highlight style', () => {
+    const { container, tick } = show({ captions: true, captionStyle: 'highlight', captionColor: '#00ff00' })
+    tick(0.65)
+    const lit = [...caption(container)!.querySelectorAll('span[style*="color"]')]
+    expect(lit.map((span) => span.textContent!.trim())).toEqual(['into'])
+  })
+
+  it('shapes the frame as the reel', () => {
+    const { container } = show({ aspect: '16:9' })
+    expect(container.querySelector<HTMLElement>('.prev__frame')!.style.aspectRatio).toBe('16 / 9')
+  })
+
+  it('has no total to scrub until every clip is measured', () => {
+    show({}, 'a.mp4 0 end\n')
+    expect(screen.getByRole('slider', { name: 'Position in the edit' })).toBeDisabled()
+  })
+})

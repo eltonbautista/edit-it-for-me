@@ -323,6 +323,12 @@ export function runStoreContract(make: MakeHarness): void {
         expect(await store.getClipUrl('missing.mp4')).toBeNull()
       })
 
+      it('gives an object URL for a clip in a subfolder', async () => {
+        const { store } = await make({ 'b-roll/c.mp4': 'video' })
+        expect(await store.getClipUrl('b-roll/c.mp4')).toMatch(/^blob:/)
+        expect(await store.getClipUrl('other/c.mp4')).toBeNull()
+      })
+
       it('has no render URL until reel.mp4 exists', async () => {
         expect(await (await make({})).store.getRenderUrl()).toBeNull()
         const { store } = await make({ 'reel.mp4': 'render' })

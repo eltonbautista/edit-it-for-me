@@ -19,6 +19,7 @@ so `assets/script/settings.py` and `ReelSettings` in `src/core/types.ts` must ke
 - `npm run dev` start the app (use a Chromium browser)
 - `npm test` run Vitest once (`npx vitest run path/to/file.test.ts` for one file)
 - `npm run build` typecheck (`tsc -b`) and build
+- `npm run e2e` build the app and check it in installed Google Chrome: script, delete, undo, playback (needs ffmpeg)
 - `.venv/bin/python -m pytest assets/script/tests -v` test the scripts (one-time: `python3 -m venv .venv && .venv/bin/pip install -r assets/script/requirements.txt`)
 - `python3 assets/script/reel.py FOLDER [--watch]` make the reel: suggest cuts if none, beat sync, reframe, render, captions, narration, mix
 

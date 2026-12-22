@@ -121,6 +121,23 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 .prev__phone { border-radius: 14px; background: #111; display: grid; place-items: center; height: 300px; overflow: hidden; }
 .prev__phone video { max-width: 100%; max-height: 100%; }
 .prev__points { font: 12px var(--font-ui); color: var(--t2); font-variant-numeric: tabular-nums; }
+.prev__frame { position: relative; margin: 0 auto; overflow: hidden; border-radius: 14px; background: #111; container-type: size; }
+.prev__frame video { width: 100%; height: 100%; display: block; }
+.prev__transport { display: flex; align-items: center; gap: 8px; }
+.prev__transport input { flex: 1; min-width: 0; accent-color: var(--ac); }
+
+/* captions over the edit preview, to the measures of captions.py: sizes follow the frame's short side */
+.caption { position: absolute; left: 5%; right: 5%; padding: 0 0.32em; display: flex; justify-content: center; pointer-events: none;
+  font: bold calc(6.2cqmin * var(--shrink, 1)) / 1.25 Arial, Helvetica, sans-serif; color: #fff; text-align: center; white-space: nowrap;
+  -webkit-font-smoothing: antialiased; }
+.caption--top { top: calc(8% + 0.32em); }
+.caption--middle { top: 50%; transform: translateY(-50%); }
+.caption--bottom { bottom: calc(8% + 0.32em); }
+/* phone apps cover the edges of a tall video */
+.caption--tall.caption--top { top: calc(12% + 0.32em); }
+.caption--tall.caption--bottom { bottom: calc(20% + 0.32em); }
+.caption--outline .caption__text, .caption--highlight .caption__text { -webkit-text-stroke: 0.22em #000; paint-order: stroke fill; }
+.caption--box .caption__text { background: rgb(0 0 0 / 0.67); border-radius: 0.25em; padding: 0.125em 0.32em; }
 
 .media__grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .media__empty { margin: 0; font: 13px var(--font-ui); color: var(--t3); }
