@@ -168,6 +168,39 @@ def test_a_variable_frame_rate_clip_keeps_exact_length(tmp_path):
     assert_exact(picture, shots)
 
 
+def test_a_shot_that_starts_inside_a_long_frame_shows_that_frame(tmp_path):
+    """Frames that last two seconds, as screen recordings have: the one showing is the one that started earlier."""
+    for n, grey in enumerate((60, 120, 180)):
+        Image.new("L", (180, 320), grey).save(tmp_path / f"{n}.png")
+    (tmp_path / "l.txt").write_text("".join(f"file {n}.png\nduration 2\n" for n in range(3)))
+    ff("-f", "concat", "-i", str(tmp_path / "l.txt"), "-fps_mode", "vfr", "-c:v", "libx264", "-g", "100",
+       "-pix_fmt", "yuv420p", str(tmp_path / "vfr.mp4"))
+
+    # starts 1 s into the first picture, and 0.5 s into the second
+    picture = render_picture([Shot(tmp_path / "vfr.mp4", 30, 40), Shot(tmp_path / "vfr.mp4", 75, 20)], SMALL, "crop",
+                             tmp_path / "cache", say=lambda _: None)
+
+    levels = [int(np.median(frame)) for frame in grey_frames(picture, 180, 320)]
+    assert len(set(levels[:30])) == len(set(levels[30:40])) == 1 and len(set(levels[40:])) == 1
+    assert levels[0] < levels[30] == levels[40]
+
+
+@pytest.mark.parametrize("rate, name", [("30", "a.mp4"), ("30", "a.mkv"), ("30", "a.mts"), ("30000/1001", "a.mov"),
+                                        ("25", "a.mp4"), ("60", "a.mp4")])
+def test_a_shot_of_constant_rate_footage_is_that_part_of_the_whole_clip(tmp_path, rate, name):
+    """Wherever a shot starts, it shows what a render of the clip from its beginning shows at those frames."""
+    source = tmp_path / name
+    ff("-f", "lavfi", "-i", f"color=black:s=64x64:r={rate}:d=8", "-vf", "geq=lum='16+mod(N*7\\,200)':cb=128:cr=128",
+       "-c:v", "libx264", "-preset", "ultrafast", "-qp", "0", "-g", "60", "-bf", "2", "-pix_fmt", "yuv420p", str(source))
+    small = Format(64, 64, 30)
+    whole = shades(render_picture([Shot(source, 0, 200)], small, "crop", tmp_path / "one", say=lambda _: None))
+    shots = [Shot(source, start, 3) for start in (1, 2, 29, 30, 31, 61, 119, 137, 190)]
+
+    parts = shades(render_picture(shots, small, "crop", tmp_path / "cache", say=lambda _: None))
+
+    assert parts == [whole[shot.start + n] for shot in shots for n in range(3)]
+
+
 def test_a_name_with_spaces_apostrophe_hash_and_accent_renders(tmp_path):
     folder = tmp_path / "Elton's #1 café?"
     folder.mkdir()

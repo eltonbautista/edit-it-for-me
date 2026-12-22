@@ -25,7 +25,7 @@ import media
 import reel_maker
 
 CACHE = ".reel-cache"   # in the project folder; safe to delete
-VERSION = 4   # raise when the way a shot is encoded changes, so cached shots are made again
+VERSION = 5   # raise when the way a shot is encoded changes, so cached shots are made again
 HDR_FILTERS = ["zscale=t=linear:npl=100", "format=gbrpf32le", "zscale=p=bt709", "tonemap=hable:desat=0",
                "zscale=t=bt709:m=bt709:r=tv", "format=yuv420p"]   # as in reel_maker.build_filters
 # the reel is bt709: a picture that says it uses one of these other colour matrices has its samples converted
@@ -253,12 +253,18 @@ def _source(src: Path) -> _Source:
                    not yuv or stream.get("color_space") in OTHER_MATRICES)
 
 
+def _seeking(src: Path, options: Sequence[str], seek: float) -> List[str]:
+    """
+    ffmpeg's input for a video from `seek` seconds. -noaccurate_seek keeps the frames before that, timed as negative,
+    so the fps filter knows which frame is showing at the seek point even when that frame started long before.
+    """
+    return [*options, "-noaccurate_seek", "-ss", f"{seek:.6f}", "-i", str(src)]
+
+
 def _video_insert(n: int, insert: Insert, source: _Source, fmt: Format, fit: str,
                   tonemap: bool) -> Tuple[List[str], str, Tuple[int, int]]:
     """
-    (ffmpeg input, filters that end in [i<n>], where to lay it) for a B-roll video as input number `n`. The seek may
-    land early (-noaccurate_seek keeps the frames before it, timed as negative), so the fps filter knows which frame
-    is showing at the seek point even when that frame started long before.
+    (ffmpeg input, filters that end in [i<n>], where to lay it) for a B-roll video as input number `n`.
     """
     # past the end the last frame is held: there is no need to seek or count beyond a little past it
     end = round_half_up(source.last * fmt.fps)
@@ -280,8 +286,7 @@ def _video_insert(n: int, insert: Insert, source: _Source, fmt: Format, fit: str
         x, y = 0, 0
         chain.append(_fitted(fmt, fit))
     chain += ["setsar=1,format=yuv420p,setparams=colorspace=bt709", f"setpts=PTS+{insert.start}[i{n}]"]
-    inputs = [*options, "-noaccurate_seek", "-ss", f"{seek:.6f}", "-format_whitelist", media.FORMATS,
-              "-i", str(insert.src)]
+    inputs = _seeking(insert.src, [*options, "-format_whitelist", media.FORMATS], seek)
     return inputs, f"[{n}:v:0]" + ",".join(chain), (x, y)
 
 
@@ -427,7 +432,7 @@ def _encode(shot: Shot, fmt: Format, fit: str, seek_at: int, last: float, filter
                       f"[v{n - 1}][o{n}]overlay={track.x}:{track.y},format=yuv420p[v{n}]")
         with replacing(output) as part:
             progress = encoders.run(["ffmpeg", "-y", "-v", "error", "-progress", "pipe:1",
-                                     *options, "-ss", f"{seek:.6f}", "-i", str(shot.src), *inputs,
+                                     *_seeking(shot.src, options, seek), *inputs,
                                      "-filter_complex", graph, "-map", f"[v{len(under) + len(tracks)}]", "-an",
                                      "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
                                      "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
