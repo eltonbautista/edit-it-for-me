@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
 from reel_maker import HDR_TRANSFERS, VIDEO_EXTS, run
+from render import replacing
 
 SUMMARY_VERSION = 1
 CACHE_NAME = ".summary-cache.json"
@@ -140,7 +141,8 @@ def load_cache(folder: Path) -> dict:
 
 
 def save_cache(folder: Path, cache: dict) -> None:
-    (folder / CACHE_NAME).write_text(json.dumps(cache), encoding="utf-8")
+    with replacing(folder / CACHE_NAME) as part:
+        part.write_text(json.dumps(cache), encoding="utf-8")
 
 
 def run_summary(folder: Path, scene_threshold: float, transcribe: Optional[Transcriber]) -> List[dict]:
@@ -167,10 +169,10 @@ def run_summary(folder: Path, scene_threshold: float, transcribe: Optional[Trans
         print(f"[{i}/{len(paths)}] {path.name}")
 
     save_cache(folder, fresh)
-    (folder / "summary.json").write_text(
-        json.dumps({"version": SUMMARY_VERSION, "clips": clips}, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8")
-    (folder / "summary.txt").write_text(format_summary_txt(clips) + "\n", encoding="utf-8")
+    summary = json.dumps({"version": SUMMARY_VERSION, "clips": clips}, indent=2, ensure_ascii=False)
+    for name, text in (("summary.json", summary), ("summary.txt", format_summary_txt(clips))):
+        with replacing(folder / name) as part:
+            part.write_text(text + "\n", encoding="utf-8")
     return clips
 
 

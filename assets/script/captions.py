@@ -301,7 +301,10 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     size = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
                            "-of", "csv=p=0", str(args.video)], check=True, capture_output=True, text=True).stdout.strip()
     pw, ph = (int(v) for v in size.split(","))
-    captions = caption_video(args.video, out, (pw, ph), make_transcriber(args.model, args.language))
+    from render import replacing   # here, so the Whisper child process loads no more than it needs
+
+    with replacing(out) as part:
+        captions = caption_video(args.video, part, (pw, ph), make_transcriber(args.model, args.language))
     print(f"{len(captions)} caption(s) -> {out}" if captions else f"No believable speech found: copied to {out} unchanged")
 
 

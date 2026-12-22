@@ -267,7 +267,7 @@ The app and `reel.py` work with these files:
 | `style.json`, `style.txt`, `style-sheet.jpg` | `reel.py` (`style.py`) | The breakdown of your reference video |
 | `summary.txt`, `summary.json` | `summarize.py` | What's in each clip |
 | `reel.mp4` | `reel.py` | The latest render |
-| `transcripts/<clip>.json` | `reel.py`, once per clip | Each word and when it is said, for the script and the waveform. A clip in `sub/` has its file in `transcripts/sub/`. Your corrections are kept; it is only made again if the clip's size changes. |
+| `transcripts/<clip>.json` | `reel.py`, once per clip | Each word and when it is said, for the script and the waveform. A clip in `sub/` has its file in `transcripts/sub/`. Your corrections are kept; it is only made again if the clip's size changes, or if it has no words and you then set another language. |
 | `status.json` | `reel.py` | What the render is doing now, or why it failed; shown in the app |
 | `.reel-cache/` | `reel.py` | Encoded shots, decoded sound and face positions, so a re-render only does what changed. Safe to delete. |
 | `.analysis-cache.json`, `.summary-cache.json` | the scripts | Hidden caches so a second run is fast |

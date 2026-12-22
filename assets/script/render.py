@@ -76,13 +76,16 @@ def cache_name(prefix: str, src: Path, *made_with: object) -> str:
 
 @contextmanager
 def replacing(path: Path) -> Iterator[Path]:
-    """A temporary name to write to, moved to `path` only if the writing succeeds: no half-written files."""
+    """
+    A temporary name to write to, moved to `path` only if the writing succeeds: no half-written files. Every file
+    written into a project goes through this, because a link at either name is replaced, never written through.
+    """
     part = path.with_name(f"{path.stem}.part{path.suffix}")
+    part.unlink(missing_ok=True)
     try:
         yield part
     except BaseException:   # Ctrl+C included
-        if part.exists():
-            part.unlink()
+        part.unlink(missing_ok=True)
         raise
     os.replace(part, path)
 
@@ -174,7 +177,8 @@ def render_picture(shots: Sequence[Shot], fmt: Format, fit: str, cache: Path,
             say(f"[{done}/{len(running)}] encoded {running[future].src.name}")
 
     listing = cache / "shots.txt"
-    listing.write_text("".join(f"file {_quoted(path.resolve())}\n" for path in files), encoding="utf-8")
+    with replacing(listing) as part:
+        part.write_text("".join(f"file {_quoted(path.resolve())}\n" for path in files), encoding="utf-8")
     picture = cache / "picture.mp4"
     with replacing(picture) as part:
         reel_maker.run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(part)])

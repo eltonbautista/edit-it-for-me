@@ -97,7 +97,7 @@ gaps, in half the time. So `reel.py` gets its own renderer:
 - Whisper may drop an "um" in real speech. A prompt with fillers in it encourages it to keep them. One it still drops
   can't be found by the clean-up, and the README says so.
 - Transcripts are made once per clip. After that the file belongs to the app; the scripts only replace it if the clip's
-  size changes.
+  size changes, or if it has no words and another `language` is then set.
 
 ### Files in the project folder (new)
 

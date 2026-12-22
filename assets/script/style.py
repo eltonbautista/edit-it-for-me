@@ -27,6 +27,8 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
+from render import replacing
+
 STYLE_JSON = "style.json"
 STYLE_TXT = "style.txt"
 SHEET = "style-sheet.jpg"
@@ -189,7 +191,8 @@ def contact_sheet(path: Path, dst: Path, width: int, height: int, duration: floa
     sheet = Image.new("RGB", (cols * tw, rows * th), (20, 20, 20))
     for i, frame in enumerate(frames):
         sheet.paste(Image.fromarray(frame), ((i % cols) * tw, (i // cols) * th))
-    sheet.save(dst, "JPEG", quality=70)
+    with replacing(dst) as part:
+        sheet.save(part, "JPEG", quality=70)
     return True
 
 
@@ -292,11 +295,13 @@ def read(folder: Path) -> Optional[Dict[str, Any]]:
 
 
 def _write(folder: Path, profile: Dict[str, Any], signed: str) -> None:
-    (folder / STYLE_JSON).write_text(json.dumps({**profile, "signature": signed}, indent=1), encoding="utf-8")
+    with replacing(folder / STYLE_JSON) as part:
+        part.write_text(json.dumps({**profile, "signature": signed}, indent=1), encoding="utf-8")
     if "error" in profile:
         (folder / STYLE_TXT).unlink(missing_ok=True)
     else:
-        (folder / STYLE_TXT).write_text(describe(profile), encoding="utf-8")
+        with replacing(folder / STYLE_TXT) as part:
+            part.write_text(describe(profile), encoding="utf-8")
 
 
 def ensure(folder: Path, source: str, say: Callable[[str], None] = print,

@@ -118,6 +118,29 @@ def test_a_changed_clip_is_transcribed_again(tmp_path):
     assert transcribe.load(tmp_path, "a.mp4")["words"][0]["text"] == "new"
 
 
+def test_an_empty_transcript_is_made_again_when_the_language_is_set(tmp_path):
+    clip = make_clip(tmp_path / "a.mp4")
+    transcribe.ensure(tmp_path, [clip], None, heard(), quiet)                       # Whisper was unsure: no words
+    got = transcribe.ensure(tmp_path, [clip], "fr", heard((0.0, 0.5, "Bonjour")), quiet)["a.mp4"]
+    assert got["words"][0]["text"] == "Bonjour" and got["language"] == "fr"
+
+
+def test_a_transcript_with_words_is_kept_when_the_language_changes(tmp_path):
+    clip = make_clip(tmp_path / "a.mp4")
+    transcribe.ensure(tmp_path, [clip], None, heard((0.0, 0.5, "Hello")), quiet)
+    listen = heard((0.0, 0.5, "Bonjour"))
+    got = transcribe.ensure(tmp_path, [clip], "fr", listen, quiet)["a.mp4"]
+    assert got["words"][0]["text"] == "Hello" and listen.calls == []
+
+
+def test_a_clip_with_no_speech_is_not_transcribed_on_every_run(tmp_path):
+    clip = make_clip(tmp_path / "a.mp4")
+    listen = heard()
+    for language in (None, None, "fr", "fr", "fr"):
+        transcribe.ensure(tmp_path, [clip], language, listen, quiet)
+    assert len(listen.calls) == 2                                                    # once, and once for the new language
+
+
 @pytest.mark.parametrize("sound", ["sine=frequency=300:duration=2", ""])
 def test_a_clip_without_speech_gets_an_empty_word_list(tmp_path, sound):
     clip = make_clip(tmp_path / "a.mp4", sound)
@@ -161,7 +184,7 @@ def test_a_transcripts_folder_that_leads_elsewhere_is_refused(tmp_path):
     elsewhere.mkdir()
     clip = make_clip(folder / "a.mp4")
     (folder / "transcripts").symlink_to(elsewhere)
-    with pytest.raises(SystemExit, match="outside the project folder"):
+    with pytest.raises(SystemExit, match="transcripts in the project folder is a link"):
         transcribe.ensure(folder, [clip], None, heard(), quiet)
     assert list(elsewhere.iterdir()) == []
 

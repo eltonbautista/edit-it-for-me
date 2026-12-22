@@ -97,6 +97,20 @@ def inside(folder: Path, name: str, where: str) -> Path:
     return path
 
 
+def own_folder(folder: Path, name: str) -> Path:
+    """
+    A folder the scripts write and delete files in, such as ".reel-cache". Stops if it, or a folder on the way to
+    it, is a link: the files at the other end could be anyone's.
+    """
+    path = folder
+    for part in Path(name).parts:
+        path = path / part
+        if path.is_symlink():
+            raise SystemExit(f"{path.relative_to(folder).as_posix()} in the project folder is a link. "
+                             "Remove the link: files are written and deleted in that folder.")
+    return path
+
+
 def load(folder: Path, overrides: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """The folder's settings (defaults when there is no file), then any command-line overrides on top."""
     path = folder / SETTINGS_FILE

@@ -24,6 +24,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import junk as junk_mod  # noqa: E402
 import summarize  # noqa: E402
 from reel_maker import VIDEO_EXTS, Segment, probe, speech_ranges  # noqa: E402
+from render import replacing  # noqa: E402
 
 CACHE_NAME = ".analysis-cache.json"
 CACHE_VERSION = 1
@@ -231,7 +232,8 @@ def analyze_folder(folder: Path, say=print, exclude: Sequence[str] = ()) -> List
         entry = dict(entry)
         entry["speech"] = [tuple(r) for r in entry["speech"]]
         out.append(Analysis(**entry))
-    (folder / CACHE_NAME).write_text(json.dumps({"version": CACHE_VERSION, "clips": fresh}), encoding="utf-8")
+    with replacing(folder / CACHE_NAME) as part:
+        part.write_text(json.dumps({"version": CACHE_VERSION, "clips": fresh}), encoding="utf-8")
     return out
 
 
@@ -260,7 +262,8 @@ def main(argv: Optional[List[str]] = None) -> None:
     out = args.folder / "cuts.txt"
     if out.exists() and not args.force:
         sys.exit(f"{out} already exists: nothing written (use --force to replace it)")
-    out.write_text(text, encoding="utf-8")
+    with replacing(out) as part:
+        part.write_text(text, encoding="utf-8")
     total = sum(p.end - p.start for p in result.picks)
     print(f"Wrote {out}: {len(result.picks)} cuts, {total:.0f} s")
 

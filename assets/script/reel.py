@@ -73,9 +73,10 @@ def _trimmed(shots: Sequence, frames: int) -> List:
 
 def _replace_text(path: Path, text: str) -> None:
     """Writes a file the app reads, so that it never sees half of one."""
-    part = path.with_name(f"{path.stem}.part{path.suffix}")
-    part.write_text(text, encoding="utf-8")
-    os.replace(part, path)
+    from render import replacing   # here, so that reel.py can re-run under .venv before importing anything
+
+    with replacing(path) as part:
+        part.write_text(text, encoding="utf-8")
 
 
 @contextmanager
@@ -179,6 +180,8 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
     style, render, soundtrack, transcribe = m["style"], m["render"], m["soundtrack"], m["transcribe"]
     settings, suggest, reel_maker, summarize = m["settings"], m["suggest"], m["reel_maker"], m["summarize"]
     started = time.time()
+    for name in (render.CACHE, WORK, transcribe.FOLDER):
+        settings.own_folder(folder, name)
 
     s = settings.load(folder, overrides)
     fmt = render.output_format(s["aspect"], s["resolution"], s["fps"])

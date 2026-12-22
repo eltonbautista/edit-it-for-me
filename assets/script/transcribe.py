@@ -3,7 +3,7 @@ transcribe.py - when each word is said, for every clip in the edit.
 
 transcripts/<clip name>.json holds the words of one clip, timed from the clip's start, and its loudness for the
 waveform. It is made once: after that it belongs to the app, which keeps the user's corrections in it, so it is only
-made again when the clip's size changes. A clip in a subfolder has its transcript in the same subfolder of
+made again when the clip's size changes, or when it has no words and another language has been chosen. A clip in a subfolder has its transcript in the same subfolder of
 transcripts/, so two clips with the same file name stay apart.
 """
 import json
@@ -73,7 +73,9 @@ def _clip_name(folder: Path, clip: Path) -> str:
 
 
 def _path(folder: Path, name: str) -> Path:
-    return settings.inside(folder, f"{FOLDER}/{name}.json", f"the transcript of {name}")
+    file = f"{FOLDER}/{name}.json"
+    settings.own_folder(folder, Path(file).parent.as_posix())
+    return settings.inside(folder, file, f"the transcript of {name}")
 
 
 def _read(path: Path) -> Optional[dict]:
@@ -136,8 +138,8 @@ def _transcribe(folder: Path, clip: Path, name: str, language: Optional[str], tr
 def ensure(folder: Path, clips: Sequence[Path], language: Optional[str], transcriber: captions.Transcriber,
            say: Callable[[str], None]) -> Dict[str, dict]:
     """
-    The transcripts of `clips` by clip name, making the ones that are missing or were made from a clip of another
-    size. A clip Whisper fails on is said and left out. Stops, rather than overwrite it, on a transcript it can't
+    The transcripts of `clips` by clip name, making the ones that are missing, were made from a clip of another
+    size, or are empty and were made with another language than the one now chosen. A clip Whisper fails on is said and left out. Stops, rather than overwrite it, on a transcript it can't
     read: it may hold the user's corrections.
     """
     out: Dict[str, dict] = {}
@@ -149,7 +151,9 @@ def ensure(folder: Path, clips: Sequence[Path], language: Optional[str], transcr
         if path.exists() and data is None:
             raise SystemExit(f"{FOLDER}/{name}.json can't be read, so it has been left alone. Put it right, "
                              "or delete it to transcribe the clip again.")
-        if data and data["size"] == clip.stat().st_size:
+        # no words and another language now chosen: Whisper may only have been unsure which one it was hearing
+        retry = data and not data["words"] and language and data.get("language") != language
+        if data and data["size"] == clip.stat().st_size and not retry:
             out[name] = data
         else:
             missing[name] = (clip, path)

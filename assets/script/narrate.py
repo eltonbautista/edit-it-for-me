@@ -24,6 +24,7 @@ from typing import List, Optional, Sequence, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from reel_maker import load_segments  # noqa: E402  (reused so cuts.txt is read exactly as the render read it)
+from render import replacing  # noqa: E402
 
 SILENT = "-"
 MAX_RATE = 260  # words per minute; faster than this stops sounding like speech
@@ -159,7 +160,8 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
             spoken = speak_to_fit(n, text, room, dst, args.voice, args.rate)
             print(f"line {n} at {start:5.2f}s ({spoken:.1f}s of {room:.1f}s): {text}")
             voices.append((dst, start))
-        mix(video, voices, output, args.duck)
+        with replacing(output) as part:
+            mix(video, voices, part, args.duck)
     print(f"Done: {output}")
 
 
