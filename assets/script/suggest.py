@@ -13,6 +13,7 @@ Usage:
 """
 import argparse
 import json
+import os
 import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -24,6 +25,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import junk as junk_mod  # noqa: E402
 import layers  # noqa: E402
 import media  # noqa: E402
+import settings  # noqa: E402
 import summarize  # noqa: E402
 from reel_maker import VIDEO_EXTS, Segment, probe, speech_ranges  # noqa: E402
 from render import replacing  # noqa: E402
@@ -255,7 +257,8 @@ def main(argv: Optional[List[str]] = None) -> None:
     if not args.folder.is_dir():
         sys.exit(f"{args.folder} is not a folder")
     broll = layers.media_names(layers.load(args.folder))   # laid over the reel, so never a cut of it
-    result = suggest_folder(args.folder, args.target, exclude=broll)
+    others = [os.path.normpath(a["file"]) for a in settings.load(args.folder)["angles"][1:]]   # the same talk again
+    result = suggest_folder(args.folder, args.target, exclude=broll + others)
     if not result.picks:
         sys.exit("Nothing to suggest: every part of every clip was flagged. Lower the bar or pick cuts by hand.")
     text = format_cuts(result)

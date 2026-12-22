@@ -81,6 +81,20 @@ export interface ReelSettings {
   language: string | null
   /** How many people speak; null works it out, 1 turns speaker detection off. Used when a clip is first transcribed. */
   speakers: number | null
+  /**
+   * Cameras on one conversation, at most four. The first is the main one: cuts.txt cuts it, and its sound and
+   * transcript are used. Fewer than two means just the clips themselves.
+   */
+  angles: CameraAngle[]
+  /** How the cameras share the frame: the one of whoever talks, both, a small second one, or a mix ("auto"). */
+  angleLayout: 'auto' | 'speaker' | 'split' | 'corner'
+}
+
+export interface CameraAngle {
+  /** A video in the project folder. */
+  file: string
+  /** Who this camera shows, by their name in the main one's transcript. */
+  speaker: string | null
 }
 
 /** The defaults reel.py uses for any option not in reel.settings.json. Keep in step with assets/script/settings.py. */
@@ -114,6 +128,8 @@ export const DEFAULT_SETTINGS: ReelSettings = {
   firstCut: 'everything',
   language: null,
   speakers: null,
+  angles: [],
+  angleLayout: 'auto',
 }
 
 /** status.json, written by reel.py: what the render is doing now. */

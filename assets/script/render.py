@@ -44,10 +44,19 @@ class Format:
 
 
 @dataclass(frozen=True)
+class Panel:
+    """Part of the frame that shows another footage, or the shot's own, while a shot plays (angles.py)."""
+    src: Path
+    start: int    # in output frames of this clip's own clock
+    rect: Tuple[float, float, float, float]   # x, y, width, height as shares of the frame; one small both ways: a corner
+
+
+@dataclass(frozen=True)
 class Shot:
     src: Path
     start: int    # in output frames of the clip's own clock
     frames: int
+    panels: Tuple[Panel, ...] = ()   # what is on screen instead of the clip, when not the clip itself
 
 
 @dataclass(frozen=True)
@@ -105,6 +114,17 @@ def corner_box(fmt: Format, width: float, height: float,
         if bottom > top and bottom - h < end:
             bottom = top - gap
     return (fmt.width - margin - w) // 2 * 2, max(margin, bottom - h) // 2 * 2, w, h
+
+
+def panel_box(fmt: Format, rect: Tuple[float, float, float, float],
+              avoid: Sequence[Tuple[int, int]] = ()) -> Tuple[int, int, int, int]:
+    """(x, y, width, height) of a panel. A corner one is placed and kept clear of text like corner B-roll."""
+    x, y, across, down = rect
+    if across < 1 and down < 1 and x and y:
+        return corner_box(fmt, fmt.width, fmt.height, avoid)
+    left, top = round_half_up(x * fmt.width / 2) * 2, round_half_up(y * fmt.height / 2) * 2
+    return (left, top, round_half_up((x + across) * fmt.width / 2) * 2 - left,
+            round_half_up((y + down) * fmt.height / 2) * 2 - top)
 
 
 def follows(before: Shot, after: Shot) -> bool:
@@ -219,9 +239,9 @@ def _fitted(fmt: Format, fit: str) -> str:
     return f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}"
 
 
-def _filters(shot: Shot, fmt: Format, fit: str, crop: str, tonemap: bool, convert: bool, skip: int) -> str:
+def _filters(frames: int, fmt: Format, fit: str, crop: str, tonemap: bool, convert: bool, skip: int) -> str:
     chain = [f"fps={fmt.fps}:start_time=0", "tpad=stop_mode=clone:stop=-1",   # hold the last frame for as long as the shot needs
-             f"trim=start_frame={skip}:end_frame={skip + shot.frames}", "setpts=PTS-STARTPTS"]
+             f"trim=start_frame={skip}:end_frame={skip + frames}", "setpts=PTS-STARTPTS"]
     if tonemap:
         chain += HDR_FILTERS   # comes out as bt709
     elif convert:
@@ -249,7 +269,7 @@ def _source(src: Path) -> _Source:
     width, height = display_size(square)
     # RGB and palette pictures say "gbr" or nothing, and would be turned into bt601 numbers without being told
     yuv = stream.get("pix_fmt", "").startswith(("yuv", "nv", "p0", "gray"))
-    return _Source(width, height, _last_frame_time(src), stream.get("color_transfer") in reel_maker.HDR_TRANSFERS,
+    return _Source(width, height, last_frame_time(src), stream.get("color_transfer") in reel_maker.HDR_TRANSFERS,
                    not yuv or stream.get("color_space") in OTHER_MATRICES)
 
 
@@ -312,7 +332,7 @@ def _quoted(path: Path) -> str:
     return "'" + str(path).replace("'", "'\\''") + "'"
 
 
-def _last_frame_time(src: Path) -> float:
+def last_frame_time(src: Path) -> float:
     """
     When the clip's last picture frame starts, in seconds from the start of the file. Its sound can run much longer,
     and not every container records how long the picture is, so this reads the frames' own times near the end.
@@ -392,21 +412,54 @@ class _Encoders:
                 process.kill()
 
 
-def _encode(shot: Shot, fmt: Format, fit: str, seek_at: int, last: float, filters: str,
+@dataclass(frozen=True)
+class _View:
+    """One footage on screen through a shot, and the part of the frame it fills."""
+    src: Path
+    seek_at: int
+    filters: str
+    box: Tuple[int, int, int, int]
+
+
+def _views(views: Sequence[_View], lasts: Mapping[Path, float], fmt: Format,
+           hidden: Sequence[Insert]) -> Tuple[List[str], str]:
+    """
+    (ffmpeg inputs, filter graph that ends in [v0]) for what a shot shows under everything else: its own picture, or
+    panels, the later ones over the first. A corner panel is not drawn while `hidden`, the corner B-roll, is up.
+    """
+    inputs: List[str] = []
+    chains = []
+    for n, view in enumerate(views):
+        # a shot that starts after the picture ends seeks to just before the last frame, which is then held
+        seek = max(0.0, min(view.seek_at / fmt.fps, lasts[view.src] - 0.001))
+        options, retime = from_zero(view.src, seek)
+        inputs += _seeking(view.src, options, seek)
+        # an untagged picture would have the images converted with the wrong colour matrix: the reel is written as
+        # bt709, so it is called that here (one with another matrix has been converted by now)
+        chains.append(f"[{n}:v:0]{retime}{view.filters},setparams=colorspace=bt709")
+    if len(views) == 1:
+        return inputs, f"{chains[0]}[v0]"
+    graph = ";".join(f"{chain}[p{n}]" for n, chain in enumerate(chains))
+    graph += f";[p0]pad={fmt.width}:{fmt.height}:0:0[c0]"
+    for n, view in enumerate(views[1:], 1):
+        x, y, width, height = view.box
+        off = ""
+        if hidden and width < fmt.width and height < fmt.height:
+            spans = "+".join(f"between(n,{i.start},{i.start + i.frames - 1})" for i in hidden)
+            off = f":enable='not({spans})'"
+        graph += f";[c{n - 1}][p{n}]overlay={x}:{y}{off},format=yuv420p[c{n}]"
+    return inputs, graph + f";[c{len(views) - 1}]null[v0]"
+
+
+def _encode(shot: Shot, fmt: Format, views: Sequence[_View], lasts: Mapping[Path, float], fit: str,
             under: Sequence[Tuple[Insert, Optional[_Source]]], tracks: Sequence[Track], tonemap: bool, output: Path,
             encoders: _Encoders) -> None:
     """`under` are the shot's B-roll, each with what is known of it (None: a still picture), lowest first."""
     fps = fmt.fps
-    # a shot that starts after the picture ends seeks to just before the last frame, which is then held
-    seek = max(0.0, min(seek_at / fps, last - 0.001))
-    inputs: List[str] = []
-    # an untagged picture would have the images converted with the wrong colour matrix: the reel is written as bt709,
-    # so it is called that here (one with another matrix has been converted by now)
-    options, retime = from_zero(shot.src, seek)
-    graph = f"[0:v:0]{retime}{filters},setparams=colorspace=bt709[v0]"
+    inputs, graph = _views(views, lasts, fmt, [insert for insert, _ in under if insert.placement == "corner"])
     temporary: List[Path] = []
     try:
-        for n, (insert, source) in enumerate(under, 1):
+        for n, (insert, source) in enumerate(under, len(views)):
             if source:
                 options_in, chain, (x, y) = _video_insert(n, insert, source, fmt, fit, tonemap)
             else:
@@ -420,8 +473,10 @@ def _encode(shot: Shot, fmt: Format, fit: str, seek_at: int, last: float, filter
                 chain = (f"[{n}:v]trim=end_frame={insert.frames},scale=out_color_matrix=bt709:out_range=tv,"
                          f"format=yuva420p,setpts=PTS+{insert.start}[i{n}]")
             inputs += options_in
-            graph += f";{chain};[v{n - 1}][i{n}]overlay={x}:{y}:eof_action=pass,format=yuv420p[v{n}]"
-        for n, track in enumerate(tracks, len(under) + 1):
+            layer = n - len(views) + 1
+            graph += f";{chain};[v{layer - 1}][i{n}]overlay={x}:{y}:eof_action=pass,format=yuv420p[v{layer}]"
+        for layer, track in enumerate(tracks, len(under) + 1):
+            n = layer + len(views) - 1
             listing, blank = (output.with_name(f"{output.stem}.{n}.{kind}") for kind in ("txt", "png"))
             temporary += [listing, blank]
             with Image.open(track.items[0][2]) as first, replacing(blank) as part:
@@ -429,10 +484,10 @@ def _encode(shot: Shot, fmt: Format, fit: str, seek_at: int, last: float, filter
             _image_list(track, shot.frames, fps, blank, listing)
             inputs += ["-f", "concat", "-safe", "0", "-i", str(listing)]
             graph += (f";[{n}:v]scale=out_color_matrix=bt709:out_range=tv,format=yuva420p[o{n}];"
-                      f"[v{n - 1}][o{n}]overlay={track.x}:{track.y},format=yuv420p[v{n}]")
+                      f"[v{layer - 1}][o{n}]overlay={track.x}:{track.y},format=yuv420p[v{layer}]")
         with replacing(output) as part:
             progress = encoders.run(["ffmpeg", "-y", "-v", "error", "-progress", "pipe:1",
-                                     *_seeking(shot.src, options, seek), *inputs,
+                                     *inputs,
                                      "-filter_complex", graph, "-map", f"[v{len(under) + len(tracks)}]", "-an",
                                      "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
                                      "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
@@ -446,17 +501,19 @@ def _encode(shot: Shot, fmt: Format, fit: str, seek_at: int, last: float, filter
 
 
 def render_picture(shots: Sequence[Shot], fmt: Format, fit: str, cache: Path,
-                   crops: Mapping[Shot, str] = {}, say: Callable[[str], None] = print,
-                   tracks: Sequence[Track] = (), inserts: Sequence[Insert] = ()) -> Path:
+                   crops: Mapping[object, str] = {}, say: Callable[[str], None] = print,
+                   tracks: Sequence[Track] = (), inserts: Sequence[Insert] = (),
+                   avoid: Sequence[Tuple[int, int]] = ()) -> Path:
     """
     The shots, in order, as one silent mp4 inside `cache`. `fit` is "crop" or "blur"; `crops` gives an ffmpeg crop
     to apply to a shot before it is fitted; `inserts` are B-roll laid over it, full ones under corner ones, and
-    `tracks` are drawn over those. Each shot gets only its own part of a track or an insert, so it is not encoded
-    again when they change elsewhere. Shots in the cache that this render does not use are deleted.
+    `tracks` are drawn over those. `crops` is keyed by the shot, or by (shot, panel number) for a shot with panels;
+    a corner panel keeps off the strips in `avoid`. Each shot gets only its own part of a track or an insert, so it
+    is not encoded again when they change elsewhere. Shots in the cache that this render does not use are deleted.
     """
     cache.mkdir(parents=True, exist_ok=True)
     can_tonemap = reel_maker.has_filter("zscale")
-    sources = {shot.src for shot in shots}
+    sources = {part.src for shot in shots for part in (shot.panels or (shot,))}
     hdr = {src for src in sources if reel_maker.probe(src).is_hdr}
     other = {src for src in sources
              if any(s.get("color_space") in OTHER_MATRICES for s in _probe(src, "stream=color_space")["streams"])}
@@ -469,8 +526,6 @@ def render_picture(shots: Sequence[Shot], fmt: Format, fit: str, cache: Path,
     missing = {}
     at = 0   # where the shot starts in the reel, in frames
     for shot in shots:
-        crop = crops.get(shot, "")
-        tonemap = can_tonemap and shot.src in hdr
         over = [part for part in (_slice(track, at, shot.frames) for track in tracks) if part.items]
         under = []   # the shot's part of each insert, timed from the start of the shot
         for insert in inserts:
@@ -483,24 +538,37 @@ def render_picture(shots: Sequence[Shot], fmt: Format, fit: str, cache: Path,
         drawn = [(t.x, t.y, [(start, length, png.name) for start, length, png in t.items]) for t in over]
         # the B-roll file's size and time, so that another one put under its name is noticed
         laid = [(i, i.src.stat().st_size, i.src.stat().st_mtime_ns) for i in under]
+        seen = []   # (footage, first frame, box, crop, tonemap) of each thing on screen
+        for n, part in enumerate(shot.panels or (shot,)):
+            key = (shot, n) if shot.panels else shot
+            box = panel_box(fmt, part.rect, avoid) if shot.panels else (0, 0, fmt.width, fmt.height)
+            seen.append((part.src, part.start, box, crops.get(key, ""), can_tonemap and part.src in hdr))
+        # panels with their files' size and time, so that another camera file under the same name is noticed
+        panels = [(str(src), src.stat().st_size, src.stat().st_mtime_ns, *rest) for src, *rest in seen] \
+            if shot.panels else []
+        crop, tonemap = ("", can_tonemap and shot.src in hdr) if shot.panels else seen[0][3:]
         name = cache_name("shot", shot.src, VERSION, shot.start, shot.frames, fmt, fit, crop, tonemap, drawn,
-                          *([laid] if laid else []))
+                          *([laid] if laid else []), *([panels] if panels else []))
         path = cache / f"{name}.mp4"
         files.append(path)
         if not path.exists():
-            seek_at = seek_frame(keyframes(shot.src), shot.start, fmt.fps)
-            filters = _filters(shot, fmt, fit, crop, tonemap, shot.src in other, shot.start - seek_at)
-            missing[path] = (shot, seek_at, filters, under, over)
+            views = []
+            for src, first, box, crop, tonemap in seen:
+                seek_at = seek_frame(keyframes(src), first, fmt.fps)
+                filters = _filters(shot.frames, Format(box[2], box[3], fmt.fps), fit, crop, tonemap, src in other,
+                                   first - seek_at)
+                views.append(_View(src, seek_at, filters, box))
+            missing[path] = (shot, views, under, over)
 
-    videos = {i.src for job in missing.values() for i in job[3] if i.src.suffix.lower() not in media.PICTURE_SUFFIXES}
+    videos = {i.src for job in missing.values() for i in job[2] if i.src.suffix.lower() not in media.PICTURE_SUFFIXES}
     sources_of = {src: _source(src) for src in videos}
-    ends = {src: _last_frame_time(src) for src in {job[0].src for job in missing.values()}}
+    ends = {src: last_frame_time(src) for src in {view.src for job in missing.values() for view in job[1]}}
     encoders = _Encoders()
     with ThreadPoolExecutor(max_workers=max(1, (os.cpu_count() or 2) // 2)) as pool:
         try:
-            running = {pool.submit(_encode, shot, fmt, fit, seek_at, ends[shot.src], filters,
-                                   [(i, sources_of.get(i.src)) for i in under], over, can_tonemap, path, encoders): shot
-                       for path, (shot, seek_at, filters, under, over) in missing.items()}
+            running = {pool.submit(_encode, shot, fmt, views, ends, fit, [(i, sources_of.get(i.src)) for i in under],
+                                   over, can_tonemap, path, encoders): shot
+                       for path, (shot, views, under, over) in missing.items()}
             for done, future in enumerate(as_completed(running), 1):
                 future.result()
                 say(f"[{done}/{len(running)}] encoded {running[future].src.name}")

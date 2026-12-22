@@ -203,25 +203,31 @@ def in_turn(placed: Sequence[Placed]) -> List[Tuple[int, int, Placed]]:
     return out
 
 
+def keep_off(placed: Sequence[Placed], fmt: Format, captions_at: Optional[str]) -> List[Tuple[int, int]]:
+    """(top, bottom) of where text is drawn low enough for a picture in the corner to meet it."""
+    strips = []
+    if captions_at:
+        _, height, _, y = captions.band(fmt, captions_at)
+        strips.append((y, y + height))
+    if any(p.layer["kind"] == "title" and p.layer["style"] == "lower-third" and _lines(p.layer) for p in placed):
+        y = _title_top("lower-third", fmt, captions_at)
+        strips.append((y, y + _height("lower-third", min(fmt.width, fmt.height))))
+    return strips
+
+
 def inserts(placed: Sequence[Placed], fmt: Format, folder: Path, captions_at: Optional[str]) -> List[Insert]:
     """
     The B-roll for render.py, full ones first. Of two in the same place at once the latest to start is shown, and the
     one before it comes back, having played on meanwhile.
     """
-    keep_off = []   # where text is drawn low enough for a corner picture to meet it
-    if captions_at:
-        _, height, _, y = captions.band(fmt, captions_at)
-        keep_off.append((y, y + height))
-    if any(p.layer["kind"] == "title" and p.layer["style"] == "lower-third" and _lines(p.layer) for p in placed):
-        y = _title_top("lower-third", fmt, captions_at)
-        keep_off.append((y, y + _height("lower-third", min(fmt.width, fmt.height))))
+    strips = tuple(keep_off(placed, fmt, captions_at))
     out: List[Insert] = []
     for placement in PLACEMENTS:
         mine = [p for p in placed if p.layer["kind"] == "media" and p.layer["placement"] == placement]
         for start, frames, p in in_turn(mine):
             into = round_half_up(p.layer["from"] * fmt.fps) + start - p.start
             out.append(Insert(start, frames, folder / p.layer["media"], into, placement,
-                              tuple(keep_off) if placement == "corner" else ()))
+                              strips if placement == "corner" else ()))
     return out
 
 

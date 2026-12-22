@@ -179,3 +179,29 @@ def test_speakers_is_worked_out_unless_said(tmp_path):
 def test_a_bad_number_of_speakers_is_refused(bad):
     with pytest.raises(SystemExit, match='"speakers" has an invalid value'):
         settings.parse('{"speakers": %s}' % bad)
+
+
+def test_no_cameras_and_an_automatic_layout_by_default():
+    assert settings.DEFAULTS["angles"] == [] and settings.DEFAULTS["angleLayout"] == "auto"
+
+
+def test_cameras_and_their_layout_are_read():
+    text = ('{"angles": [{"file": "a.mp4", "speaker": "Speaker 1"}, {"file": "cams/b.mp4", "speaker": null}, '
+            '{"file": "c.mp4"}], "angleLayout": "split"}')
+    got = settings.parse(text)
+    assert [a["file"] for a in got["angles"]] == ["a.mp4", "cams/b.mp4", "c.mp4"] and got["angleLayout"] == "split"
+
+
+@pytest.mark.parametrize("angles", [
+    {"file": "a.mp4"}, ["a.mp4"], [{}], [{"file": 3}], [{"file": ""}], [{"file": "a\0.mp4"}], [{"file": "\ud800.mp4"}],
+    [{"file": "x" * 501}], [{"file": "a.mp4", "speaker": 2}], [{"file": f"{n}.mp4"} for n in range(5)],
+    [{"file": "a.mp4"}, {"file": "b.mp4"}, {"file": "b.mp4"}], [{"file": "a.mp4"}, {"file": "./a.mp4"}],
+])
+def test_bad_cameras_are_refused(angles):
+    with pytest.raises(SystemExit, match='"angles" has an invalid value'):
+        settings.parse(json.dumps({"angles": angles}))
+
+
+def test_a_layout_there_is_none_of_is_refused():
+    with pytest.raises(SystemExit, match='"angleLayout"'):
+        settings.parse('{"angleLayout": "grid"}')

@@ -145,3 +145,38 @@ describe('parseSettings: Studio Sound', () => {
     expect(() => parseSettings('{"studioSound":"yes"}')).toThrow('"studioSound"')
   })
 })
+
+describe('parseSettings: cameras', () => {
+  it('has none, and lays them out by itself, unless said', () => {
+    expect(parseSettings('{}').angles).toEqual([])
+    expect(parseSettings('{}').angleLayout).toBe('auto')
+  })
+
+  it('reads the cameras in order, with no speaker as null', () => {
+    const text = '{"angles":[{"file":"a.mp4","speaker":"Speaker 1"},{"file":"cams/b.mp4"}],"angleLayout":"corner"}'
+    expect(parseSettings(text).angles).toEqual([
+      { file: 'a.mp4', speaker: 'Speaker 1' },
+      { file: 'cams/b.mp4', speaker: null },
+    ])
+    expect(parseSettings(text).angleLayout).toBe('corner')
+  })
+
+  it.each([
+    '{"file":"a.mp4"}',
+    '["a.mp4"]',
+    '[{}]',
+    '[{"file":""}]',
+    '[{"file":"a\\u0000.mp4"}]',
+    '[{"file":"\\ud800.mp4"}]',
+    `[{"file":"${'x'.repeat(501)}"}]`,
+    '[{"file":"a.mp4","speaker":2}]',
+    '[{"file":"1"},{"file":"2"},{"file":"3"},{"file":"4"},{"file":"5"}]',
+    '[{"file":"a.mp4"},{"file":"./a.mp4"}]',
+  ])('refuses %s', (angles) => {
+    expect(() => parseSettings(`{"angles":${angles}}`)).toThrow('"angles"')
+  })
+
+  it('refuses a layout there is none of', () => {
+    expect(() => parseSettings('{"angleLayout":"grid"}')).toThrow('"angleLayout"')
+  })
+})

@@ -1,4 +1,4 @@
-import { clipName } from '../core/clipName'
+import { clipName, nameOf } from '../core/clipName'
 import { isPicture, TITLE_CHARS } from '../core/layers'
 import { DEFAULT_SETTINGS } from '../core/types'
 import { VIDEO_EXTENSIONS } from './ProjectStore'
@@ -31,6 +31,19 @@ export function parseSummary(text: string): Summary {
 const isBoolean = (v: unknown) => typeof v === 'boolean'
 const isNumber = (v: unknown) => typeof v === 'number' && Number.isFinite(v)
 
+const MAX_ANGLES = 4
+
+/** Cameras, each file once. _angles in assets/script/settings.py refuses the same ones. */
+function isAngles(v: unknown): boolean {
+  if (!Array.isArray(v) || v.length > MAX_ANGLES) return false
+  const ok = v.every(
+    (a: unknown) =>
+      isRecord(a) && hasText(a.file, 500) && !/\0|\p{Surrogate}/u.test(a.file as string) &&
+      (a.speaker === undefined || isTextOrNull(a.speaker)),
+  )
+  return ok && new Set((v as { file: string }[]).map((a) => nameOf(a.file))).size === v.length
+}
+
 const VALIDATORS: Record<keyof ReelSettings, (value: unknown) => boolean> = {
   fit: (v) => v === 'crop' || v === 'blur',
   removeSilence: isBoolean,
@@ -61,6 +74,8 @@ const VALIDATORS: Record<keyof ReelSettings, (value: unknown) => boolean> = {
   firstCut: (v) => v === 'everything' || v === 'highlights',
   language: (v) => v === null || typeof v === 'string',
   speakers: (v) => v === null || (Number.isInteger(v) && (v as number) >= 1),
+  angles: isAngles,
+  angleLayout: (v) => v === 'auto' || v === 'speaker' || v === 'split' || v === 'corner',
 }
 
 /**
@@ -76,7 +91,8 @@ export function parseSettings(text: string): ReelSettings {
     if (!VALIDATORS[key](data[key])) throw new Error(`reel.settings.json: "${key}" has an invalid value`)
     settings[key] = data[key]
   }
-  return settings as unknown as ReelSettings
+  const parsed = settings as unknown as ReelSettings
+  return { ...parsed, angles: parsed.angles.map((a) => ({ ...a, speaker: a.speaker ?? null })) }
 }
 
 /** Reads status.json (written by reel.py). Never throws: a file that cannot be read counts as no status (null). */

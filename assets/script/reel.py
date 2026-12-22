@@ -13,9 +13,12 @@ It reads everything from the folder, so there is nothing to type:
   narration.txt        optional voiceover, one line per cut, spoken with macOS `say`
   layers.json          titles, lower thirds and B-roll, each on a moment of a clip (layers.py; added in the app)
 
+With several cameras named in the settings ("angles"), the first is the one cuts.txt cuts; the others are lined up
+with it by their sound and the picture changes between them (angles.py).
+
 Steps: make a first cut if there is none (every clip whole, or suggested highlights) -> snap cuts to the music's
 beat -> take out pauses -> transcribe the clips and tell the speakers apart (transcribe.py and speakers.py, once
-each) -> follow faces in landscape clips -> draw captions from the transcripts and the titles -> render (render.py, soundtrack.py,
+each) -> pick the camera for each moment -> follow faces in landscape clips -> draw captions from the transcripts and the titles -> render (render.py, soundtrack.py,
 and studiosound.py when Studio Sound is on)
 -> mix music and narration -> reel.mp4, and the words as subtitle files in exports/. Your cuts.txt is never changed by the beat snapping: the snapped
 timings are used for the render only.
@@ -42,7 +45,7 @@ WORK = ".reel-work"
 OUTPUT = "reel.mp4"
 STATUS = "status.json"   # not in WATCHED: every render writes it, so --watch would set itself off
 HEARTBEAT = 60.0         # seconds; the app takes a "working" older than ten minutes for a command that has gone
-WATCHED = ("cuts.txt", "reel.settings.json", "narration.txt", "layers.json")   # plus the music and voiceover files named in the settings
+WATCHED = ("cuts.txt", "reel.settings.json", "narration.txt", "layers.json")   # plus the files the settings name
 
 
 def _use_project_python() -> None:
@@ -57,7 +60,7 @@ def _imports():
     """The heavy modules, imported only when a reel is made (so the re-exec above can happen first)."""
     sys.path.insert(0, str(SCRIPT_DIR))
     try:
-        import audiomix, beats, captions, exports, layers, media, narrate, reframe, render, settings, soundtrack, style, suggest, transcribe  # noqa: F401
+        import angles, audiomix, beats, captions, exports, layers, media, narrate, reframe, render, settings, soundtrack, style, suggest, transcribe  # noqa: F401
         import reel_maker, summarize  # noqa: F401
     except ImportError as err:
         sys.exit(f"Missing {err.name}. One-time setup: python3 -m venv .venv && .venv/bin/pip install -r assets/script/requirements.txt")
@@ -147,12 +150,35 @@ def _check_names(folder: Path, s: Dict[str, Any], clips: Sequence[Path]) -> None
     if reference and not style.is_link(reference):
         settings.inside(folder, reference, f'"reference" in {settings.SETTINGS_FILE}')
     named = [(s[key], f'"{key}" in {settings.SETTINGS_FILE}') for key in ("music", "voiceover") if s[key]]
+    named += [(angle["file"], f'"angles" in {settings.SETTINGS_FILE}') for angle in _cameras(s)]
     narration_file = folder / "narration.txt"
     if not s["voiceover"] and narration_file.exists():
         named += [(name, "narration.txt") for name in map(narrate.recording_name, narrate.read_lines(narration_file)) if name]
     if (folder / "cuts.txt").exists():
         named += media.cut_names(folder / "cuts.txt")
     media.check(folder, named)
+
+
+def _cameras(s: Dict[str, Any]) -> List[Dict[str, Any]]:
+    """The angles of the settings, the main one first; none when there is only one, as there is nothing to change to."""
+    return s["angles"] if len(s["angles"]) > 1 else []
+
+
+def _faces(shots: Sequence, fmt, sizes: Dict[Path, Tuple[int, int]], avoid: Sequence[Tuple[int, int]], cache: Path,
+           say: Callable[[str], None]) -> Dict:
+    """render_picture's crops: each thing on screen that is cropped, a whole shot or one panel, follows its faces."""
+    m = _imports()
+    reframe, render = m["reframe"], m["render"]
+    crops: Dict = {}
+    for shot in shots:
+        for n, part in enumerate(shot.panels or (shot,)):
+            width, height = render.panel_box(fmt, part.rect, avoid)[2:] if shot.panels else (fmt.width, fmt.height)
+            start, end = part.start / fmt.fps, (part.start + shot.frames) / fmt.fps
+            crop = reframe.crop_filter(part.src, start, end, sizes[part.src], width / height, cache=cache)
+            if crop:
+                say(f"Following the face in {part.src.name} ({start:.1f}-{end:.1f} s)")
+                crops[(shot, n) if shot.panels else shot] = crop
+    return crops
 
 
 def _every_clip(folder: Path, clips: Sequence[Path], say: Callable[[str], None]) -> str:
@@ -195,7 +221,7 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
     audiomix, beats, captions, narrate, reframe = m["audiomix"], m["beats"], m["captions"], m["narrate"], m["reframe"]
     style, render, soundtrack, transcribe, exports = m["style"], m["render"], m["soundtrack"], m["transcribe"], m["exports"]
     settings, suggest, reel_maker, summarize = m["settings"], m["suggest"], m["reel_maker"], m["summarize"]
-    layers = m["layers"]
+    layers, angles = m["layers"], m["angles"]
     started = time.time()
     for name in (render.CACHE, WORK, transcribe.FOLDER, exports.FOLDER):
         settings.own_folder(folder, name)
@@ -208,6 +234,7 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
     not_footage = [os.path.normpath(name) for name in (reference, s["music"], s["voiceover"]) if name]
     overlays = layers.load(folder)   # now, so that a bad file stops the render before the slow work
     not_footage += layers.media_names(overlays)   # B-roll is laid over the reel, never cut into it
+    not_footage += [os.path.normpath(angle["file"]) for angle in _cameras(s)[1:]]   # the same talk as the main one
     clips = [] if cuts_file.exists() else suggest.footage(folder, not_footage)
     _check_names(folder, s, clips)
     layers.check_media(folder, overlays)
@@ -250,6 +277,8 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
 
     media.check(folder, media.cut_names(cuts_file))   # again: it may have been rewritten while the reference was fetched
     segments = reel_maker.load_segments(folder, cuts_file, output)
+    # before anything slow, so that cameras that can't be lined up stop the render at once
+    cameras = angles.line_up(folder, _cameras(s), fmt.fps, say) if _cameras(s) else []
     lengths = [seg.length for seg in segments]
     if follow_reference:
         caps = [seg.info.duration - seg.start for seg in segments]
@@ -327,6 +356,19 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
     transcripts = transcribe.ensure(folder, used_clips, s["language"], listen, say, made, s["speakers"])
     unheard = [name for name in (transcribe.clip_name(folder, src) for src in used_clips) if name not in transcripts]
     by_clip = {str(src): transcripts.get(transcribe.clip_name(folder, src), {}) for src in used_clips}
+    if cameras:
+        # cuts.txt may write the main camera's name another way than the settings do
+        main = next((src for src in used_clips if os.path.samefile(src, cameras[0].src)), cameras[0].src)
+        cameras[0] = replace(cameras[0], src=main)
+        for other in cameras[1:]:
+            if any(os.path.samefile(src, other.src) for src in used_clips):
+                say(f"Note: cuts.txt also plays {other.src.name}, another camera: those cuts are shown as footage of "
+                    "their own")
+        speakers = [camera.speaker for camera in cameras if camera.speaker is not None]
+        heard = {angles.speaker_of(word) for word in by_clip.get(str(main), {}).get("words", [])}
+        if s["angleLayout"] in ("auto", "speaker") and not heard.intersection(speakers):
+            who = " or ".join(speakers) or "a speaker named in \"angles\""
+            say(f"Note: the camera does not change: no word in {main.name} is by {who}")
 
     work = folder / WORK
     shutil.rmtree(work, ignore_errors=True)
@@ -339,17 +381,14 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
         words = captions.reel_words(shots, by_clip, fmt.fps)
         cues = captions.group_words(words)
         try:
-            # 6. follow faces in landscape clips, then render the picture and the clips' own sound
-            crops = {}
-            probed = {src: summarize.probe_clip(src) for src in {shot.src for shot in shots}}
+            # 6. pick the camera for each moment, follow faces, then render the picture and the clips' own sound
+            pictured = shots   # what is on screen; the sound, the captions and the layers go by `shots`
+            if cameras:
+                words_said = by_clip.get(str(cameras[0].src), {}).get("words", [])
+                pictured = angles.direct(shots, words_said, cameras, s["angleLayout"], fmt.fps, fmt.width >= fmt.height)
+            probed = {src: summarize.probe_clip(src) for src in
+                      {part.src for shot in pictured for part in (shot, *shot.panels)}}
             sizes = {src: (info["width"], info["height"]) for src, info in probed.items()}   # as displayed
-            if s["reframe"]:
-                for shot in shots:
-                    start, end = shot.start / fmt.fps, (shot.start + shot.frames) / fmt.fps
-                    crop = reframe.crop_filter(shot.src, start, end, sizes[shot.src], fmt.width / fmt.height, cache=cache)
-                    if crop:
-                        say(f"Following the face in {shot.src.name} ({start:.1f}-{end:.1f} s)")
-                        crops[shot] = crop
             track = None
             if s["captions"]:
                 say(f"Drawing {len(cues)} caption(s)" if cues else "No speech in the transcripts, so no captions")
@@ -361,8 +400,10 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
             titles = layers.title_tracks(placed, fmt, s["captionColor"], cache, captions_at)
             inserts = layers.inserts(placed, fmt, folder, captions_at)
             tracks = titles + ([track] if track else [])
+            avoid = layers.keep_off(placed, fmt, captions_at)
+            crops = _faces(pictured, fmt, sizes, avoid, cache, say) if s["reframe"] else {}
             say(f"Rendering {len(segments)} cuts...")
-            video = render.render_picture(shots, fmt, s["fit"], cache, crops, say, tracks, inserts)
+            video = render.render_picture(pictured, fmt, s["fit"], cache, crops, say, tracks, inserts, avoid)
             sources = list(dict.fromkeys(shot.src for shot in shots))
             sounds, uncleaned = _sounds(folder, sources, cache, s["studioSound"], say)
             sound = work / "sound.wav"
@@ -433,6 +474,7 @@ def snapshot(folder: Path) -> Dict[str, Optional[int]]:
     except SystemExit:
         loaded = {}   # a settings file being edited right now may be half-written: the next look will see it whole
     names += [loaded[key] for key in ("music", "voiceover") if loaded.get(key)]
+    names += [angle["file"] for angle in loaded.get("angles", [])]
     try:
         names += _imports()["layers"].media_names(_imports()["layers"].load(folder))
     except (SystemExit, OSError):

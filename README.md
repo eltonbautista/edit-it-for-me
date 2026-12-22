@@ -35,6 +35,7 @@ The app can't run programs. That is on purpose, so it stays safe and simple. Ins
 - **Storyboard shot list** of every cut: edit In/Out times, drag to reorder, split, duplicate, delete, add a cut from the preview's playhead. Warnings for missing clips, cuts past a clip's end, and a running length against an optional cap (30, 60, 90 s).
 - **Titles and lower thirds** tied to the words they sit on. See [Titles](#titles).
 - **B-roll and pictures** over chosen words, while the voice carries on. See [B-roll](#b-roll).
+- **Several cameras** on one interview: the render lines them up by their sound and shows whoever is talking. See [Cameras](#cameras).
 - **Timeline** under the script or storyboard: every cut with its sound, a playhead, zoom, and edges you drag to trim.
 - **Safe sync with Claude.** Edits are saved to `cuts.txt` shortly after you make them. If Claude rewrites the file while you have unsaved edits, you choose which version to keep, so nothing is overwritten silently. If a line can't be parsed, the app goes read-only and leaves the file alone.
 - **Your file stays yours.** Lines, comments, spacing and line endings you didn't touch are written back exactly as they were.
@@ -145,6 +146,7 @@ If a link can't be downloaded (Instagram and TikTok sometimes refuse, or ask for
 | **Captions** | Drawn from the transcripts, so a word you cut is gone and a word you corrected reads right. White outline, a dark box, or each word highlighted as it is said; at the bottom, middle or top. | **Burn in captions** |
 | **Titles** | A name and job at the bottom left (lower third) or a headline near the top, on screen while the words it sits on play. See [Titles](#titles). | **Add title** in the script |
 | **B-roll** | A video or picture from your folder over chosen words, full frame or in a corner, while the voice carries on. See [B-roll](#b-roll). | **Add B-roll** in the script |
+| **Cameras** | Lines up several recordings of one conversation by their sound and switches the picture between them. See [Cameras](#cameras). | `angles` in `reel.settings.json` |
 | **Subtitle files** | `exports/reel.srt`, `reel.vtt` and `reel.txt` are written with every render, captions on or off. | automatic |
 | **Narration** | Speaks one line per cut from `narration.txt` with a computer voice (macOS `say`). | `narration.txt` and **Narration voice** |
 | **Recordings** | Uses your own recording for a cut (`@scene2.m4a` in `narration.txt`), or one recording over the whole reel. | **Voiceover file** |
@@ -201,6 +203,33 @@ Put the video or picture in your project folder, select words in the script and 
 - Videos: `.mp4 .mov .m4v .mkv .avi .webm .mts`. Pictures: `.png .jpg .jpeg .webp`, up to 50 million pixels, shown the way up the camera held them, see-through parts included. An animated picture is still in the render.
 - The preview needs a file your browser can play; the render may manage one it can't. See-through pictures shown full frame with a blurred fit have a dark background in the preview.
 - A missing or damaged file stops the render and is named.
+
+### Cameras
+
+If two or more cameras (or a camera and a phone) recorded the same conversation, the render can cut between them. Until the app has a panel for this, you set it in `reel.settings.json`: put the files in your project folder and add
+
+```json
+"angles": [
+  {"file": "host.mp4", "speaker": "Speaker 1"},
+  {"file": "guest.mp4", "speaker": "Speaker 2"}
+],
+"angleLayout": "auto"
+```
+
+- **The first camera is the main one.** `cuts.txt` cuts it, its sound is the reel's, and its transcript says who speaks. Edit its words in the script as usual. The others are not transcribed or cleaned, and are left out of the first cut and of suggested cuts.
+- **`speaker`** is who that camera shows, by the name in the main camera's script (rename speakers there as you like, then use the same names here). Give every camera one, the main one too: a word by nobody's speaker leaves the picture where it is, starting on the main camera. A camera can be `null`.
+- **Already have a `cuts.txt`?** Take the other cameras' lines out of it. Any that stay are played as footage of their own.
+- **Lining up** is by sound, so each camera needs its own, and they don't have to start or stop together. Small differences between their clocks are corrected, which keeps an hour-long talk in step. Outside a camera's recording the main one is shown. If the sound doesn't match, or one recorder was paused in the middle, the render stops and names the files.
+- Up to 4 cameras, each a video in the folder. One, or none, means this is off.
+
+| `angleLayout` | What you see |
+| --- | --- |
+| `auto` (default) | The speaker's camera; both at once while the talk goes quickly back and forth (4 turns within 8 seconds); a 2.5 second look at the listener once someone has talked for 15 seconds. |
+| `speaker` | The speaker's camera. |
+| `split` | The first two cameras, side by side in a wide or square reel, one above the other in a tall one. |
+| `corner` | The main camera, with the second one small at the bottom right. It moves up to clear captions and lower thirds, and makes way for corner B-roll. |
+
+Changes happen between words, and no picture is shorter than 1.5 seconds except where a camera wasn't recording. Each camera is cropped or fitted like your clips (the **Fit** and **Keep faces in frame** options) for the space it fills. Only the picture changes: the sound, length, captions, titles and B-roll are the same as without cameras, and full-frame B-roll covers them. The preview shows the main camera only; the others appear in the render.
 
 ### Studio Sound
 
@@ -325,6 +354,8 @@ An edge is dimmed and can't be moved while its clip is missing, while the clip's
 | **Even out loudness** | Levels the volume between clips. | `normalize` (on) |
 | **Length cap** | Stop at 30, 60 or 90 seconds. | `maxLength` (no cap) |
 
+Two more settings have no box yet; write them in `reel.settings.json` yourself: `angles` (none) and `angleLayout` (`auto`), for [Cameras](#cameras). The app keeps them when it saves the others.
+
 Text and number boxes save when you click away (the Reference box also saves on Enter). Number boxes that can't be read go back to the saved value.
 
 ### Other panels
@@ -356,7 +387,7 @@ The app and `reel.py` work with these files:
 | `exports/reel.srt`, `reel.vtt`, `reel.txt` | `reel.py` | Subtitles and the transcript of the reel as it now plays |
 | `transcripts/<clip>.json` | `reel.py`, once per clip | Each word, when it is said and who says it, for the script and the waveform. A clip in `sub/` has its file in `transcripts/sub/`. Your corrections are kept; it is only made again if the clip's size changes, or if it has no words and you then set another language. |
 | `status.json` | `reel.py` | What the render is doing now, or why it failed; shown in the app |
-| `.reel-cache/` | `reel.py` | Encoded shots, decoded and cleaned sound and face positions, so a re-render only does what changed. Safe to delete. |
+| `.reel-cache/` | `reel.py` | Encoded shots, decoded and cleaned sound, face positions and how the cameras line up, so a re-render only does what changed. Safe to delete. |
 | `.analysis-cache.json`, `.summary-cache.json` | the scripts | Hidden caches so a second run is fast |
 
 ### `cuts.txt` format
@@ -408,6 +439,8 @@ And there it flies.
 | The narration is rushed | The line is too long for its cut. Shorten it, or make the cut longer. |
 | The script has no speaker names | Only one voice was heard, **Speakers** is **Off**, or the terminal says why it failed. To try again, delete the clip's file in `transcripts/`. |
 | **Studio Sound** made no difference | The preview always plays the original: listen on the **Render** tab. If the terminal says it was not used for a clip, it says why. |
+| `couldn't line up ... were they recorded together?` | The cameras' sound doesn't match: check `angles` names recordings of the same conversation, and that neither recorder was paused part way. |
+| The picture never changes camera | Give each camera in `angles` the `speaker` name the main one's script shows. The terminal says when no word matches. |
 | A title doesn't show | Its words are cut from the edit (it is listed above the script), or `layers.json` isn't valid and the app or the render says why. |
 | Captions are missing | The clip had no believable speech, so none were added on purpose. |
 | The app says it is read-only | A line in `cuts.txt` can't be parsed. Fix it (the banner names the line), and the app picks it up. |
@@ -435,7 +468,7 @@ src/store       ProjectStore interface, in-memory and File System Access stores,
 src/state       reducer and provider: sync, debounced saves, conflicts
 src/components  the Storyboard UI
 assets/script   reel.py (the one command), render.py and soundtrack.py (frame-exact picture and sound),
-                reel_maker.py (the standalone tool, unmodified), suggest.py, junk.py, beats.py, reframe.py, transcribe.py, speakers.py, studiosound.py, models.py, captions.py, layers.py, exports.py, audiomix.py, narrate.py, style.py, summarize.py, settings.py
+                reel_maker.py (the standalone tool, unmodified), suggest.py, junk.py, beats.py, reframe.py, transcribe.py, speakers.py, studiosound.py, models.py, captions.py, layers.py, angles.py, exports.py, audiomix.py, narrate.py, style.py, summarize.py, settings.py
 docs/superpowers/  design spec and implementation plan
 ```
 

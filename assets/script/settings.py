@@ -4,6 +4,7 @@ the app writes this file, reel.py reads it, so changing an option in the app cha
 """
 import copy
 import json
+import posixpath
 import re
 from pathlib import Path
 from typing import Any, Dict, Optional
@@ -40,12 +41,31 @@ DEFAULTS: Dict[str, Any] = {
     "firstCut": "everything",
     "language": None,
     "speakers": None,
+    "angles": [],
+    "angleLayout": "auto",
 }
+
+MAX_ANGLES = 4   # cameras on one conversation
 
 
 def is_number(v: Any) -> bool:
     """A number that can be worked with: not NaN, Infinity or too big for a float (all of which JSON can hold)."""
     return isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) < 1e12
+
+
+def _angles(v: Any) -> bool:
+    """Cameras as {"file": ..., "speaker": ...}, each file once; the first is the main one."""
+    if not isinstance(v, list) or len(v) > MAX_ANGLES or not all(isinstance(a, dict) for a in v):
+        return False
+    for a in v:
+        name, speaker = a.get("file"), a.get("speaker")
+        if not (isinstance(name, str) and 0 < len(name) <= 500) or "\0" in name:
+            return False
+        if any("\ud800" <= ch <= "\udfff" for ch in name):   # half a surrogate pair is no name a file can have
+            return False
+        if speaker is not None and not isinstance(speaker, str):
+            return False
+    return len({posixpath.normpath(a["file"]) for a in v}) == len(v)
 
 
 VALID = {
@@ -78,9 +98,12 @@ VALID = {
     "firstCut": lambda v: v in ("everything", "highlights"),
     "language": lambda v: v is None or isinstance(v, str) and re.fullmatch(r"\s*([A-Za-z]{2,3})?\s*", v) is not None,
     "speakers": lambda v: v is None or type(v) is int and v >= 1,
+    "angles": _angles,
+    "angleLayout": lambda v: v in ("auto", "speaker", "split", "corner"),
 }
 
-HINTS = {"language": ': write a short code such as "en" or "fr", or leave it empty'}
+HINTS = {"language": ': write a short code such as "en" or "fr", or leave it empty',
+         "angles": f': write up to {MAX_ANGLES} cameras as {{"file": "b.mp4", "speaker": "Speaker 2"}}, each file once'}
 
 
 def parse(text: str) -> Dict[str, Any]:
