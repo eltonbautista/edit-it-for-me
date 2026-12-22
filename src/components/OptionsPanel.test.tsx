@@ -189,6 +189,24 @@ describe('OptionsPanel', () => {
     expect(dispatch).toHaveBeenLastCalledWith(changed(patch))
   })
 
+  it('sets how many people speak, or turns finding them off', async () => {
+    const { dispatch } = show()
+    const speakers = screen.getByLabelText('Speakers')
+    expect(speakers).toHaveDisplayValue('Work it out')
+    await userEvent.selectOptions(speakers, 'Off')
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ speakers: 1 }))
+    await userEvent.selectOptions(speakers, '3')
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ speakers: 3 }))
+    expect(screen.getByText('Used when a clip is first transcribed.')).toBeInTheDocument()
+  })
+
+  it('goes back to working it out, and keeps an unusual number from the file', async () => {
+    const { dispatch } = show({ ...DEFAULT_SETTINGS, speakers: 12 })
+    expect(screen.getByLabelText('Speakers')).toHaveDisplayValue('12')
+    await userEvent.selectOptions(screen.getByLabelText('Speakers'), 'Work it out')
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ speakers: null }))
+  })
+
   it('names the spoken language, and goes back to automatic when emptied', async () => {
     const { dispatch } = show()
     await userEvent.type(screen.getByLabelText('Language'), 'fr')

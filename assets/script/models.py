@@ -1,0 +1,77 @@
+"""
+models.py - the model files the scripts need, fetched once to ~/.cache/edit-it-for-me/.
+
+Only the files listed here, each checked against a fixed SHA-256 before it is given its name. Plain standard
+library, so it can be used from any process.
+"""
+import hashlib
+import http.client
+import io
+import tarfile
+import tempfile
+import urllib.request
+from pathlib import Path
+from typing import Dict, Optional, Tuple
+
+BASE = "https://github.com/k2-fsa/sherpa-onnx/releases/download/"
+CACHE = Path.home() / ".cache" / "edit-it-for-me"
+LIMIT = 100_000_000   # bytes; several times the largest of them
+
+# name -> where it is under BASE, the one file to take when that is an archive, and that file's SHA-256
+MODELS: Dict[str, Tuple[str, Optional[str], str]] = {
+    "segmentation": ("speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
+                     "sherpa-onnx-pyannote-segmentation-3-0/model.onnx",
+                     "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079"),
+    "embedding": ("speaker-recongition-models/wespeaker_en_voxceleb_CAM++.onnx",   # the misspelling is theirs
+                  None, "00eddc01af58afef93d870df1138e41711619b4b7c1c505b48106ee003daa833"),
+}
+
+
+def where(name: str) -> Path:
+    """Where the model is kept. An archive's file is named after the archive: "model.onnx" would say nothing."""
+    path, member, _ = MODELS[name]
+    file = path.rsplit("/", 1)[-1]
+    return CACHE / (file.replace(".tar.bz2", Path(member).suffix) if member else file)
+
+
+def _download(url: str) -> bytes:
+    data = io.BytesIO()
+    with urllib.request.urlopen(url, timeout=60) as response:
+        while data.tell() <= LIMIT:
+            chunk = response.read(1 << 20)
+            if not chunk:
+                return data.getvalue()
+            data.write(chunk)
+    raise ValueError("it is far bigger than it should be")
+
+
+def _member(archive: bytes, name: str) -> bytes:
+    """One file's contents out of a .tar.bz2. Nothing is written anywhere, so no other name in it matters."""
+    with tarfile.open(fileobj=io.BytesIO(archive), mode="r:bz2") as tar:
+        info = tar.getmember(name)
+        if not info.isfile() or info.size > LIMIT:
+            raise ValueError(f"{name} in it is not the file expected")
+        return tar.extractfile(info).read()
+
+
+def fetch(name: str) -> Path:
+    """The model's file, downloaded the first time. Raises RuntimeError, leaving nothing behind, if it can't be."""
+    path, member, sha = MODELS[name]
+    kept = where(name)
+    if kept.exists():
+        return kept
+    print(f"Downloading {kept.name} (once; it is kept in {CACHE})...", flush=True)
+    try:
+        data = _download(BASE + path)
+        if member:
+            data = _member(data, member)
+        if hashlib.sha256(data).hexdigest() != sha:
+            raise RuntimeError(f"{kept.name} has the wrong checksum, so it was not kept")
+        CACHE.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=CACHE) as tmp:   # so a stopped run never leaves half a model
+            part = Path(tmp) / kept.name
+            part.write_bytes(data)
+            part.replace(kept)
+    except (OSError, ValueError, KeyError, EOFError, tarfile.TarError, http.client.HTTPException) as err:
+        raise RuntimeError(f"could not download {kept.name}: {err}")
+    return kept

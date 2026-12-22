@@ -13,6 +13,7 @@ SCRIPT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPT_DIR))
 
 import reel  # noqa: E402
+import speakers  # noqa: E402
 import transcribe  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
@@ -22,8 +23,12 @@ PERIOD = 0.8
 
 @pytest.fixture(autouse=True)
 def no_whisper(monkeypatch):
-    """Every render transcribes its clips; a stand-in that hears nothing keeps real Whisper out of these tests."""
+    """
+    Every render transcribes its clips; a stand-in that hears nothing keeps real Whisper out of these tests, and
+    words from a test's own transcriber are left without speakers.
+    """
     monkeypatch.setattr(transcribe, "whisper", lambda language: lambda wav: [])
+    monkeypatch.setattr(speakers, "label", lambda sound, words, count: words)
 
 
 def ff(*args):
@@ -834,3 +839,12 @@ def test_picture_and_sound_are_in_step_in_the_finished_reel(tmp_path, name, late
     for onsets, late in ((flashes, late_picture), (beeps, late_sound)):
         due = [n * 1.2 + ((late - s) % 1) for n, s in enumerate(starts)]
         assert len(onsets) == len(due) and np.abs(onsets - due).max() < 0.034
+
+
+def test_the_speakers_setting_reaches_the_transcript(project, monkeypatch):
+    asked = []
+    monkeypatch.setattr(speakers, "label", lambda sound, words, count: asked.append(count) or words)
+    (project / "reel.settings.json").write_text('{"speakers": 3}')
+    heard = [{"start": 0.1, "end": 0.5, "text": "hi", "words": [{"start": 0.1, "end": 0.5, "word": "hi"}]}]
+    reel.run(project, {"beatSync": False, "reframe": False}, say=lambda _: None, transcriber=lambda wav: heard)
+    assert set(asked) == {3}

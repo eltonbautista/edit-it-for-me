@@ -51,7 +51,7 @@ What you need first:
 - Node.js 20.19+ or 22.12+ (what Vite requires)
 - A **Chromium-based browser** (Chrome, Edge, Brave, Arc). The app uses the File System Access API to read and write your folder; Firefox and Safari don't support it.
 - Python 3.9+ (as `python3`) and `ffmpeg` (with `ffprobe`) on your PATH, for the scripts
-- The `.venv` made by the commands below (numpy, OpenCV, Pillow, faster-whisper, yt-dlp). Whisper downloads its model the first time captions or transcripts are used, and keeps it.
+- The `.venv` made by the commands below (numpy, OpenCV, Pillow, faster-whisper, sherpa-onnx, yt-dlp). Whisper downloads its model the first time captions or transcripts are used, and keeps it. So do the two models that tell speakers apart (see [Speakers](#speakers)).
 - macOS for narration (`say`); everything else is portable
 
 ```bash
@@ -59,7 +59,7 @@ npm install
 python3 -m venv .venv && .venv/bin/pip install -r assets/script/requirements.txt
 ```
 
-The second line installs the helpers for beats, face-following, captions and reference links.
+The second line installs the helpers for beats, face-following, captions, speakers and reference links.
 
 ## 2. Make your first reel, step by step
 
@@ -130,6 +130,7 @@ If a link can't be downloaded (Instagram and TikTok sometimes refuse, or ask for
 
 | Feature | What it does | Turn it on or off |
 | --- | --- | --- |
+| **Speakers** | Works out who says each word when a clip is first transcribed, so the script is split by speaker and you can name them. See [Speakers](#speakers). | **Speakers** |
 | **Reference** | Takes a video apart (pace, beat, sound, look) and shapes your edit like it. | **Reference** box |
 | **Suggested cuts** | With no `cuts.txt` and **First cut** on highlights, finds shots by scene changes, drops junk, trims to the talking in quiet clips, and keeps each shot's sharpest moment (at most 6 s). With a reference it aims for the reference's shot lengths and total length. | **First cut** |
 | **Skip the junk** | Never suggests very dark, blurry or shaky stretches. | Automatic with suggested cuts |
@@ -159,6 +160,18 @@ If a link can't be downloaded (Instagram and TikTok sometimes refuse, or ask for
 - **The mix:** the clips' sound, the song (fade in and out, optional ducking) and the voice, levelled so each can be heard. Every cut lands on its planned frame, so music and voice stay in time.
 
 Everything runs on your machine. Nothing is uploaded, and the app itself still never renders or calls an LLM.
+
+### Speakers
+
+When `reel.py` transcribes a clip, it also works out who is talking and names them `Speaker 1`, `Speaker 2` in the order they first speak. Click a name in the script to change it, everywhere or for one paragraph. A clip with only one voice gets no names.
+
+- **What is downloaded:** two models from the [sherpa-onnx releases](https://github.com/k2-fsa/sherpa-onnx/releases) on GitHub, the first time they are needed. No account, nothing is sent about you or your videos, and each file is checked against a fixed checksum before it is kept.
+- **How big:** about 36 MB to download (speech segmentation 7 MB, voice recognition 29 MB), 35 MB on disk. The `sherpa-onnx` package itself adds about 40 MB to `.venv`.
+- **Where it is kept:** `~/.cache/edit-it-for-me/`. Delete that folder and it is downloaded again when next needed.
+- **Turning it off:** set **Speakers** to **Off** (`"speakers": 1`). Or set it to the number of people, if working it out gets the count wrong.
+- **It only applies to new transcripts.** An existing one is never rewritten, as it may hold your corrections. To run it again, delete that file in `transcripts/` (your corrections to it go too).
+- **Each clip is listened to on its own**, so `Speaker 1` in one clip need not be `Speaker 1` in another, and **Rename in every clip** renames that name in all of them. With more than one clip, check, or use **Only this paragraph**.
+- If it can't be done (no internet the first time, say), the transcript is made without names, the terminal says why, and the render carries on.
 
 ### Cut timing
 
@@ -226,6 +239,7 @@ Whatever the voice, it is levelled to sit above the music, and the music dips un
 | **Size** | The short side: 720p, 1080p or 4K (2160). | `resolution` (1080) |
 | **Frame rate** | 24, 25, 30 or 60 frames a second. | `fps` (30) |
 | **Language** | The language spoken in the clips, as a short code (`en`, `fr`, ...). Empty means automatic. Used to transcribe them. | `language` (automatic) |
+| **Speakers** | How many people speak: **Work it out**, **Off**, or a number. Used when a clip is first transcribed, and for each clip on its own. | `speakers` (work it out) |
 | **Fit** | How a clip that isn't the reel's shape fills the frame: **Crop to fill** or **Blurred sides**. | `fit` (crop) |
 | **Remove pauses** | Cuts out silent stretches. | `removeSilence` (off) |
 | **Silence threshold (dB)** | How quiet counts as silence. Appears with **Remove pauses**. | `silenceDb` (-35) |
@@ -274,7 +288,7 @@ The app and `reel.py` work with these files:
 | `summary.txt`, `summary.json` | `summarize.py` | What's in each clip |
 | `reel.mp4` | `reel.py` | The latest render |
 | `exports/reel.srt`, `reel.vtt`, `reel.txt` | `reel.py` | Subtitles and the transcript of the reel as it now plays |
-| `transcripts/<clip>.json` | `reel.py`, once per clip | Each word and when it is said, for the script and the waveform. A clip in `sub/` has its file in `transcripts/sub/`. Your corrections are kept; it is only made again if the clip's size changes, or if it has no words and you then set another language. |
+| `transcripts/<clip>.json` | `reel.py`, once per clip | Each word, when it is said and who says it, for the script and the waveform. A clip in `sub/` has its file in `transcripts/sub/`. Your corrections are kept; it is only made again if the clip's size changes, or if it has no words and you then set another language. |
 | `status.json` | `reel.py` | What the render is doing now, or why it failed; shown in the app |
 | `.reel-cache/` | `reel.py` | Encoded shots, decoded sound and face positions, so a re-render only does what changed. Safe to delete. |
 | `.analysis-cache.json`, `.summary-cache.json` | the scripts | Hidden caches so a second run is fast |
@@ -313,6 +327,7 @@ And there it flies.
 | The Reference box keeps saying "Waiting..." | The render command isn't running. Start **Keep rendering while I edit** (or **Render once**). |
 | The Reference box shows an error for a link | The site refused the download. Save the video into the folder and type its file name instead. |
 | The narration is rushed | The line is too long for its cut. Shorten it, or make the cut longer. |
+| The script has no speaker names | Only one voice was heard, **Speakers** is **Off**, or the terminal says why it failed. To try again, delete the clip's file in `transcripts/`. |
 | Captions are missing | The clip had no believable speech, so none were added on purpose. |
 | The app says it is read-only | A line in `cuts.txt` can't be parsed. Fix it (the banner names the line), and the app picks it up. |
 
@@ -339,7 +354,7 @@ src/store       ProjectStore interface, in-memory and File System Access stores,
 src/state       reducer and provider: sync, debounced saves, conflicts
 src/components  the Storyboard UI
 assets/script   reel.py (the one command), render.py and soundtrack.py (frame-exact picture and sound),
-                reel_maker.py (the standalone tool, unmodified), suggest.py, junk.py, beats.py, reframe.py, captions.py, exports.py, audiomix.py, narrate.py, style.py, summarize.py, settings.py
+                reel_maker.py (the standalone tool, unmodified), suggest.py, junk.py, beats.py, reframe.py, transcribe.py, speakers.py, models.py, captions.py, exports.py, audiomix.py, narrate.py, style.py, summarize.py, settings.py
 docs/superpowers/  design spec and implementation plan
 ```
 

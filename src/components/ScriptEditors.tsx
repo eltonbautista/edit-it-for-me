@@ -86,37 +86,54 @@ interface SpeakerEditorProps {
   onDone(refocus: boolean): void
 }
 
-/** Names a speaker: everywhere they speak (the Enter key), or only in this paragraph. */
+/** Names a speaker: everywhere they speak (the Enter key, or leaving the box), or only in this paragraph. */
 export function SpeakerEditor({ speaker, words, draft: name, onDraft, onDone }: SpeakerEditorProps) {
   const { state, dispatch } = useProject()
   const [untouched] = useState(() => name === (speaker ?? ''))
   const [refused, setRefused] = useState(false)
+  const closed = useRef(false)
   const empty = cleanText(name, NAME_CHARS) === ''
 
-  const apply = (transcripts: Transcript[], change: (transcript: Transcript) => Transcript) => {
+  const close = (refocus: boolean) => {
+    closed.current = true
+    onDone(refocus)
+  }
+  const apply = (transcripts: Transcript[], change: (transcript: Transcript) => Transcript, refocus: boolean) => {
     if (empty) return setRefused(true)
     for (const transcript of transcripts) {
       const changed = change(transcript)
       if (changed !== transcript) dispatch({ type: 'setTranscript', transcript: changed })
     }
-    onDone(true)
+    close(refocus)
   }
+  const rename = (refocus: boolean) => apply(Object.values(state.transcripts), (t) => renameSpeaker(t, speaker, name), refocus)
   const everywhere = (event: FormEvent) => {
     event.preventDefault()
-    apply(Object.values(state.transcripts), (t) => renameSpeaker(t, speaker, name))
+    rename(true)
   }
   const here = () => {
     const transcript = state.transcripts[clipName(words[0].file) as string]
-    apply([transcript], (t) => setSpeaker(t, words.map((w) => w.index), name))
+    apply([transcript], (t) => setSpeaker(t, words.map((w) => w.index), name), true)
+  }
+  const onKeyDown = (event: KeyboardEvent<HTMLFormElement>) => {
+    if (event.key === 'Escape' && !event.nativeEvent.isComposing) close(true)
+  }
+  const onBlur = (event: FocusEvent<HTMLFormElement>) => {
+    // focus moving between the box and its buttons stays in the form; a window switch leaves it focused
+    if (closed.current || event.currentTarget.contains(event.relatedTarget) || document.activeElement === event.target) return
+    if (empty) close(false)
+    else rename(false)
   }
 
   return (
-    <form className="speaker-edit" onSubmit={everywhere} onKeyDown={(event) => event.key === 'Escape' && onDone(true)}>
+    // a click between the buttons is not leaving the form
+    <form className="speaker-edit" onSubmit={everywhere} onKeyDown={onKeyDown} onBlur={onBlur}
+      onMouseDown={(event) => event.target === event.currentTarget && event.preventDefault()}>
       <LineInput aria-label="Speaker name" aria-invalid={refused && empty} maxLength={NAME_CHARS} value={name} selectAll={untouched}
         onText={onDraft} />
       <button type="submit" className="btn">{speaker === null ? 'Name in every clip' : 'Rename in every clip'}</button>
       <button type="button" className="btn" onClick={here}>Only this paragraph</button>
-      <button type="button" className="btn" onClick={() => onDone(true)}>Cancel</button>
+      <button type="button" className="btn" onClick={() => close(true)}>Cancel</button>
     </form>
   )
 }

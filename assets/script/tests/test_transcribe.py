@@ -11,9 +11,16 @@ SCRIPT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPT_DIR))
 
 import captions  # noqa: E402
+import speakers  # noqa: E402
 import transcribe  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
+
+
+@pytest.fixture(autouse=True)
+def no_detection(monkeypatch):
+    """Words are left without speakers, so that no test here needs the models."""
+    monkeypatch.setattr(speakers, "label", lambda sound, words, count: words)
 
 
 def make_clip(path: Path, sound: str = "sine=frequency=300:duration=2") -> Path:
@@ -82,6 +89,104 @@ def test_a_word_with_nothing_loud_in_it_is_left_where_whisper_put_it():
     assert transcribe.tighten([word(5.0, 5.6, "um")], loudness) == [word(5.0, 5.6, "um")]
 
 
+# ---------------------------------------------------------------- words with almost no length
+
+def spans(words):
+    return [(w["start"], w["end"]) for w in words]
+
+
+def spread(*given, seconds=10.0):
+    words = [word(a, b, str(i)) for i, (a, b) in enumerate(given)]
+    got = transcribe.spread(words, seconds)
+    assert [w["text"] for w in got] == [w["text"] for w in words]
+    mids = [(a + b) / 2 for a, b in spans(got)]
+    assert all(0 <= a < b <= seconds for a, b in spans(got))
+    assert all(a[1] <= b[0] for a, b in zip(spans(got), spans(got)[1:]))
+    assert len(set(mids)) == len(mids) and mids == sorted(mids)
+    return spans(got)
+
+
+def test_words_that_are_long_enough_are_not_moved():
+    assert spread((0.0, 0.4), (0.4, 0.45), (2.0, 3.0)) == [(0.0, 0.4), (0.4, 0.45), (2.0, 3.0)]
+
+
+def test_a_word_with_no_length_is_given_fifty_milliseconds():
+    assert spread((1.0, 1.0), (2.0, 2.5)) == [(1.0, 1.05), (2.0, 2.5)]
+    assert spread((1.0, 1.0), (1.0, 1.5)) == [(1.0, 1.05), (1.05, 1.5)]          # the next word makes room
+
+
+def test_several_in_a_row_follow_one_another():
+    assert spread((1.0, 1.0), (1.0, 1.0), (1.0, 1.0), (1.0, 2.0)) == [(1.0, 1.05), (1.05, 1.1), (1.1, 1.15), (1.15, 2.0)]
+
+
+def test_at_the_end_of_the_clip_they_make_room_backwards():
+    assert spread((9.0, 10.0), (10.0, 10.0), (10.0, 10.0)) == [(9.0, 9.9), (9.9, 9.95), (9.95, 10.0)]
+
+
+def test_times_past_the_end_and_overlaps_are_put_right():
+    assert spread((0.0, 1.0), (0.5, 1.5), (9.5, 12.0)) == [(0.0, 1.0), (1.0, 1.5), (9.5, 10.0)]
+
+
+def test_a_clip_too_short_for_them_all_shares_out_what_there_is():
+    spread(*[(0.0, 0.0)] * 5, seconds=0.1)
+
+
+def test_words_are_spread_in_the_transcript(tmp_path):
+    clip = make_clip(tmp_path / "a.mp4")
+    got = transcribe.ensure(tmp_path, [clip], "en", heard((2.0, 2.0, "so"), (2.0, 2.0, "yes")), quiet)["a.mp4"]
+    assert spans(got["words"]) == [(1.9, 1.95), (1.95, 2.0)]
+
+
+# ---------------------------------------------------------------- who is speaking
+
+def labeller(monkeypatch, fail=None):
+    """Stands in for speaker detection; remembers what it was asked."""
+    calls = []
+
+    def label(sound, words, count):
+        calls.append((sound.exists(), spans(words), count))
+        if fail:
+            raise RuntimeError(fail)
+        return [{**w, "speaker": f"Speaker {i + 1}"} for i, w in enumerate(words)]
+
+    monkeypatch.setattr(speakers, "label", label)
+    return calls
+
+
+def test_a_new_transcript_names_the_speakers_after_the_words_are_spread(tmp_path, monkeypatch):
+    calls, said = labeller(monkeypatch), []
+    clip = make_clip(tmp_path / "a.mp4")
+    transcribe.ensure(tmp_path, [clip], "en", heard((0.5, 0.5, "so"), (1.0, 1.5, "yes")), said.append, speakers=3)
+    assert [w["speaker"] for w in saved(tmp_path, "a.mp4")["words"]] == ["Speaker 1", "Speaker 2"]
+    assert calls == [(True, [(0.5, 0.55), (1.0, 1.5)], 3)]
+    assert said == ["Transcribing 1 of 1: a.mp4", "Finding who is speaking in a.mp4"]
+
+
+def test_an_existing_transcript_is_never_relabelled(tmp_path, monkeypatch):
+    clip = make_clip(tmp_path / "a.mp4")
+    transcribe.ensure(tmp_path, [clip], "en", heard((0.0, 0.5, "Hello")), quiet)
+    path = tmp_path / "transcripts" / "a.mp4.json"
+    before, calls = path.read_bytes(), labeller(monkeypatch)
+    transcribe.ensure(tmp_path, [clip], "en", heard(), quiet, speakers=2)
+    assert path.read_bytes() == before and calls == []
+
+
+@pytest.mark.parametrize("count, spoken", [(1, ((0.0, 0.5, "Hello"),)), (None, ())])
+def test_no_detection_when_it_is_off_or_nothing_was_said(tmp_path, monkeypatch, count, spoken):
+    calls, said = labeller(monkeypatch), []
+    transcribe.ensure(tmp_path, [make_clip(tmp_path / "a.mp4")], "en", heard(*spoken), said.append, speakers=count)
+    assert calls == [] and said == ["Transcribing 1 of 1: a.mp4"]
+
+
+def test_a_failed_detection_keeps_the_transcript_and_says_so(tmp_path, monkeypatch):
+    labeller(monkeypatch, fail="Traceback...\nwrong checksum")
+    said = []
+    transcribe.ensure(tmp_path, [make_clip(tmp_path / "a.mp4")], "en", heard((0.0, 0.5, "Hello")), said.append)
+    assert saved(tmp_path, "a.mp4")["words"] == [word(0.0, 0.5, "Hello")]
+    assert said[-1] == ("Note: a.mp4 has no speaker names: wrong checksum. "
+                        "To try again, delete transcripts/a.mp4.json")
+
+
 # ---------------------------------------------------------------- one file per clip
 
 def test_a_transcript_holds_the_words_and_twenty_peaks_a_second(tmp_path):
@@ -95,7 +200,7 @@ def test_a_transcript_holds_the_words_and_twenty_peaks_a_second(tmp_path):
     assert data["words"] == [word(1.0, 1.5, "Hello")]
     assert len(data["peaks"]) == pytest.approx(40, abs=1)
     assert max(data["peaks"][:18]) <= 2 and min(data["peaks"][22:38]) >= 90 and max(data["peaks"]) == 100
-    assert said == ["Transcribing 1 of 1: a.mp4"]
+    assert said == ["Transcribing 1 of 1: a.mp4", "Finding who is speaking in a.mp4"]
 
 
 def test_a_transcript_is_made_once_and_the_users_corrections_survive(tmp_path):
@@ -106,7 +211,7 @@ def test_a_transcript_is_made_once_and_the_users_corrections_survive(tmp_path):
     listen, said = heard((0.0, 0.5, "Helo")), []
     got = transcribe.ensure(tmp_path, clips, None, listen, said.append)
     assert got["a.mp4"]["words"][0]["text"] == "Hello" and "Hello" in path.read_text()
-    assert len(listen.calls) == 1 and said == ["Transcribing 1 of 1: b.mp4"]
+    assert len(listen.calls) == 1 and said == ["Transcribing 1 of 1: b.mp4", "Finding who is speaking in b.mp4"]
 
 
 def test_a_changed_clip_is_transcribed_again(tmp_path):

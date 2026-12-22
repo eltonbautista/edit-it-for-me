@@ -128,6 +128,17 @@ def test_a_shot_with_the_wrong_number_of_frames_is_never_joined(tmp_path, source
     assert all(".part" in name for name in shot_files(tmp_path / "cache"))
 
 
+@pytest.mark.parametrize("progress", ["", "progress=end\n"])
+def test_an_ffmpeg_that_reports_no_frame_is_said_plainly(tmp_path, source, monkeypatch, progress):
+    def silent(self, command):
+        Path(command[-1]).write_bytes(b"")
+        return progress
+
+    monkeypatch.setattr(render._Encoders, "run", silent)
+    with pytest.raises(RuntimeError, match="encoded 0 frames where 15 were planned"):
+        render_picture([Shot(source, 0, 15)], SMALL, "crop", tmp_path / "cache", say=lambda _: None)
+
+
 def test_blur_keeps_the_whole_picture_and_a_crop_chooses_part_of_it(tmp_path):
     source = tmp_path / "halves.mp4"   # left half black, right half white
     ff("-f", "lavfi", "-i", "color=black:s=640x360:r=30:d=1", "-vf", "drawbox=x=320:w=320:h=360:color=white:t=fill",

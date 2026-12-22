@@ -251,7 +251,6 @@ export function ScriptView({ onSeek, currentKey, clipboardRef }: ScriptViewProps
       const block = blocks.find((b) => b.key === speaker)
       if (block && 'words' in block) openEditor(true, block.words)
     } else if (wordAt(event.currentTarget, target) >= 0) {
-      setEditing(null) // going back to the words gives up an open name box
       if (!event.shiftKey && from === to && words[from]) onSeek(words[from])
     }
   }

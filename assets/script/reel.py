@@ -12,9 +12,9 @@ It reads everything from the folder, so there is nothing to type:
   narration.txt        optional voiceover, one line per cut, spoken with macOS `say`
 
 Steps: make a first cut if there is none (every clip whole, or suggested highlights) -> snap cuts to the music's
-beat -> take out pauses -> transcribe the clips (transcribe.py, once each) -> follow faces in landscape clips ->
-draw captions from the transcripts -> render (render.py, soundtrack.py) -> mix music and narration -> reel.mp4,
-and the words as subtitle files in exports/. Your cuts.txt is never changed by the beat snapping: the snapped
+beat -> take out pauses -> transcribe the clips and tell the speakers apart (transcribe.py and speakers.py, once
+each) -> follow faces in landscape clips -> draw captions from the transcripts -> render (render.py, soundtrack.py)
+-> mix music and narration -> reel.mp4, and the words as subtitle files in exports/. Your cuts.txt is never changed by the beat snapping: the snapped
 timings are used for the render only.
 .reel-cache/ keeps what has been encoded and decoded, so the next render only does what changed.
 status.json says what the render is doing, for the app.
@@ -291,7 +291,7 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
     # 5. who says what when: slow the first time, so only after everything that could stop the render
     listen = transcriber or transcribe.whisper(s["language"])
     used_clips = list(dict.fromkeys(seg.src for seg in segments))
-    transcripts = transcribe.ensure(folder, used_clips, s["language"], listen, say, made)
+    transcripts = transcribe.ensure(folder, used_clips, s["language"], listen, say, made, s["speakers"])
     unheard = [name for name in (transcribe.clip_name(folder, src) for src in used_clips) if name not in transcripts]
     by_clip = {str(src): transcripts.get(transcribe.clip_name(folder, src), {}) for src in used_clips}
 

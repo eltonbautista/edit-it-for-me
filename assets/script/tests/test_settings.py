@@ -167,3 +167,15 @@ def test_a_language_code_is_read_in_any_case():
 def test_a_language_written_as_a_word_says_how_to_write_it(bad):
     with pytest.raises(SystemExit, match='"language" has an invalid value: write a short code such as "en"'):
         settings.parse(json.dumps({"language": bad}))
+
+
+def test_speakers_is_worked_out_unless_said(tmp_path):
+    assert settings.DEFAULTS["speakers"] is None
+    for value in (None, 1, 3):
+        assert settings.parse(json.dumps({"speakers": value}))["speakers"] == value
+
+
+@pytest.mark.parametrize("bad", ["0", "-2", "2.5", '"2"', "true"])
+def test_a_bad_number_of_speakers_is_refused(bad):
+    with pytest.raises(SystemExit, match='"speakers" has an invalid value'):
+        settings.parse('{"speakers": %s}' % bad)

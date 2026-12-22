@@ -4,6 +4,7 @@ numpy
 opencv-python-headless<5   # 5.x no longer ships the face-detection files reframe.py uses
 pillow                     # draws the captions
 faster-whisper             # captions and summarize.py transcripts (runs on this machine)
+sherpa-onnx                # works out who is speaking (runs on this machine)
 # to run the tests (assets/script/tests):
 pytest
 pytest-xdist               # runs them on several cores: pytest -n 4

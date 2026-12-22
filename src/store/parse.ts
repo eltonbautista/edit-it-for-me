@@ -56,6 +56,7 @@ const VALIDATORS: Record<keyof ReelSettings, (value: unknown) => boolean> = {
   fps: (v) => v === 24 || v === 25 || v === 30 || v === 60,
   firstCut: (v) => v === 'everything' || v === 'highlights',
   language: (v) => v === null || typeof v === 'string',
+  speakers: (v) => v === null || (Number.isInteger(v) && (v as number) >= 1),
 }
 
 /**

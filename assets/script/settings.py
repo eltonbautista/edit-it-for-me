@@ -38,6 +38,7 @@ DEFAULTS: Dict[str, Any] = {
     "fps": 30,
     "firstCut": "everything",
     "language": None,
+    "speakers": None,
 }
 
 
@@ -74,6 +75,7 @@ VALID = {
     "fps": lambda v: type(v) is int and v in (24, 25, 30, 60),   # whole numbers: the sound is cut in samples per frame
     "firstCut": lambda v: v in ("everything", "highlights"),
     "language": lambda v: v is None or isinstance(v, str) and re.fullmatch(r"\s*([A-Za-z]{2,3})?\s*", v) is not None,
+    "speakers": lambda v: v is None or type(v) is int and v >= 1,
 }
 
 HINTS = {"language": ': write a short code such as "en" or "fr", or leave it empty'}

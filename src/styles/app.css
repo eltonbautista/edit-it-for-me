@@ -165,6 +165,7 @@ input[aria-invalid='true'] { border-color: var(--warn-ink); outline: 2px solid v
 .opts { background: var(--pn); border: 1px solid var(--ln); border-radius: 14px; padding: 12px; display: flex; flex-direction: column; gap: 9px; font: 13px var(--font-ui); }
 .opt { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .opt span { color: var(--t2); }
+.opt__hint { margin: -4px 0 0; font-size: 12px; color: var(--t2); }
 .opt select, .opt__num, .opt__text { border: 1px solid var(--ln); border-radius: 8px; background: var(--bg); padding: 4px 8px; font: 600 13px var(--font-ui); }
 .opt__num { width: 70px; text-align: right; }
 .opt__text { width: 150px; }

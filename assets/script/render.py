@@ -298,7 +298,7 @@ def _encode(shot: Shot, fps: int, seek_at: int, last: float, filters: str, track
                                      "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
                                      "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
                                      "-video_track_timescale", "30000", str(part)])
-            made = int(progress.rsplit("frame=", 1)[-1].split()[0])
+            made = int(progress.rsplit("frame=", 1)[1].split()[0]) if "frame=" in progress else 0
             if made != shot.frames:   # joining it would put everything after it out of step with the sound
                 raise RuntimeError(f"{shot.src.name}: encoded {made} frames where {shot.frames} were planned")
     finally:

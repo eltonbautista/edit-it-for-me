@@ -421,6 +421,16 @@ describe('ScriptView', () => {
       expect(state.saveError).toEqual({ what: 'transcript', message: expect.stringContaining('"to" was not saved') })
     })
 
+    it('saves a changed word when focus leaves the script', async () => {
+      const { user } = setup()
+      const elsewhere = document.body.appendChild(document.createElement('button')) // a tab, or a folder
+      await user.dblClick(word('two'))
+      await user.keyboard('to')
+      await user.click(elsewhere)
+      expect(said('a.mp4')).toBe('one to three four five.')
+      elsewhere.remove()
+    })
+
     it('works while the cut list is read-only', async () => {
       const { user } = setup(CUTS, { readOnly: true })
       await user.dblClick(word('two'))
@@ -480,11 +490,61 @@ describe('ScriptView', () => {
       expect(speakers('a.mp4')).toEqual(['Ann', 'Ann'])
     })
 
-    it('gives up the name box when the person goes back to the words', async () => {
-      const { user } = setup()
-      await user.click(screen.getByRole('button', { name: 'Speaker Ann. Rename' }))
+    const open = (user: ReturnType<typeof userEvent.setup>, name = 'Ann') =>
+      user.click(screen.getByRole('button', { name: `Speaker ${name}. Rename` }))
+    const nameBox = () => screen.queryByRole('textbox', { name: 'Speaker name' })
+
+    it('saves a changed name when the person goes back to the words, as Enter does', async () => {
+      const { user } = setup(CUTS, { transcripts: ann })
+      await user.click(screen.getAllByRole('button', { name: 'Speaker Ann. Rename' })[0])
+      await user.keyboard('Anne')
       await user.click(word('seven'))
-      expect(screen.queryByRole('textbox', { name: 'Speaker name' })).not.toBeInTheDocument()
+      expect(nameBox()).not.toBeInTheDocument()
+      expect(corrected()).toEqual(['a.mp4', 'b.mp4'])
+      expect(speakers('b.mp4')).toEqual(Array(3).fill('Anne'))
+    })
+
+    it.each(['box', 'button'])('saves a changed name when focus leaves the form from its %s', async (from) => {
+      const { user } = setup()
+      const elsewhere = document.body.appendChild(document.createElement('button')) // a tab, or a folder
+      await open(user)
+      await user.keyboard('Anne')
+      if (from === 'button') {
+        await user.tab()
+        expect(corrected()).toEqual([]) // moving about inside the form saves nothing
+      }
+      await user.click(elsewhere)
+      expect(speakers('a.mp4')).toEqual(Array(5).fill('Anne'))
+      expect(speakers('b.mp4')).toEqual(Array(3).fill('Bob'))
+      expect(elsewhere).toHaveFocus()
+      elsewhere.remove()
+    })
+
+    it("saves the first name box when another speaker's is opened", async () => {
+      const { user } = setup()
+      await open(user)
+      await user.keyboard('Anne')
+      await open(user, 'Bob')
+      expect(speakers('a.mp4')).toEqual(Array(5).fill('Anne'))
+      expect(speakers('b.mp4')).toEqual(Array(3).fill('Bob'))
+      expect(nameBox()).toHaveValue('Bob')
+    })
+
+    it.each(['', '  '])('drops an empty name box that is left (%j)', async (typed) => {
+      const { user } = setup()
+      await open(user)
+      await user.keyboard(`{Backspace}${typed}`)
+      await user.click(word('seven'))
+      expect(nameBox()).not.toBeInTheDocument()
+      expect(corrected()).toEqual([])
+    })
+
+    it('keeps the name box when only the window loses focus', async () => {
+      const { user } = setup()
+      await open(user)
+      await user.keyboard('Anne')
+      fireEvent.blur(screen.getByRole('textbox', { name: 'Speaker name' })) // the box stays the focused element
+      expect(nameBox()).toHaveValue('Anne')
       expect(corrected()).toEqual([])
     })
 

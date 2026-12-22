@@ -56,6 +56,18 @@ describe('parseSettings', () => {
   })
 })
 
+describe('parseSettings: speakers', () => {
+  it('works it out unless a number is given', () => {
+    expect(parseSettings('{}').speakers).toBeNull()
+    expect(parseSettings('{"speakers":null}').speakers).toBeNull()
+    expect(parseSettings('{"speakers":3}').speakers).toBe(3)
+  })
+
+  it.each(['0', '-1', '2.5', '"2"', 'true'])('refuses %s', (bad) => {
+    expect(() => parseSettings(`{"speakers":${bad}}`)).toThrow('"speakers"')
+  })
+})
+
 describe('parseSettings: shape, size, first cut and language', () => {
   it('reads them', () => {
     const chosen = { aspect: '4:5', resolution: 2160, fps: 24, firstCut: 'highlights', language: 'fr' } as const

@@ -77,6 +77,8 @@ export interface ReelSettings {
   firstCut: 'everything' | 'highlights'
   /** The language spoken in the clips, like "en"; null lets the transcriber decide. */
   language: string | null
+  /** How many people speak; null works it out, 1 turns speaker detection off. Used when a clip is first transcribed. */
+  speakers: number | null
 }
 
 /** The defaults reel.py uses for any option not in reel.settings.json. Keep in step with assets/script/settings.py. */
@@ -108,6 +110,7 @@ export const DEFAULT_SETTINGS: ReelSettings = {
   fps: 30,
   firstCut: 'everything',
   language: null,
+  speakers: null,
 }
 
 /** status.json, written by reel.py: what the render is doing now. */

@@ -69,6 +69,7 @@ const languageProblem = (text: string) =>
   /^\s*([a-z]{2,3})?\s*$/i.test(text) ? null : 'Write a short code such as en or fr, or leave it empty.'
 
 const CAPS = ['none', '30', '60', '90']
+const SPEAKERS = [1, 2, 3, 4, 5, 6]
 
 export function OptionsPanel() {
   const { state, dispatch } = useProject()
@@ -112,6 +113,22 @@ export function OptionsPanel() {
         </select>
       </label>
       <TextBox key={`lang-${settings.language}`} label="Language" placeholder="automatic, or en, fr, ..." value={settings.language} check={languageProblem} onCommit={(language) => update({ language: language?.toLowerCase() ?? null })} />
+
+      <label className="opt">
+        <span>Speakers</span>
+        <select
+          aria-label="Speakers"
+          aria-describedby="speakers-hint"
+          value={settings.speakers ?? 'auto'}
+          onChange={(e) => update({ speakers: e.target.value === 'auto' ? null : Number(e.target.value) })}
+        >
+          <option value="auto">Work it out</option>
+          {(settings.speakers === null || SPEAKERS.includes(settings.speakers) ? SPEAKERS : [...SPEAKERS, settings.speakers]).map((n) => (
+            <option key={n} value={n}>{n === 1 ? 'Off' : n}</option>
+          ))}
+        </select>
+      </label>
+      <p className="opt__hint" id="speakers-hint">Used when a clip is first transcribed.</p>
 
       <label className="opt">
         <span>Fit</span>
