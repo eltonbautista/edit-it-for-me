@@ -298,6 +298,29 @@ describe('useCutPlayer', () => {
     expect(player().playing).toBe(false)
   })
 
+  it('plays a take from its start to its end, across its cuts', async () => {
+    const { video, frame, player } = await play([cut('a.mp4', 0, 2), cut('a.mp4', 5, 6), cut('a.mp4', 7, 9)])
+    await act(async () => player().playTake({ text: '', cutIndex: 0, from: 1.5, lastCutIndex: 2, to: 8 }))
+    await settle()
+    expect(video.currentTime).toBe(1.5)
+    await frame(2)
+    await frame(6)
+    expect(video.currentTime).toBe(7)
+    await frame(7.9)
+    expect(player().playing).toBe(true)
+    await frame(8)
+    expect(player().playing).toBe(false)
+  })
+
+  it('stops at the end of a take that ends with its cut, without going into the next', async () => {
+    const { video, frame, player } = await play([cut('a.mp4', 0, 2), cut('a.mp4', 5, 6)])
+    await act(async () => player().playTake({ text: '', cutIndex: 0, from: 0.5, lastCutIndex: 0, to: 2 }))
+    await settle()
+    await frame(2)
+    expect(player().playing).toBe(false)
+    expect(video.currentTime).toBe(2)
+  })
+
   it('plays on as usual once the person presses Play or moves', async () => {
     const { video, frame, player, toggle, seek } = await play([cut('a.mp4', 0, 8)])
     await act(async () => player().playAround(0, 3, 3.5))

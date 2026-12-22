@@ -1,26 +1,42 @@
 /**
- * What can be taken out of the edit in one go: filler words, words said twice and long pauses. Everything is worked out
- * from the script as it is now, each within one cut, and applying only trims and splits cuts.
+ * What can be taken out of the edit in one go: filler words, words said twice, long pauses and retakes. Everything is
+ * worked out from the script as it is now, and applying only trims, splits and drops cuts. All but a retake lie within
+ * one cut.
  *
  * `from` and `to` are edges cuts.txt can write, chosen so that no other word's middle falls between them.
  */
 import { clipName } from './clipName'
 import { newId } from './id'
 import { lookup } from './lookup'
-import { edgeBetween, scriptWords } from './script'
+import { edgeBetween, scriptWords, SENTENCE_END } from './script'
 import type { ScriptWord, Transcripts } from './script'
 import { MIN_CUT_SECONDS } from './types'
 import type { Cut, Word } from './types'
 
-export interface Suggestion {
+/** A stretch of one cut to remove, in source seconds. `to` is Infinity for the rest of a cut that runs to its clip's end. */
+export interface Span {
+  cutIndex: number
+  from: number
+  to: number
+}
+
+/** A take as it plays: from a source time in one cut to one in the same or a later cut. */
+export interface Take {
+  text: string
+  cutIndex: number
+  from: number
+  lastCutIndex: number
+  to: number
+}
+
+export interface Suggestion extends Span {
   /** Names the words by their place in their clip, so it stays the same when cuts change. */
   id: string
   kind: 'filler' | 'repeat' | 'pause' | 'retake'
   label: string
-  cutIndex: number
-  /** Source seconds to remove. `to` is Infinity for the rest of a cut that runs to the end of its clip. */
-  from: number
-  to: number
+  /** A retake's words in the cuts after the first. */
+  more?: Span[]
+  retake?: { removed: Take; kept: Take }
 }
 
 /** Seconds by clip, as cuts.txt names it. */
@@ -37,6 +53,16 @@ const LONG_PAUSE = 0.7
 /** Less than this between a first or last word and its cut's edge goes with the word, as when the word is deleted. */
 const EDGE_SECONDS = 1
 const EPS = 1e-6
+/** A take is compared with this many sentences of its clip that follow it. */
+const NEXT_TAKES = 4
+/** Fewer words than this are too little to tell a retake by. */
+const SHORTEST_TAKE = 3
+/** A first try broken off counts when this many opening words match. */
+const FALSE_START = 4
+/** A longer "sentence" is speech without punctuation or pauses: nobody retakes that, and comparing it would be slow. */
+const LONGEST_TAKE = 200
+/** Heard either side of a take's words when it is played, where no other word is that close. */
+const TAKE_AIR = 0.15
 /** The shortest piece that can be written: a hundredth over MIN_CUT_SECONDS. */
 const SHORTEST = MIN_CUT_SECONDS + 0.01
 
@@ -44,8 +70,9 @@ const SHORTEST = MIN_CUT_SECONDS + 0.01
 const plain = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '')
 const bare = (text: string) => text.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{M}\p{N}]+$/gu, '')
 
-/** Fillers and repeats start ticked, apart from the phrases that often mean something. */
+/** Retakes and the filler phrases that often mean something are for the person to tick; the rest start ticked. */
 export function startsTicked(suggestion: Suggestion): boolean {
+  if (suggestion.kind === 'retake') return false
   return suggestion.kind !== 'filler' || FILLERS.has(plain(suggestion.label))
 }
 
@@ -147,6 +174,140 @@ export function findPauses(words: ScriptWord[], longest: number, keep = 0.25): S
   return found
 }
 
+/**
+ * The silence heard between two words that play one after the other, as the edit is now, or null when the second does
+ * not carry on from the first: it is of another clip, or from further back.
+ */
+function pauseBetween(a: ScriptWord, b: ScriptWord, cuts: Cut[]): number | null {
+  const clip = clipName(a.file)
+  if (clip !== clipName(b.file) || b.word.start + b.word.end < a.word.start + a.word.end) return null
+  if (a.cutIndex === b.cutIndex) return b.word.start - a.word.end
+  // without the cuts, the time between words of two of them is not a pause anyone hears
+  if (cuts.length === 0) return 0
+  let pause = 0
+  for (let i = a.cutIndex + 1; i <= b.cutIndex; i++) {
+    const [before, cut] = [cuts[i - 1], cuts[i]]
+    if (clipName(cut.file) !== clip || before.end === null || cut.start < before.end - EPS) return null
+    if (i - 1 === a.cutIndex) pause += Math.max(0, before.end - a.word.end)
+    pause += Math.max(0, i === b.cutIndex ? b.word.start - cut.start : (cut.end ?? cut.start) - cut.start)
+  }
+  return pause
+}
+
+/** The words as sentences: each ends at its punctuation, a long pause, or where another clip or speaker comes in. */
+function sentences(words: ScriptWord[], cuts: Cut[]): ScriptWord[][] {
+  const result: ScriptWord[][] = []
+  words.forEach((word, i) => {
+    const before = words[i - 1]
+    const pause = before && !SENTENCE_END.test(before.word.text) && before.word.speaker === word.word.speaker
+      ? pauseBetween(before, word, cuts)
+      : null
+    if (pause === null || pause > LONG_PAUSE + EPS) result.push([word])
+    else result[result.length - 1].push(word)
+  })
+  return result
+}
+
+/** The length of the longest run of words, not necessarily together, that both say in the same order. */
+function inCommon(a: string[], b: string[]): number {
+  const row = new Array<number>(b.length + 1).fill(0)
+  for (const word of a) {
+    let diagonal = 0
+    for (let j = 1; j <= b.length; j++) {
+      const above = row[j]
+      row[j] = word === b[j - 1] ? diagonal + 1 : Math.max(above, row[j - 1])
+      diagonal = above
+    }
+  }
+  return row[b.length]
+}
+
+/** Whether `b` is another go at `a`: it shares 0.7 of the words, or `a` breaks off after opening the same way. */
+function saysAgain(a: string[], b: string[]): boolean {
+  if (Math.min(a.length, b.length) < SHORTEST_TAKE || Math.max(a.length, b.length) > LONGEST_TAKE) return false
+  if (a.length >= FALSE_START && a.length < b.length && a.slice(0, FALSE_START).every((word, i) => word === b[i])) return true
+  // 2 * common / total >= 0.7, in whole numbers
+  const needed = 7 * (a.length + b.length)
+  return 20 * Math.min(a.length, b.length) >= needed && 20 * inCommon(a, b) >= needed
+}
+
+/** A sentence as it is compared. */
+interface Line {
+  words: ScriptWord[]
+  said: string[]
+  clip: string | null
+}
+
+/** Whether two sentences show some of the same footage, as when a line is copied to open the reel. */
+const sameFootage = (a: Line, b: Line) => {
+  const words = new Set(b.words.map((w) => w.index))
+  return a.words.some((w) => words.has(w.index))
+}
+
+function takeOf(words: ScriptWord[], cuts: Cut[], runs: Map<number, ScriptWord[]>): Take {
+  const first = words[0]
+  const last = words[words.length - 1]
+  const before = runs.get(first.cutIndex)!
+  const after = runs.get(last.cutIndex)!
+  const previous = before[before.indexOf(first) - 1]?.word.end ?? 0
+  const following = after[after.indexOf(last) + 1]?.word.start ?? Infinity
+  return {
+    text: words.map((w) => w.word.text).join(' '),
+    cutIndex: first.cutIndex,
+    from: Math.max(cuts[first.cutIndex]?.start ?? 0, Math.min(first.word.start, Math.max(previous, first.word.start - TAKE_AIR))),
+    lastCutIndex: last.cutIndex,
+    to: Math.min(cuts[last.cutIndex]?.end ?? Infinity, Math.max(last.word.end, Math.min(following, last.word.end + TAKE_AIR))),
+  }
+}
+
+/**
+ * Sentences said again soon after by the same speaker in the same clip: every try but the last is offered, against the
+ * one that stays. `cuts` are the ones the words are in; they tell how long a pause between two cuts now is.
+ */
+export function findRetakes(words: ScriptWord[], cuts: Cut[] = []): Suggestion[] {
+  const lines: Line[] = sentences(words, cuts).map((sentence) => ({
+    words: sentence,
+    said: sentence.map((w) => plain(w.word.text)).filter(Boolean),
+    clip: clipName(sentence[0].file),
+  }))
+  // what follows each in its clip, and the take that stays in its place; from the last, so a chain ends at its last
+  const later = new Map<string | null, number[]>()
+  const kept: (number | undefined)[] = []
+  for (let i = lines.length - 1; i >= 0; i--) {
+    const line = lines[i]
+    let next = later.get(line.clip)
+    if (!next) later.set(line.clip, (next = []))
+    for (const j of next) {
+      const other = lines[j]
+      if (other.words[0].word.speaker !== line.words[0].word.speaker) continue
+      if (!saysAgain(line.said, other.said) || sameFootage(line, other)) continue
+      kept[i] = kept[j] ?? j // the furthest of those that match, as they come in order
+    }
+    next.unshift(i)
+    if (next.length > NEXT_TAKES) next.pop()
+  }
+
+  const runs = new Map(byCut(words).map((run) => [run[0].cutIndex, run]))
+  const name = namer()
+  return lines.flatMap(({ words: sentence }, i) => {
+    const stays = kept[i]
+    if (stays === undefined) return []
+    const spans: Span[] = []
+    for (const part of byCut(sentence)) {
+      const run = runs.get(part[0].cutIndex)!
+      const first = run.indexOf(part[0])
+      const removed = span(run, first, first + part.length - 1)
+      if (!removed) return [] // a word of it no cut can tell from its neighbour
+      spans.push({ cutIndex: part[0].cutIndex, ...removed })
+    }
+    const [head, ...more] = spans
+    const retake = { removed: takeOf(sentence, cuts, runs), kept: takeOf(lines[stays].words, cuts, runs) }
+    const suggestion: Suggestion = { id: name('retake', sentence[0], sentence[sentence.length - 1]), kind: 'retake', label: retake.removed.text, ...head, retake }
+    if (more.length > 0) suggestion.more = more
+    return [suggestion]
+  })
+}
+
 /** Where the last word of each transcript ends, looked up once per list of words. */
 const lastEnds = new WeakMap<Word[], number>()
 
@@ -171,7 +332,7 @@ export function findCleanups(cuts: Cut[], transcripts: Transcripts, durations: D
   const runs = new Map(byCut(words).map((run) => [run[0].cutIndex, run]))
   const middle = ({ word }: ScriptWord) => (word.start + word.end) / 2
   /** A first or last word takes a short lead-in or tail with it, which would otherwise be left as a cut of silence. */
-  const toEdges = (s: Suggestion): Suggestion => {
+  const trimmed = <T extends Span>(s: T): T => {
     const cut = cuts[s.cutIndex]
     const run = runs.get(s.cutIndex)!
     let { from, to } = s
@@ -182,13 +343,27 @@ export function findCleanups(cuts: Cut[], transcripts: Transcripts, durations: D
     }
     return { ...s, from, to }
   }
-  return [...findFillers(words), ...findPauses(words, LONG_PAUSE)]
+  /** A take over several cuts goes whole: to the edges where it runs on, with any wordless cut between. */
+  const toEdges = (s: Suggestion): Suggestion => {
+    if (!s.more) return trimmed(s)
+    const parts = new Map([s, ...s.more].map((part) => [part.cutIndex, trimmed<Span>(part)]))
+    const last = s.more[s.more.length - 1].cutIndex
+    const spans: Span[] = []
+    for (let i = s.cutIndex; i <= last; i++) {
+      const from = i === s.cutIndex ? parts.get(i)!.from : cuts[i].start
+      const to = i === last ? parts.get(i)!.to : (cuts[i].end ?? Infinity)
+      spans.push({ cutIndex: i, from, to })
+    }
+    const [head, ...more] = spans
+    return { ...s, ...head, more }
+  }
+  return [...findFillers(words), ...findPauses(words, LONG_PAUSE), ...findRetakes(words, cuts)]
     .map(toEdges)
     .sort((a, b) => a.cutIndex - b.cutIndex || a.from - b.from)
 }
 
 /** What is left of [start, end) without the spans, none too short to write. */
-function remaining(start: number, end: number, spans: Suggestion[]): [number, number][] {
+function remaining(start: number, end: number, spans: Span[]): [number, number][] {
   const kept: [number, number][] = []
   let at = start
   for (const { from, to } of [...spans].sort((a, b) => a.from - b.from)) {
@@ -213,11 +388,13 @@ function remaining(start: number, end: number, spans: Suggestion[]): [number, nu
 
 /** The cuts without what the suggestions cover. The first piece of a cut keeps its id and comment. */
 export function applySuggestions(cuts: Cut[], suggestions: Suggestion[]): Cut[] {
-  const spans = new Map<number, Suggestion[]>()
+  const spans = new Map<number, Span[]>()
   for (const suggestion of suggestions) {
-    const list = spans.get(suggestion.cutIndex)
-    if (list) list.push(suggestion)
-    else spans.set(suggestion.cutIndex, [suggestion])
+    for (const span of [suggestion, ...(suggestion.more ?? [])]) {
+      const list = spans.get(span.cutIndex)
+      if (list) list.push(span)
+      else spans.set(span.cutIndex, [span])
+    }
   }
   return cuts.flatMap((cut, i) => {
     const removed = spans.get(i)

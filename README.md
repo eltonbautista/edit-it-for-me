@@ -36,7 +36,7 @@ The app can't run programs. That is on purpose, so it stays safe and simple. Ins
 - **Safe sync with Claude.** Edits are saved to `cuts.txt` shortly after you make them. If Claude rewrites the file while you have unsaved edits, you choose which version to keep, so nothing is overwritten silently. If a line can't be parsed, the app goes read-only and leaves the file alone.
 - **Your file stays yours.** Lines, comments, spacing and line endings you didn't touch are written back exactly as they were.
 - **Preview** of the edit as you change it, played straight from your clips without rendering (with captions, in the reel's shape), of the latest `reel.mp4`, or of any source clip.
-- **Clean-up** of filler words, repeats and long pauses: tick what to take out and remove it in one step. See [Clean-up](#clean-up).
+- **Clean-up** of filler words, repeats, long pauses and retakes: tick what to take out and remove it in one step. See [Clean-up](#clean-up).
 - **Summary notes** on the selected cut: what was said and where the picture changes inside it.
 - **Options and command.** Fit, remove pauses, music (with ducking, beat sync, your own cut times and where the song starts), captions, face-following, narration voice, your own voiceover, loudness, length cap. Options are saved to `reel.settings.json` and read by `reel.py`, so the command you copy has none in it.
 - **Reference box.** Paste a link to an edit you like (or name a saved video) and see its pace, beat, sound and look, then have your cuts follow its rhythm.
@@ -181,6 +181,7 @@ Once your clips are transcribed, the **Clean-up** panel lists what can be taken 
 - **Filler words:** um, umm, uh, uhh, er, erm, ah, hmm, mm, mhm. Also like, you know, I mean, sort of, kind of, so, right, actually, basically, but only when set off by commas on both sides. These often mean something, so they start unticked.
 - **Repeats:** one to four words said twice in a row, by the same speaker, within 0.6 s. The first one is removed.
 - **Long pauses:** silences over 0.7 s between two words of a cut are shortened to 0.25 s.
+- **Retakes:** a sentence said again soon after, by the same speaker in the same clip. It is compared with the next four sentences; it counts if the two share at least 0.7 of their words in the same order, or if it breaks off after opening with the same four or more words. The last take is kept and each earlier one is offered on its own, unticked, with both takes shown and a **▶** for each that plays just that take. A sentence ends at `.` `?` `!` or a pause over 0.7 s, and can run over several cuts. Sentences under three words or over 200 are not compared.
 
 The filler lists are English. Whisper may leave out an "um" it heard; one that isn't in the script can't be found. The list follows your edits and corrections, and nothing about it is saved.
 
@@ -280,7 +281,7 @@ Text and number boxes save when you click away (the Reference box also saves on 
 | --- | --- |
 | **Clips** | Every video in the folder. Click one to preview the source clip. |
 | **Preview** | **Edit** plays your cuts without rendering. It is a quick likeness: faces are not followed, a blurred fit shows black bars, and music, narration, pause removal and the length cap are only in the render. **Render** plays the latest `reel.mp4`. **Source clip** has **Set In**, **Set Out** and **Add cut** to build cuts from the playhead. |
-| **Clean-up** | Filler words, repeats and long pauses to remove. See [Clean-up](#clean-up). |
+| **Clean-up** | Filler words, repeats, long pauses and retakes to remove. See [Clean-up](#clean-up). |
 | **Summary notes** | For the selected cut: what was said, and where the picture changes inside it (needs `summary.json`). |
 
 ---

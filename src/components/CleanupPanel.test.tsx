@@ -124,12 +124,29 @@ describe('CleanupPanel', () => {
 
   it('says when there is nothing to remove, and shows nothing without a transcript', () => {
     setup({ transcripts: { 'a.mp4': transcript('a.mp4', 'all good here') } })
-    expect(screen.getByText('No filler words, repeats or long pauses found.')).toBeInTheDocument()
+    expect(screen.getByText('No filler words, repeats, long pauses or retakes found.')).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Remove ticked' })).not.toBeInTheDocument()
   })
 
   it('is not there before any clip is transcribed', () => {
     setup({ transcripts: {} })
     expect(screen.queryByText('Clean-up')).not.toBeInTheDocument()
+  })
+
+  it('shows a retake with both takes, unticked, each with its own play button', async () => {
+    const takes = { 'my talk.mp4': transcript('my talk.mp4', 'We built the tunnel. We built a tunnel.') }
+    const { user } = setup({ transcripts: takes }, 'my talk.mp4 0 8\n')
+    const group = within(screen.getByRole('group', { name: 'Retakes (1)' }))
+    const tick = group.getByRole('checkbox', { name: 'Remove: We built the tunnel. 0:00' })
+    expect(tick).not.toBeChecked()
+    expect(tick).toHaveAccessibleDescription('Keep: We built a tunnel. 0:04')
+    await user.click(group.getByRole('button', { name: 'Play the take to remove, at 0:00' }))
+    expect(onPlay).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'retake' }), expect.objectContaining({ text: 'We built the tunnel.' }))
+    await user.click(group.getByRole('button', { name: 'Play the take to keep, at 0:04' }))
+    expect(onPlay).toHaveBeenLastCalledWith(expect.objectContaining({ kind: 'retake' }), expect.objectContaining({ text: 'We built a tunnel.' }))
+    await user.click(tick)
+    await user.click(remove())
+    expect(times()).toEqual([[4, 8]])
+    expect(state.past).toHaveLength(1)
   })
 })

@@ -14,7 +14,7 @@ const transcript: Transcript = {
 function show(settings: Partial<ReelSettings> = {}, cuts = 'a.mp4 0 4\n', skipped: string[] = []) {
   const listeners = new Set<(at: number) => void>()
   const player: CutPlayerApi = {
-    videoRef: () => {}, playing: false, skipped, toggle: vi.fn(), seek: vi.fn(), playAround: vi.fn(),
+    videoRef: () => {}, playing: false, skipped, toggle: vi.fn(), seek: vi.fn(), playAround: vi.fn(), playTake: vi.fn(),
     onTick: (listener) => {
       listeners.add(listener)
       listener(0)

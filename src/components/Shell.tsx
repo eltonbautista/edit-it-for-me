@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ComponentProps, KeyboardEvent } from 'react'
-import type { Suggestion } from '../core/cleanup'
+import type { Suggestion, Take } from '../core/cleanup'
 import { editTime, wordAt } from '../core/playback'
 import type { ScriptWord } from '../core/script'
 import type { Cut } from '../core/types'
@@ -48,9 +48,10 @@ function Project() {
     setPreviewView('edit')
     player.seek(editTime(state.doc.cuts, state.durations, word.cutIndex, word.word.start))
   }
-  const playSuggestion = ({ cutIndex, from, to }: Suggestion) => {
+  const playSuggestion = ({ cutIndex, from, to }: Suggestion, take?: Take) => {
     setPreviewView('edit')
-    player.playAround(cutIndex, from, to)
+    if (take) player.playTake(take)
+    else player.playAround(cutIndex, from, to)
   }
   const chooseClip = (file: string) => {
     setPreviewClip(file)

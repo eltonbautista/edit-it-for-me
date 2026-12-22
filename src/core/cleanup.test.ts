@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { applySuggestions, findCleanups, findFillers, findPauses, secondsSaved, startsTicked } from './cleanup'
+import { applySuggestions, findCleanups, findFillers, findPauses, findRetakes, secondsSaved, startsTicked } from './cleanup'
 import type { Suggestion } from './cleanup'
 import { parseCuts, serializeCuts } from './cutsFile'
 import { scriptWords } from './script'
@@ -186,6 +186,168 @@ describe('secondsSaved', () => {
   })
 })
 
+/** Retakes as [the take removed, the take kept]. */
+const pairs = (suggestions: Suggestion[]) => suggestions.map((s) => [s.label, s.retake!.kept.text])
+const retakes = (text: string) => pairs(findRetakes(project(said(text)).words))
+const only = (cuts: Cut[], transcripts: Transcripts) => findCleanups(cuts, transcripts, {}).filter((s) => s.kind === 'retake')
+
+describe('findRetakes', () => {
+  it('keeps the last of three tries, offering each earlier one apart', () => {
+    const last = 'We started the company in 2019.'
+    expect(retakes(`We started a company in 2019. We start the company in 2019. ${last}`)).toEqual([
+      ['We started a company in 2019.', last],
+      ['We start the company in 2019.', last],
+    ])
+  })
+
+  it('finds a false start of four words', () => {
+    const full = 'I think we should talk about what happened next year.'
+    expect(retakes(`I think we should. ${full}`)).toEqual([['I think we should.', full]])
+    expect(retakes(`I think we. ${full}`)).toEqual([])
+  })
+
+  it('leaves what is too short to be a take', () => {
+    expect(retakes('Thank you. Thank you.')).toEqual([])
+  })
+
+  it('leaves two sentences that only open alike, and lists with parallel wording', () => {
+    expect(retakes('I want to go home. I want to eat some food now.')).toEqual([])
+    expect(retakes('The first thing is speed. The second thing is price.')).toEqual([])
+  })
+
+  it('takes 0.7 of the words being shared, in order, whatever their case and punctuation', () => {
+    // 7 of 10 and 10: exactly 0.7
+    expect(retakes('A b c d e f g x y z. q, A B "C" d E f g r s!')).toHaveLength(1)
+    expect(retakes('A b c d e f w x y z. q A B C d E f r s t.')).toEqual([])
+    expect(retakes('g f e d c b a. a b c d e f g.')).toEqual([])
+  })
+
+  it('looks no further than the next four sentences', () => {
+    const others = ['Red dogs run.', 'Cold rain falls.', 'Old men sing.', 'New cars stop.']
+    expect(retakes(`We built the tunnel. ${others.slice(0, 3).join(' ')} We built the tunnel.`)).toHaveLength(1)
+    expect(retakes(`We built the tunnel. ${others.join(' ')} We built the tunnel.`)).toEqual([])
+  })
+
+  it('never removes the last of a chain', () => {
+    // the first is like the second and not the third
+    const text = 'a b c d e f g. a b c d e x y. h c d e x y z.'
+    expect(retakes('a b c d e f g. h c d e x y z.')).toEqual([])
+    expect(retakes(text).map(([, kept]) => kept)).toEqual(['h c d e x y z.', 'h c d e x y z.'])
+  })
+
+  it('ends a sentence at a pause over 0.7 s', () => {
+    const at = (gap: number) =>
+      findRetakes(project(timed([0, 0.4, 'we'], [0.5, 0.9, 'built'], [1, 1.4, 'it'], [1.4 + gap, 2.4 + gap, 'we'],
+        [2.5 + gap, 2.9 + gap, 'built'], [3 + gap, 3.4 + gap, 'it'])).words)
+    expect(at(0.8)).toHaveLength(1)
+    expect(at(0.7)).toEqual([])
+  })
+
+  it('does not count the same thing said by two people', () => {
+    const later = said('We built the tunnel.', 'Bo').map((w) => ({ ...w, start: w.start + 4, end: w.end + 4 }))
+    expect(findRetakes(project([...said('We built the tunnel.', 'Ann'), ...later]).words)).toEqual([])
+  })
+
+  it('compares takes of one clip only', () => {
+    const transcripts = { 'a.mp4': transcript('a.mp4', said('We built the tunnel.')), 'b.mp4': transcript('b.mp4', said('We built the tunnel.')) }
+    const cuts = [cut('1', 0, 4), cut('2', 0, 4, 'b.mp4')]
+    expect(findRetakes(scriptWords(cuts, transcripts), cuts)).toEqual([])
+  })
+
+  it('does not take the same footage twice for two takes', () => {
+    const { transcripts } = project(said('We built the tunnel.'))
+    const cuts = [cut('1', 0, 4), cut('2', 0, 4)]
+    expect(findRetakes(scriptWords(cuts, transcripts), cuts)).toEqual([])
+  })
+
+  it('compares only what is in the edit', () => {
+    const { transcripts } = project(said('We built the tunnel. We built the tunnel.'))
+    expect(only([cut('1', 0, 8)], transcripts)).toHaveLength(1)
+    expect(only([cut('1', 0, 4)], transcripts)).toEqual([])
+  })
+
+  it('does not compare a long run of words with no sentence end', () => {
+    const run = Array.from({ length: 201 }, (_, i) => `w${i}`).join(' ')
+    expect(retakes(`${run}. ${run}.`)).toEqual([])
+    expect(retakes(`${run.slice(0, run.lastIndexOf(' '))}. ${run}.`)).toEqual([])
+  })
+})
+
+describe('a retake over several cuts', () => {
+  /** Two takes of five words, one a second, with the first split in three as removing pauses would. */
+  const split = () => {
+    const { transcripts } = project(said('We built the big tunnel. We built the big tunnel.'))
+    return { transcripts, cuts: [cut('1', 0, 2), cut('2', 2, 3), cut('3', 3, 10)] }
+  }
+
+  it('is removed from all of them', () => {
+    const { cuts, transcripts } = split()
+    const found = only(cuts, transcripts)
+    expect(pairs(found)).toEqual([['We built the big tunnel.', 'We built the big tunnel.']])
+    const after = applySuggestions(cuts, found)
+    expect(times(after)).toEqual([[5, 10]])
+    expect(texts(after, transcripts)).toBe('We built the big tunnel.')
+  })
+
+  it('says where each take plays', () => {
+    const { cuts, transcripts } = split()
+    const [{ retake }] = only(cuts, transcripts)
+    expect(retake!.removed).toMatchObject({ cutIndex: 0, lastCutIndex: 2 })
+    expect(retake!.removed.from).toBeCloseTo(0.05)
+    expect(retake!.removed.to).toBeCloseTo(4.95)
+    expect(retake!.kept).toMatchObject({ cutIndex: 2, lastCutIndex: 2 })
+    expect(retake!.kept.from).toBeCloseTo(5.05)
+    expect(retake!.kept.to).toBeCloseTo(9.95)
+  })
+
+  it('takes along footage between its parts that has no words', () => {
+    const { transcripts } = project(timed([0, 0.4, 'we'], [0.5, 0.9, 'built'], [2, 2.4, 'it.'], [3, 3.4, 'we'], [3.5, 3.9, 'built'], [4, 4.4, 'it.']))
+    const cuts = [cut('1', 0, 1), cut('2', 1.2, 1.4), cut('3', 1.9, 6)]
+    expect(times(applySuggestions(cuts, only(cuts, transcripts)))).toEqual([[2.7, 6]])
+  })
+
+  it('measures the pause as the edit plays it', () => {
+    // two tries 4 s apart in the clip
+    const { transcripts } = project(timed([0, 0.4, 'we'], [0.5, 0.9, 'built'], [4, 4.4, 'it'], [8, 8.4, 'we'], [8.5, 8.9, 'built'], [9, 9.4, 'it']))
+    // the silence inside the first try is cut out, so it is one sentence; the one after it is not
+    expect(only([cut('1', 0, 1), cut('2', 3.9, 10)], transcripts)).toHaveLength(1)
+    // with that cut out too, nothing ends the first try
+    expect(only([cut('1', 0, 1), cut('2', 3.9, 4.5), cut('3', 7.9, 10)], transcripts)).toEqual([])
+    // silence at both edges and in a cut between them is heard as one pause
+    expect(only([cut('1', 0, 1), cut('2', 3.9, 4.7), cut('3', 5, 5.3), cut('4', 7.8, 10)], transcripts)).toHaveLength(1)
+  })
+
+  it('ends a sentence at a jump back in the clip, but carries on past a cut of another part', () => {
+    const { transcripts } = project(said('we built the we built the'))
+    // the second half played first: no punctuation, only the jump back divides them
+    const back = [cut('1', 3, 6), cut('2', 0, 3)]
+    expect(findRetakes(scriptWords(back, transcripts), back)).toHaveLength(1)
+    const on = [cut('1', 0, 3), cut('2', 3, 6)]
+    expect(findRetakes(scriptWords(on, transcripts), on)).toEqual([])
+  })
+
+  it('ends a sentence at another clip', () => {
+    const transcripts = { 'a.mp4': transcript('a.mp4', said('We built the we built the')), 'b.mp4': transcript('b.mp4', said('x y z')) }
+    const around = [cut('1', 0, 3), cut('2', 0, 3, 'b.mp4'), cut('3', 3, 6)]
+    expect(findRetakes(scriptWords(around, transcripts), around)).toHaveLength(1)
+  })
+
+  it('keeps its name when other cuts change', () => {
+    const { cuts, transcripts } = split()
+    expect(only(cuts, transcripts).map((s) => s.id)).toEqual(only([cut('9', 0, 10)], transcripts).map((s) => s.id))
+  })
+
+  it('starts unticked, among the other suggestions', () => {
+    const { cuts, transcripts } = split()
+    expect(findCleanups(cuts, transcripts, {}).map((s) => [s.kind, startsTicked(s)])).toEqual([['retake', false]])
+  })
+
+  it('counts the whole take in the time saved', () => {
+    const { cuts, transcripts } = split()
+    expect(secondsSaved(cuts, only(cuts, transcripts), transcripts, {})).toBeCloseTo(5)
+  })
+})
+
 describe('any crowded script', () => {
   it('never loses a word that no suggestion covers, and always writes a list that reads back the same', () => {
     let seed = 7
@@ -207,7 +369,7 @@ describe('any crowded script', () => {
 
       const covered = (w: { cutIndex: number; word: Word }) => {
         const middle = (w.word.start + w.word.end) / 2
-        return chosen.some((s) => s.cutIndex === w.cutIndex && middle >= s.from - 1e-6 && middle < s.to - 1e-6)
+        return chosen.flatMap((s) => [s, ...(s.more ?? [])]).some((s) => s.cutIndex === w.cutIndex && middle >= s.from - 1e-6 && middle < s.to - 1e-6)
       }
       const kept = scriptWords(cuts, transcripts).filter((w) => !covered(w))
       const shown = new Set(scriptWords(after, transcripts).map((w) => w.index))
@@ -217,5 +379,66 @@ describe('any crowded script', () => {
       expect(errors).toEqual([])
       expect(scriptWords(doc.cuts, transcripts).map((w) => w.index)).toEqual(scriptWords(after, transcripts).map((w) => w.index))
     }
+  })
+
+  it('keeps to the same rules with retakes and sentences spread over several cuts', () => {
+    let seed = 11
+    const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n
+    const lines = ['we built the tunnel.', 'um we built a tunnel.', 'we built the um tunnel', 'it was, like, dark inside.', 'it was dark', 'so so go.']
+    let removedAcross = 0
+    for (let round = 0; round < 300; round++) {
+      let at = 0
+      const words = Array.from({ length: 2 + random(6) }, () => lines[random(lines.length)].split(' '))
+        .flatMap((line) => line.map((text, i) => ({ text, first: i === 0 })))
+        .map(({ text, first }) => {
+          const start = at + (first ? [0, 0.1, 0.9][random(3)] : [0, 0.05, 0.3][random(3)])
+          at = start + [0.02, 0.2, 0.5][random(3)]
+          return { start, end: at, text, speaker: null }
+        })
+      // a cut every few words, sometimes with a little left out between two
+      const cuts: Cut[] = []
+      let from = 0
+      words.forEach((word, i) => {
+        const next = words[i + 1]
+        if (next && random(4) > 0) return
+        const end = next ? Math.round(((word.start + word.end) / 4 + (next.start + next.end) / 4) * 100) / 100 : null
+        if (end !== null && end - from <= 0.06) return
+        cuts.push(cut(String(cuts.length), from, end))
+        if (end !== null) from = end + (random(3) === 0 ? 0.01 : 0)
+      })
+      const transcripts = { 'a.mp4': transcript('a.mp4', words) }
+      const all = findCleanups(cuts, transcripts, {})
+      const chosen = random(5) === 0 ? all : all.filter(() => random(3) > 0)
+      const after = applySuggestions(cuts, chosen)
+      const covered = (list: Suggestion[]) => {
+        const spans = list.flatMap((s) => [s, ...(s.more ?? [])])
+        return (w: { cutIndex: number; word: Word }) => {
+          const middle = (w.word.start + w.word.end) / 2
+          return spans.some((s) => s.cutIndex === w.cutIndex && middle >= s.from - 1e-6 && middle < s.to - 1e-6)
+        }
+      }
+      const before = scriptWords(cuts, transcripts)
+      const shown = new Set(scriptWords(after, transcripts).map((w) => w.index))
+      const removed = covered(chosen)
+      expect(before.filter((w) => !removed(w) && !shown.has(w.index)), `round ${round}`).toEqual([])
+      for (const piece of after) expect((piece.end ?? Infinity) - piece.start, `round ${round}`).toBeGreaterThan(MIN_CUT_SECONDS)
+      expect(times(applySuggestions(cuts, [...chosen].reverse()))).toEqual(times(after))
+      const { doc, errors } = parseCuts(serializeCuts({ cuts: after, trailingComments: [] }))
+      expect(errors).toEqual([])
+      expect(scriptWords(doc.cuts, transcripts).map((w) => w.index)).toEqual(scriptWords(after, transcripts).map((w) => w.index))
+      // with every retake ticked, each kept take is still whole
+      const found = all.filter((s) => s.kind === 'retake')
+      const gone = covered(found)
+      for (const { retake } of found) {
+        const { cutIndex, lastCutIndex, from: start, to } = retake!.kept
+        const kept = before.filter((w) => {
+          const middle = (w.word.start + w.word.end) / 2
+          return w.cutIndex >= cutIndex && w.cutIndex <= lastCutIndex && (w.cutIndex > cutIndex || middle >= start) && (w.cutIndex < lastCutIndex || middle < to)
+        })
+        expect(kept.filter(gone), `round ${round}`).toEqual([])
+      }
+      removedAcross += chosen.filter((s) => s.more).length
+    }
+    expect(removedAcross).toBeGreaterThan(50)
   })
 })

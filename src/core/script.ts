@@ -37,7 +37,7 @@ const EPS = 1e-6
 const SHORTEST = Math.round(MIN_CUT_SECONDS * 100) + 1
 const PAUSE_SECONDS = 1.2
 const PARAGRAPH_WORDS = 80
-const SENTENCE_END = /[.?!…。？！]["'”’)]*$/
+export const SENTENCE_END = /[.?!…。？！]["'”’)]*$/
 /** Footage left after the last transcribed word, or before the first, when an edge is restored all the way to it. */
 const RESTORE_TAIL = 0.3
 /** The longest a corrected word can be: what a caption can show (MAX_SHOWN in captions.py). */

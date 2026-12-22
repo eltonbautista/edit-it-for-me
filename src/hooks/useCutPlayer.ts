@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useState } from 'react'
+import type { Take } from '../core/cleanup'
 import { clipName } from '../core/clipName'
 import { lookup } from '../core/lookup'
 import { editTime, locate } from '../core/playback'
@@ -141,6 +142,17 @@ class CutPlayer {
     this.start()
   }
 
+  /** Plays one take and nothing either side of it, through any cuts it is split into. */
+  readonly playTake = ({ cutIndex, from, lastCutIndex, to }: Take) => {
+    const cuts = this.project?.cuts ?? []
+    if (!cuts[cutIndex] || !cuts[lastCutIndex]) return
+    this.stop()
+    this.place = placeAt(cuts, cutIndex, from)
+    this.until = { index: lastCutIndex, time: to }
+    this.finished = false
+    this.start()
+  }
+
   private start() {
     this.playing = true
     this.setPlaying(true)
@@ -251,6 +263,8 @@ class CutPlayer {
     const cuts = this.project?.cuts ?? []
     const from = this.place
     if (!from) return
+    // the stretch to play ran to the end of its cut
+    if (this.until && from.index >= this.until.index && from.index + 1 < cuts.length) return this.stop()
     // a loop, not a skip for each: there can be thousands of cuts of a missing clip
     let index = from.index + 1
     while (index < cuts.length && this.cannotPlay(cuts[index].file)) index++
@@ -354,7 +368,7 @@ export function useCutPlayer(cuts: Cut[]) {
   useEffect(() => (video ? player.attach(video) : undefined), [player, video])
   useEffect(() => () => player.dispose(), [player])
 
-  return { videoRef, playing, skipped, toggle: player.toggle, seek: player.seek, playAround: player.playAround, onTick: player.onTick }
+  return { videoRef, playing, skipped, toggle: player.toggle, seek: player.seek, playAround: player.playAround, playTake: player.playTake, onTick: player.onTick }
 }
 
 export type CutPlayerApi = ReturnType<typeof useCutPlayer>
