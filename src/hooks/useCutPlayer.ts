@@ -1,8 +1,7 @@
 import { useEffect, useLayoutEffect, useState } from 'react'
 import type { Take } from '../core/cleanup'
-import { clipName } from '../core/clipName'
-import { lookup } from '../core/lookup'
-import { editTime, locate } from '../core/playback'
+import { durationOf, nameOf } from '../core/clipName'
+import { cutSeconds, editTime, locate } from '../core/playback'
 import type { Cut } from '../core/types'
 import { useProject } from '../state/useProject'
 import type { ProjectStore } from '../store/ProjectStore'
@@ -33,7 +32,7 @@ interface Place {
   time: number
 }
 
-const placeAt = (cuts: Cut[], index: number, time = cuts[index].start): Place => ({ index, id: cuts[index].id, file: cuts[index].file, time })
+const placeAt = (cuts: Cut[], index: number, time = cuts[index].start): Place => ({ index, id: cuts[index].id, file: nameOf(cuts[index].file), time })
 
 /**
  * Plays a cut list on one <video>. It works on the element directly and lives outside React's rendering: only
@@ -124,7 +123,10 @@ class CutPlayer {
     const cuts = this.project?.cuts ?? []
     const cut = cuts[index]
     if (!cut) return
-    const endOf = (each: Cut) => each.end ?? lookup(this.project!.durations, each.file)
+    const endOf = (each: Cut) => {
+      const seconds = cutSeconds(each, this.project!.durations)
+      return seconds === undefined ? undefined : each.start + seconds
+    }
     const previous = cuts[index - 1]
     const lead = Math.max(0, AROUND - (from - cut.start)) // what this cut has not got ahead of the stretch
     const previousEnd = previous && endOf(previous)
@@ -230,7 +232,7 @@ class CutPlayer {
     this.emit()
     let url = this.urls.get(place.file)
     if (!url) {
-      url = project.store.getClipUrl(clipName(place.file) ?? place.file)
+      url = project.store.getClipUrl(place.file)
       this.urls.set(place.file, url)
     }
     url.catch(() => null).then((source) => {
@@ -250,7 +252,7 @@ class CutPlayer {
   /** Names every clip of the edit that can't be played. */
   private report() {
     const files = (this.project?.cuts ?? []).map((cut) => cut.file)
-    this.setSkipped([...new Set(files.filter((file) => this.cannotPlay(file)))])
+    this.setSkipped([...new Set(files.filter((file) => this.cannotPlay(nameOf(file))))])
   }
 
   /** The current cut's clip can't be played: say so and go past it. */
@@ -267,7 +269,7 @@ class CutPlayer {
     if (this.until && from.index >= this.until.index && from.index + 1 < cuts.length) return this.stop()
     // a loop, not a skip for each: there can be thousands of cuts of a missing clip
     let index = from.index + 1
-    while (index < cuts.length && this.cannotPlay(cuts[index].file)) index++
+    while (index < cuts.length && this.cannotPlay(nameOf(cuts[index].file))) index++
     if (index > from.index + 1) this.report()
     if (index >= cuts.length) {
       this.finished = true
@@ -276,7 +278,7 @@ class CutPlayer {
     const cut = cuts[index]
     this.place = placeAt(cuts, index)
     // where one cut carries straight on into the next, the video is already there
-    const carriesOn = this.playing && this.loaded === cut.file && cuts[index - 1].end === cut.start && !this.video?.ended
+    const carriesOn = this.playing && this.loaded === this.place.file && cuts[index - 1].end === cut.start && !this.video?.ended
     if (carriesOn) this.emit()
     else this.show()
   }
@@ -300,7 +302,7 @@ class CutPlayer {
   private measured() {
     const { video, loaded, project } = this
     if (!video || !loaded || !project) return
-    if (Number.isFinite(video.duration) && lookup(project.durations, loaded) === undefined) project.found(loaded, video.duration)
+    if (Number.isFinite(video.duration) && durationOf(project.durations, loaded) === undefined) project.found(loaded, video.duration)
     if (this.place && this.place.time >= video.duration - LEAD) this.next() // the cut starts past the clip's end
   }
 
@@ -331,7 +333,7 @@ class CutPlayer {
     }
     const holding = cuts
       .map((cut, index) => ({ cut, index }))
-      .filter(({ cut }) => cut.file === was.file && was.time >= cut.start - 0.001 && was.time < (cut.end ?? Infinity))
+      .filter(({ cut }) => nameOf(cut.file) === was.file && was.time >= cut.start - 0.001 && was.time < (cut.end ?? Infinity))
     // the same cut if it still holds it, else the copy nearest to where it was (the same footage can be there twice)
     const distance = ({ cut, index }: (typeof holding)[number]) => (cut.id === was.id ? -1 : Math.abs(index - was.index))
     const found = holding.sort((a, b) => distance(a) - distance(b))[0]

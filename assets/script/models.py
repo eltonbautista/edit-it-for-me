@@ -16,6 +16,7 @@ from typing import Dict, Optional, Tuple
 BASE = "https://github.com/k2-fsa/sherpa-onnx/releases/download/"
 CACHE = Path.home() / ".cache" / "edit-it-for-me"
 LIMIT = 100_000_000   # bytes; several times the largest of them
+TRUSTED = ("https://",)   # how an address must begin, redirects included (the tests add their own server)
 
 # name -> where it is under BASE, the one file to take when that is an archive, and that file's SHA-256
 MODELS: Dict[str, Tuple[str, Optional[str], str]] = {
@@ -36,9 +37,23 @@ def where(name: str) -> Path:
     return CACHE / (file.replace(".tar.bz2", Path(member).suffix) if member else file)
 
 
+def _check(url: str) -> None:
+    if not url.startswith(TRUSTED):
+        raise ValueError(f"{url} is not HTTPS")
+
+
+class _Redirects(urllib.request.HTTPRedirectHandler):
+    """urllib would follow HTTPS to plain HTTP."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _check(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def _download(url: str) -> bytes:
+    _check(url)
     data = io.BytesIO()
-    with urllib.request.urlopen(url, timeout=60) as response:
+    with urllib.request.build_opener(_Redirects).open(url, timeout=60) as response:
         while data.tell() <= LIMIT:
             chunk = response.read(1 << 20)
             if not chunk:

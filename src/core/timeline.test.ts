@@ -1,7 +1,7 @@
 import { totalLength, trimCut } from './cutOps'
 import { parseCuts, serializeCuts } from './cutsFile'
 import { scriptWords } from './script'
-import { blockSeconds, frameStep, layout, peaksFor, trimEdge, UNKNOWN_SECONDS } from './timeline'
+import { frameStep, layout, peaksFor, trimEdge, UNKNOWN_SECONDS } from './timeline'
 import type { Cut, Transcript } from './types'
 
 const cut = (start: number, end: number | null, file = 'a.mp4'): Cut => ({ id: `${file}${start}`, file, start, end })
@@ -23,7 +23,7 @@ describe('layout', () => {
     // to the end of a clip of unknown length; an end that is known; starting past the clip's end; ending past it
     expect(blocks.map((b) => b.width)).toEqual([UNKNOWN_SECONDS * 10, 20, 8, 20])
     expect(blocks.every((b) => Number.isFinite(b.x) && b.width > 0)).toBe(true)
-    expect(blockSeconds(cut(0, null, 'constructor'), undefined)).toBe(UNKNOWN_SECONDS)
+    expect(layout([cut(0, null, 'constructor')], {}, 10)[0].width).toBe(UNKNOWN_SECONDS * 10)
   })
 })
 

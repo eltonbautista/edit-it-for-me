@@ -330,3 +330,22 @@ def test_full_scale_sound_does_not_clip(tmp_path):
     loud = np.sign(tone(RATE * 2, 150, 1.0))
     clean(raw_file(tmp_path / "in.pcm", loud), tmp_path / "out.pcm")
     assert np.abs(sides(tmp_path / "out.pcm")[0]).max() < 0.999
+
+
+# ---------------------------------------------------------------- sides that cancel each other out
+
+@pytest.mark.parametrize("other", [-1.0, -0.8], ids=["inverted", "inverted and quieter"])
+def test_sides_that_cancel_each_other_out_are_heard_by_the_louder_one(tmp_path, other):
+    a = tone(RATE * 130)
+    studiosound.denoise(raw_file(tmp_path / "in.pcm", a, other * a), tmp_path / "out.f32", steps)
+    assert np.abs(np.fromfile(tmp_path / "out.f32", np.float32) - a).max() < 1e-4
+
+
+def test_a_cancelling_recording_comes_out_as_loud_as_it_went_in(tmp_path, monkeypatch):
+    child(monkeypatch, tmp_path, MIXES)
+    a = tone(RATE * 4, level=0.2)
+    raw = raw_file(tmp_path / "in.pcm", a, -a)
+    clean(raw, tmp_path / "out.pcm")
+    left, right = sides(tmp_path / "out.pcm")
+    assert np.array_equal(left, right) and np.abs(left).max() > 0.1
+    assert loudness(tmp_path / "out.pcm") == pytest.approx(loudness(raw), abs=1)

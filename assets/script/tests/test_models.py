@@ -3,6 +3,7 @@ import hashlib
 import io
 import tarfile
 import threading
+from contextlib import contextmanager
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
@@ -18,18 +19,37 @@ class Quiet(SimpleHTTPRequestHandler):
         pass
 
 
+@contextmanager
+def serving(folder, handler=Quiet):
+    """A file server on this machine; yields its address."""
+    http = ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(handler, directory=str(folder)))
+    threading.Thread(target=http.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{http.server_port}/"
+    finally:
+        http.shutdown()
+        http.server_close()
+
+
 @pytest.fixture
 def server(tmp_path, monkeypatch):
-    """A file server standing in for the release page; yields the folder it serves."""
+    """A file server standing in for the release page, trusted as HTTPS is; yields the folder it serves."""
     served = tmp_path / "served"
     served.mkdir()
-    http = ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Quiet, directory=str(served)))
-    threading.Thread(target=http.serve_forever, daemon=True).start()
-    monkeypatch.setattr(models, "BASE", f"http://127.0.0.1:{http.server_port}/")
-    monkeypatch.setattr(models, "CACHE", tmp_path / "home" / "cache")
-    yield served
-    http.shutdown()
-    http.server_close()
+    with serving(served) as address:
+        monkeypatch.setattr(models, "BASE", address)
+        monkeypatch.setattr(models, "TRUSTED", models.TRUSTED + (address,))
+        monkeypatch.setattr(models, "CACHE", tmp_path / "home" / "cache")
+        yield served
+
+
+def redirecting(to):
+    class Redirect(Quiet):
+        def do_GET(self):
+            self.send_response(302)
+            self.send_header("Location", to + self.path.lstrip("/"))
+            self.end_headers()
+    return Redirect
 
 
 def archive(path, members):
@@ -99,3 +119,36 @@ def test_a_download_far_too_big_is_given_up(server, monkeypatch):
     with pytest.raises(RuntimeError, match="could not download"):
         models.fetch("test")
     assert cached() == []
+
+
+def test_only_https_is_trusted():
+    assert models.TRUSTED == ("https://",)
+
+
+def test_an_address_that_is_not_https_is_not_opened(server, monkeypatch):
+    (server / "a.onnx").write_bytes(WEIGHTS)
+    offer(monkeypatch, "a.onnx")
+    monkeypatch.setattr(models, "TRUSTED", ("https://",))
+    with pytest.raises(RuntimeError, match="not HTTPS"):
+        models.fetch("test")
+    assert cached() == []
+
+
+def test_a_redirect_away_from_https_is_not_followed(server, monkeypatch, tmp_path):
+    (server / "a.onnx").write_bytes(WEIGHTS)
+    offer(monkeypatch, "a.onnx")
+    with serving(tmp_path, redirecting(models.BASE)) as first:   # trusted; it sends on to one that is not
+        monkeypatch.setattr(models, "BASE", first)
+        monkeypatch.setattr(models, "TRUSTED", ("https://", first))
+        with pytest.raises(RuntimeError, match="not HTTPS"):
+            models.fetch("test")
+    assert cached() == []
+
+
+def test_a_redirect_between_trusted_addresses_is_followed(server, monkeypatch, tmp_path):
+    (server / "a.onnx").write_bytes(WEIGHTS)
+    offer(monkeypatch, "a.onnx")
+    with serving(tmp_path, redirecting(models.BASE)) as first:
+        monkeypatch.setattr(models, "TRUSTED", models.TRUSTED + (first,))
+        monkeypatch.setattr(models, "BASE", first)
+        assert models.fetch("test").read_bytes() == WEIGHTS

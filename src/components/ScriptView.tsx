@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, MouseEvent, RefObject } from 'react'
-import { clipName } from '../core/clipName'
+import { clipName, durationOf } from '../core/clipName'
 import { lookup } from '../core/lookup'
 import {
   cleanText, hiddenAtEdges, hiddenBetween, insertCuts, keepComments, NAME_CHARS, paragraphs, removeWords, restoreAfter,
@@ -244,7 +244,7 @@ export function ScriptView({ onSeek, currentKey, clipboardRef }: ScriptViewProps
     if (restore) {
       const at = cuts.findIndex((cut) => cut.id === restore.getAttribute('data-restore'))
       const side = restore.getAttribute('data-side') as Gap['side'] | null
-      const duration = lookup(state.durations, cuts[at].file)
+      const duration = durationOf(state.durations, cuts[at].file)
       set(side ? restoreEdge(cuts, at, side, transcripts, duration) : restoreAfter(cuts, at, transcripts))
       root.current?.focus({ preventScroll: true }) // the button that had the focus is gone
     } else if (speaker) {

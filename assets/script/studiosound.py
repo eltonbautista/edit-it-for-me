@@ -21,16 +21,38 @@ import models
 from render import replacing
 
 CHILD = Path(__file__).resolve()
-VERSION = 2              # raise when the way a clip is cleaned changes
+VERSION = 3              # raise when the way a clip is cleaned changes
 RATE = 48000             # samples a second the model works at, and clip_sound writes
 PIECE = RATE * 60        # samples the model is given at a time, so an hour of sound is never all in memory
 OVERLAP = RATE           # samples two pieces share, faded from one into the other
 TAIL = 1920              # silence after each piece: the model gives back whole 10 ms steps only
 KEPT = 0.05              # share of the original left in
+CANCELLED = 0.1          # the two sides mixed with less than this share of their own power have cancelled out
 # gentle, and slow to act: a harder or quicker compressor turns vowels down but not "s", and the voice comes out sharper
 FILTERS = "highpass=f=80,acompressor=threshold=-18dB:ratio=2:attack=40:release=300"
 LIMITER = "alimiter=limit=0.95:level=false:latency=true"   # latency: its look-ahead must not move the sound
 MIXED = "pan=stereo|c0=.5*c0+.5*c1|c1=.5*c0+.5*c1"   # the two sides as one, on both, as denoise() takes them
+
+
+def cancelled_side(raw: Path) -> Optional[int]:
+    """
+    None, unless mixing the two sides of `raw` (s16le stereo) into one would all but silence it, as when one is the
+    other turned upside down by a miswired lead: then the louder side, 0 or 1, to listen to by itself.
+    """
+    own, mixed = np.zeros(2), 0.0
+    with raw.open("rb") as source:
+        while True:
+            chunk = np.fromfile(source, np.int16, PIECE * 2).reshape(-1, 2).astype(np.float32)
+            if not len(chunk):
+                break
+            own += np.square(chunk, dtype=np.float64).sum(axis=0)
+            mixed += np.square(chunk.mean(axis=1), dtype=np.float64).sum()
+    return int(own.argmax()) if mixed < CANCELLED * own.mean() else None
+
+
+def one_channel(sound: np.ndarray, side: Optional[int]) -> np.ndarray:
+    """(samples, 2) as one channel: the two mixed, or the side cancelled_side() picked."""
+    return sound.mean(axis=1, dtype=np.float32) if side is None else sound[:, side].astype(np.float32)
 
 
 def denoise(raw: Path, output: Path, model: Callable[[np.ndarray], np.ndarray]) -> None:
@@ -39,12 +61,13 @@ def denoise(raw: Path, output: Path, model: Callable[[np.ndarray], np.ndarray]) 
     original.
     """
     total = raw.stat().st_size // 4
+    side = cancelled_side(raw)
     fade = np.arange(OVERLAP, dtype=np.float32) / OVERLAP
     held = np.zeros(0, np.float32)   # the end of the piece before
     with raw.open("rb") as source, output.open("wb") as out:
         for at in range(0, total, PIECE - OVERLAP):
             source.seek(at * 4)
-            original = np.fromfile(source, np.int16, PIECE * 2).reshape(-1, 2).mean(axis=1, dtype=np.float32) / 32768
+            original = one_channel(np.fromfile(source, np.int16, PIECE * 2).reshape(-1, 2), side) / 32768
             cleaned = model(np.pad(original, (0, TAIL)))[:len(original)]
             piece = (1 - KEPT) * cleaned + KEPT * original
             shared = len(held)
@@ -84,8 +107,8 @@ def _level(raw: Path, blend: Path, levelled: Path, output: Path) -> None:
     mono = ["-f", "f32le", "-ar", str(RATE), "-ac", "1", "-i"]
     sides = ["-f", "s16le", "-ar", str(RATE), "-ac", "2", "-i", str(raw)]
     _run(["ffmpeg", "-y", "-v", "error", *mono, str(blend), "-af", FILTERS, "-f", "f32le", str(levelled)])
-    # sides that cancel each other out would ask for any amount of gain
-    mixing = min(max(_drop(_loudness(sides), _loudness(sides, MIXED)), 0.0), 6.0)
+    # nothing was mixed away when one side was taken by itself
+    mixing = 0.0 if cancelled_side(raw) is not None else min(max(_drop(_loudness(sides), _loudness(sides, MIXED)), 0.0), 6.0)
     gain = mixing + _drop(_loudness([*mono, str(blend)]), _loudness([*mono, str(levelled)]))
     _run(["ffmpeg", "-y", "-v", "error", *mono, str(levelled),
           "-af", f"volume={gain:.2f}dB,{LIMITER},pan=stereo|c0=c0|c1=c0", "-f", "s16le", str(output)])

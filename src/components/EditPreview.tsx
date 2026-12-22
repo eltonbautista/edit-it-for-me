@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { lookup } from '../core/lookup'
+import { durationOf } from '../core/clipName'
 import { editTime } from '../core/playback'
 import type { CutPlayerApi } from '../hooks/useCutPlayer'
 import { useProject } from '../state/useProject'
@@ -28,7 +28,7 @@ function Transport({ player }: { player: CutPlayerApi }) {
   const [at, setAt] = useState(0)
   useEffect(() => onTick((time) => setAt(Math.round(time * 10) / 10)), [onTick])
   // until every clip's length is known there is no total to scrub along
-  const measured = doc.cuts.every((cut) => cut.end !== null || lookup(durations, cut.file) !== undefined)
+  const measured = doc.cuts.every((cut) => cut.end !== null || durationOf(durations, cut.file) !== undefined)
   const total = measured ? editTime(doc.cuts, durations, doc.cuts.length, 0) : 0
 
   return (

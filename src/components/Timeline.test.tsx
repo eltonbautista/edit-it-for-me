@@ -41,7 +41,8 @@ function show(cuts = CUTS, overrides: Partial<ProjectState> = {}) {
 const edge = (name: string) => screen.getByRole('slider', { name })
 function drag(name: string, by: number) {
   fireEvent.pointerDown(edge(name), { button: 0, clientX: 300 })
-  fireEvent.pointerMove(window, { buttons: 1, clientX: 300 + by })
+  // the first 3 px of a press are a click, so the pointer goes that much further
+  fireEvent.pointerMove(window, { buttons: 1, clientX: 300 + by + 3 * Math.sign(by) })
 }
 const release = () => fireEvent.pointerUp(window)
 const key = (name: string, k: string, more: object = {}) => fireEvent.keyDown(edge(name), { key: k, ...more })
@@ -98,6 +99,53 @@ describe('Timeline', () => {
     expect(now.state.dirty).toBe(false)
   })
 
+  it('takes a press that moves 3 px or less for a click: focus, and nothing else', () => {
+    const { times, now } = show('a.mp4 0 1800\na.mp4 1800 3600\n', { durations: { 'a.mp4': 3600 } })
+    for (const moved of [-1, 1, -3, 3]) {
+      fireEvent.pointerDown(edge('Cut 1 end'), { button: 0, clientX: 300 })
+      fireEvent.pointerMove(window, { buttons: 1, clientX: 300 + moved })
+      expect(edge('Cut 1 end')).toHaveAttribute('aria-valuenow', '1800')
+      release()
+    }
+    expect(edge('Cut 1 end')).toHaveFocus()
+    expect(times()[0]).toEqual([0, 1800])
+    expect(now.state.past).toEqual([])
+    expect(now.state.dirty).toBe(false)
+  })
+
+  it('follows the pointer from there without a jump', () => {
+    const { times } = show() // 100 px a second
+    fireEvent.pointerDown(edge('Cut 1 end'), { button: 0, clientX: 300 })
+    fireEvent.pointerMove(window, { buttons: 1, clientX: 296 })
+    expect(edge('Cut 1 end')).toHaveAttribute('aria-valuenow', '4.99')
+    fireEvent.pointerMove(window, { buttons: 1, clientX: 295 })
+    release()
+    expect(times()[0]).toEqual([1, 4.98])
+  })
+
+  it('takes a cut written to run past its clip to end where the clip does', () => {
+    const { times } = show('a.mp4 1 999\n') // 5 s of it play: 160 px a second
+    expect(edge('Cut 1 end')).toHaveAttribute('aria-valuenow', '6')
+    drag('Cut 1 end', -160)
+    release()
+    expect(times()).toEqual([[1, 5]])
+  })
+
+  it('moves the end of such a cut a frame from where the clip ends', () => {
+    const { times } = show('a.mp4 1 999\n')
+    key('Cut 1 end', 'ArrowLeft')
+    expect(times()).toEqual([[1, 5.967]])
+  })
+
+  it('knows a clip however cuts.txt wrote it', () => {
+    const { times } = show('./a.mp4 1 5\n')
+    expect(edge('Cut 1 end')).toHaveAttribute('aria-disabled', 'false')
+    expect(edge('Cut 1 end')).toHaveAttribute('aria-valuemax', '6')
+    drag('Cut 1 end', -200) // one cut of 4 s: 200 px a second
+    release()
+    expect(times()).toEqual([[1, 4]])
+  })
+
   it('drops a drag when the cuts change from outside, or a conflict appears', () => {
     const { times, now } = show()
     drag('Cut 1 end', -100)
@@ -141,22 +189,33 @@ describe('Timeline', () => {
     expect(times()[1]).toEqual([0.033, 3.967])
   })
 
-  it('is one Tab stop, with up and down going between edges', () => {
-    show()
+  it('is one Tab stop, with Page Up and Page Down going between edges', () => {
+    const { times } = show()
     const stops = () => screen.getAllByRole('slider', { name: /Cut/ }).filter((each) => each.tabIndex === 0)
     expect(stops()).toEqual([edge('Cut 1 start')])
     act(() => edge('Cut 1 start').focus())
-    key('Cut 1 start', 'ArrowDown')
+    key('Cut 1 start', 'PageDown')
     expect(edge('Cut 1 end')).toHaveFocus()
-    key('Cut 1 end', 'ArrowDown')
+    key('Cut 1 end', 'PageDown')
     expect(edge('Cut 2 start')).toHaveFocus()
     expect(stops()).toEqual([edge('Cut 2 start')])
-    key('Cut 2 start', 'ArrowUp')
+    key('Cut 2 start', 'PageUp')
     expect(edge('Cut 1 end')).toHaveFocus()
     key('Cut 1 end', 'End')
     expect(edge('Cut 2 end')).toHaveFocus()
     key('Cut 2 end', 'Home')
     expect(edge('Cut 1 start')).toHaveFocus()
+    expect(times()).toEqual([[1, 5], [0, 4]])
+  })
+
+  it('changes a focused edge with all four arrow keys, as a slider does', () => {
+    const { times } = show()
+    act(() => edge('Cut 1 end').focus())
+    for (const [pressed, end] of [['ArrowDown', 4.967], ['ArrowLeft', 4.933], ['ArrowUp', 4.967], ['ArrowRight', 5]] as const) {
+      key('Cut 1 end', pressed)
+      expect(times()[0], pressed).toEqual([1, end])
+      expect(edge('Cut 1 end')).toHaveFocus()
+    }
   })
 
   it('does not move an edge it can’t trim safely', () => {
@@ -190,6 +249,45 @@ describe('Timeline', () => {
     show(many)
     fireEvent.change(screen.getByRole('slider', { name: 'Zoom' }), { target: { value: '1' } }) // 200 px a second
     expect(screen.getAllByRole('slider', { name: /Cut/ }).length).toBeLessThan(20)
+  })
+
+  it('draws a cut’s sound where it plays, after zooming and scrolling too', () => {
+    const bars: [x: number, tall: number][] = []
+    const context = {
+      setTransform() {}, fillText() {}, save() {}, restore() {}, beginPath() {}, rect() {}, clip() {},
+      fillRect: (x: number, _y: number, width: number, tall: number) => void (width === 1 && bars.push([x, tall])),
+    }
+    const canvas = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(context as never)
+    onTestFinished(() => canvas.mockRestore())
+    /** Silent but for one loud twentieth of a second at `second`. */
+    const heard = (clip: string, second: number) => ({
+      version: 1 as const, clip, size: 1, language: 'en', words: [],
+      peaks: Array.from({ length: 120 }, (_, i) => (i === second * 20 ? 100 : 0)),
+    })
+    const { container } = show(CUTS, { transcripts: { 'a.mp4': heard('a.mp4', 3), 'b.mp4': heard('b.mp4', 1) } })
+    const scroller = container.querySelector('.timeline__scroll')!
+    let left = 0 // jsdom does not scroll
+    Object.defineProperty(scroller, 'scrollLeft', { get: () => left, set: (to: number) => {
+      left = to
+    } })
+    const scroll = (to: number) => {
+      bars.length = 0
+      left = to
+      fireEvent.scroll(scroller)
+    }
+    /** Where the loud bars are, on the canvas: its left edge is the left of what is on screen. */
+    const loud = () => bars.filter(([, tall]) => tall === 44).map(([x]) => x)
+    const from = (x: number, width: number) => Array.from({ length: width }, (_, i) => x + i)
+
+    scroll(0) // 100 px a second: a's second 3 is 2 s into the edit, b's second 1 is 5 s into it
+    expect(loud()).toEqual([...from(200, 5), ...from(500, 5)])
+    scroll(150)
+    expect(loud()).toEqual([...from(50, 5), ...from(350, 5)])
+    fireEvent.change(screen.getByRole('slider', { name: 'Zoom' }), { target: { value: '1' } }) // 200 px a second
+    scroll(300)
+    expect(loud()).toEqual([...from(100, 10), ...from(700, 10)])
+    scroll(900)
+    expect(loud()).toEqual(from(100, 10))
   })
 
   it('shows nothing without cuts', () => {

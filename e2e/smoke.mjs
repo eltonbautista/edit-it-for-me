@@ -65,12 +65,12 @@ try {
     }
   }, { cuts: CUTS, transcript: JSON.stringify(transcript) })
 
-  // null while the app is replacing the file: the browser refuses to read what was there before
+  // null while the app is replacing the file: the browser refuses to read what was there before, or misses it
   const readCuts = () => page.evaluate(async () => {
     const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle('interview')
     const file = await (await folder.getFileHandle('cuts.txt')).getFile()
     return file.text().catch((error) => {
-      if (error.name !== 'NotReadableError') throw error
+      if (error.name !== 'NotReadableError' && error.name !== 'NotFoundError') throw error
       return null
     })
   })
@@ -132,12 +132,21 @@ try {
 
   // trim the second cut by dragging its end a second to the left, then undo
   const edge = (name) => page.getByRole('slider', { name, exact: true })
+  const press = await edge('Cut 2 end').boundingBox()
+  await page.mouse.move(press.x + press.width / 2, press.y + press.height / 2)
+  await page.mouse.down()
+  await page.mouse.move(press.x + press.width / 2 - 2, press.y + press.height / 2)
+  await page.mouse.up()
+  await edge('Cut 2 end').and(page.locator(':focus')).waitFor()
+  await page.waitForTimeout(800) // longer than a save takes
+  assert.equal(await readCuts(), cut, 'a press that barely moves is no edit')
   const perSecond = (await page.locator('.timeline__track').boundingBox()).width / 4.5
   const handle = await edge('Cut 2 end').boundingBox()
   const grab = { x: handle.x + handle.width / 2, y: handle.y + handle.height / 2 }
   await page.mouse.move(grab.x, grab.y)
   await page.mouse.down()
-  await page.mouse.move(grab.x - perSecond, grab.y, { steps: 5 })
+  // the first 3 px of a press are a click, so the pointer goes that much further
+  await page.mouse.move(grab.x - perSecond - 3, grab.y, { steps: 5 })
   assert.equal(await readCuts(), cut, 'nothing is written during a drag')
   assert.equal(await page.evaluate(() => window.scrollY), 0, 'taking hold of an edge does not scroll the page')
   await page.mouse.up()
@@ -152,6 +161,13 @@ try {
   await page.keyboard.press('Space')
   await page.keyboard.press('ControlOrMeta+z')
   await savedCuts((cuts) => cuts === cut)
+  // down and up move an edge like left and right; Page Up goes to the edge before it
+  await edge('Cut 2 end').press('ArrowDown')
+  await savedCuts((cuts) => cuts.endsWith('talk.mp4 0:03.45 0:05.967\n'))
+  await page.keyboard.press('ArrowUp')
+  await savedCuts((cuts) => cuts === cut)
+  await page.keyboard.press('PageUp')
+  await edge('Cut 2 start').and(page.locator(':focus')).waitFor()
   await word('nine').click()
 
   // correct a word: the transcript on disk changes, the cuts don't

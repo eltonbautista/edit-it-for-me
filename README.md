@@ -183,7 +183,7 @@ Turn on **Studio Sound** for noisy recordings. In the render, a speech model on 
 - **What is downloaded:** one model (DPDFNet 48 kHz) from the [sherpa-onnx releases](https://github.com/k2-fsa/sherpa-onnx/releases) on GitHub, about 11 MB, the first time it is needed. No account, nothing is sent about you or your videos, and it is checked against a fixed checksum. It is kept in `~/.cache/edit-it-for-me/`.
 - **How long it takes:** about 6 seconds for each minute of footage on an Apple Silicon laptop, using one processor core and about 300 MB of memory. Each clip is cleaned whole, once; the result is kept in `.reel-cache/` (about 690 MB per hour of footage, beside the same again for the original sound).
 - **It is made for speech.** Anything else in a clip's own sound (music, birds, a crowd) is treated as noise and may be removed, so leave it off for those.
-- **The two sides are mixed into one**, so a stereo recording comes out the same in both ears, and so does a microphone recorded on one side only.
+- **The two sides are mixed into one**, so a stereo recording comes out the same in both ears, and so does a microphone recorded on one side only. Sides that would cancel each other out (one wired backwards) are not mixed: the louder one is used.
 - **It stays as loud as it was,** with **Even out loudness** on or off. The one exception is a recording that is already badly overdriven, which comes out a little quieter.
 - If it can't be done (no internet the first time, say), that clip keeps its own sound, the terminal says why, and the render carries on.
 
@@ -196,7 +196,7 @@ Once your clips are transcribed, the **Clean-up** panel lists what can be taken 
 - **Long pauses:** silences over 0.7 s between two words of a cut are shortened to 0.25 s.
 - **Retakes:** a sentence said again soon after, by the same speaker in the same clip. It is compared with the next four sentences; it counts if the two share at least 0.7 of their words in the same order, or if it breaks off after opening with the same four or more words. The last take is kept and each earlier one is offered on its own, unticked, with both takes shown and a **▶** for each that plays just that take. A sentence ends at `.` `?` `!` or a silence over 0.7 s in the recording, and can run over several cuts, so removing pauses or fillers first doesn't change which retakes are found. Sentences under three words or over 200 are not compared.
 
-The filler lists are English. Whisper may leave out an "um" it heard; one that isn't in the script can't be found. The list follows your edits and corrections, and nothing about it is saved.
+The filler lists are English. Whisper may leave out an "um" it heard; one that isn't in the script can't be found. The list follows your edits and corrections, and nothing about it is saved. Unticking a word unticks every copy of it in the edit, while a tick is for one copy only; reading a `cuts.txt` changed outside the app drops the ticks you added.
 
 ### Cut timing
 
@@ -254,8 +254,8 @@ The strip at the foot of the window shows the edit from start to end: one block 
 | Control | What it does |
 | --- | --- |
 | **Zoom** | From the whole edit on screen (left) to 200 pixels a second (right). |
-| **A cut's edge** | Drag it to trim. The new time shows above the strip, and nothing changes until you let go; press Escape to cancel. One undo takes the whole drag back. An edge stops at its clip's start or end, and a cut can't become shorter than 0.06 s. |
-| **Keyboard** | Tab reaches one edge. **←** and **→** move it one frame (at the **Frame rate** option; holding the key is one undo step), **↑** and **↓** go to the other edges, **Home** and **End** to the first and last. Space still plays and pauses. |
+| **A cut's edge** | Drag it to trim; a press that moves 3 px or less only selects it. The new time shows above the strip, and nothing changes until you let go; press Escape to cancel. One undo takes the whole drag back. An edge stops at its clip's start or end, and a cut can't become shorter than 0.06 s. |
+| **Keyboard** | Tab reaches one edge. **←** or **↓** moves it one frame earlier, **→** or **↑** one frame later (at the **Frame rate** option; holding the key is one undo step), **Page Up** and **Page Down** go to the other edges, **Home** and **End** to the first and last. Space still plays and pauses. |
 
 An edge is dimmed and can't be moved while its clip is missing, while the clip's length is not yet known, or while the app is asking whether to reload or keep your version. On a block too narrow to take hold of, zoom in.
 

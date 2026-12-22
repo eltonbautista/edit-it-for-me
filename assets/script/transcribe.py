@@ -19,6 +19,7 @@ import captions
 import settings
 import soundtrack
 import speakers as voices
+import studiosound
 from render import CACHE, replacing
 
 FOLDER = "transcripts"
@@ -34,6 +35,7 @@ QUIET_AT = 0.35                   # of the way from the clip's quiet level (p10)
 QUIET_RUN = 15                    # windows of quiet (0.15 s) before a word's end is trimmed
 SHORTEST = 0.08                   # seconds a trimmed word keeps
 LEAST = 50                        # milliseconds a word lasts at the very least, where there is room
+LONG_QUIET = 100                  # windows of quiet (1 s) that part a word's sound from the word it was stuck to
 
 Word = Dict[str, Any]
 
@@ -43,20 +45,55 @@ def whisper(language: Optional[str]) -> captions.Transcriber:
     return captions.make_transcriber(MODEL, language, FILLERS if language in (None, "en") else None)
 
 
+def _runs(loud: np.ndarray) -> List[Tuple[int, int]]:
+    """The stretches that are loud, as (first, past the last) window."""
+    edges = np.flatnonzero(np.diff(np.concatenate([[0], loud.astype(np.int8), [0]])))
+    return list(zip(edges[::2].tolist(), edges[1::2].tolist()))
+
+
+def _displaced(words: List[Word], i: int, loud: np.ndarray) -> Tuple[float, float]:
+    """
+    Where word i's sound is, for the two ways Whisper has been seen to time a word away from it. Given no length: the
+    sound that leads up to that moment, after the word before. Stuck on the end of the word before, with only that
+    word's tail under its start and its own sound after a long quiet: the sound that runs into the next word.
+    """
+    start, end = words[i]["start"], words[i]["end"]
+    before = words[i - 1]["end"] if i else 0.0
+    first = round(start * 100)
+    if end - start < 0.01:
+        floor = round(before * 100)
+        runs = _runs(loud[floor:first])
+        if runs and first - floor - runs[-1][1] < QUIET_RUN:
+            sound = (floor + runs[-1][0]) / 100
+            if end - sound >= SHORTEST:
+                return sound, end
+    elif i and start - before < 0.01 and i + 1 < len(words) and first and loud[first - 1:first].all():
+        after = words[i + 1]["start"]
+        runs = _runs(loud[first:round(after * 100)])
+        if len(runs) == 2:
+            (begins, tail), (sound, stops) = runs
+            if (begins == 0 and tail < QUIET_RUN and sound - tail >= LONG_QUIET
+                    and round(after * 100) - first - stops < QUIET_RUN and stops - sound >= SHORTEST * 100):
+                return (first + sound) / 100, after
+    return start, end
+
+
 def tighten(words: List[Word], loudness: np.ndarray) -> List[Word]:
     """
-    Whisper stretches words over the silence next to them, so quiet is trimmed off both ends of each word.
+    Whisper stretches words over the silence next to them, so quiet is trimmed off both ends of each word, once a
+    word timed away from its sound has been put back on it (_displaced).
     `loudness` is in dB, one value per 10 ms. A word with nothing loud in it is left alone: there is nothing to go by.
     """
     if not loudness.size:
         return words
     low, high = np.percentile(loudness, [10, 90])
     threshold = low + QUIET_AT * (high - low)
+    heard = loudness >= threshold
     out = []
-    for word in words:
-        start, end = word["start"], word["end"]
+    for i, word in enumerate(words):
+        start, end = _displaced(words, i, heard)
         first, last = round(start * 100), round(end * 100)
-        loud = np.flatnonzero(loudness[first:last] >= threshold)
+        loud = np.flatnonzero(heard[first:last])
         if loud.size:
             if loud[0] >= QUIET_RUN:
                 start = round(min((first + loud[0]) / 100, end - SHORTEST), 3)
@@ -124,6 +161,7 @@ def _listen_to(pcm: Path, wav: Path) -> Tuple[np.ndarray, List[int]]:
     per 10 ms and the waveform peaks, 0..100 with the clip's loudest at 100.
     """
     samples = soundtrack.samples(pcm)
+    side = studiosound.cancelled_side(pcm)
     loudness: List[float] = []
     highest: List[float] = []
     with wave.open(str(wav), "wb") as out:
@@ -131,7 +169,7 @@ def _listen_to(pcm: Path, wav: Path) -> Tuple[np.ndarray, List[int]]:
         out.setsampwidth(2)
         out.setframerate(soundtrack.RATE)
         for at in range(0, len(samples), CHUNK):
-            mono = samples[at:at + CHUNK].mean(axis=1, dtype=np.float32)
+            mono = studiosound.one_channel(samples[at:at + CHUNK], side)
             out.writeframes(mono.astype(np.int16).tobytes())
             whole = np.pad(mono, (0, -len(mono) % WINDOW)).reshape(-1, WINDOW)
             rms = np.sqrt(np.mean(np.square(whole / 32768), axis=1))

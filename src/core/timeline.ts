@@ -1,5 +1,5 @@
 /** The edit as a strip: where each cut's block is, what its waveform shows and how its edges can be moved. */
-import { lookup } from './lookup'
+import { cutSeconds } from './playback'
 import { MIN_CUT_SECONDS } from './types'
 import type { Cut, Transcript } from './types'
 
@@ -20,17 +20,11 @@ export interface Block {
   width: number
 }
 
-/** How long a cut's block stands for. */
-export function blockSeconds(cut: Cut, duration: number | undefined): number {
-  const end = cut.end === null ? duration : Math.min(cut.end, duration ?? Infinity)
-  return end === undefined ? UNKNOWN_SECONDS : Math.max(0, end - cut.start)
-}
-
 /** The cuts' blocks, end to end in the order they play. */
 export function layout(cuts: Cut[], durations: Record<string, number>, pxPerSecond: number): Block[] {
   let x = 0
   return cuts.map((cut, cutIndex) => {
-    const width = blockSeconds(cut, lookup(durations, cut.file)) * pxPerSecond || EMPTY_PX
+    const width = (cutSeconds(cut, durations) ?? UNKNOWN_SECONDS) * pxPerSecond || EMPTY_PX
     const block = { cutIndex, x, width }
     x += width
     return block

@@ -194,3 +194,9 @@ it.each(['__proto__', 'constructor'])('counts a clip named %s as not measured', 
   expect(totalLength(cuts, {})).toBe(0)
   expect(validateCuts(cuts, {}, null)).toEqual([{ cutId: '1', kind: 'unknown-clip' }])
 })
+
+it('knows a clip however cuts.txt wrote it', () => {
+  const cuts = [{ id: '1', file: './a.mp4', start: 0, end: 9 }]
+  expect(validateCuts(cuts, { 'a.mp4': 6 }, null, ['a.mp4']).map((w) => w.kind)).toEqual(['past-end'])
+  expect(totalLength(cuts, { 'a.mp4': 10 })).toBe(9)
+})

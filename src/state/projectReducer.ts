@@ -1,6 +1,6 @@
 import { duplicateCut, moveCut, removeCut, splitCut, trimCut } from '../core/cutOps'
 import { parseCuts, serializeCuts } from '../core/cutsFile'
-import { lookup } from '../core/lookup'
+import { durationOf, nameOf } from '../core/clipName'
 import { DEFAULT_SETTINGS } from '../core/types'
 import type { Cut, CutsDoc, ParseError, ReelSettings, RenderStatus, Summary, Transcript } from '../core/types'
 import type { FileRead } from '../store/ProjectStore'
@@ -23,6 +23,8 @@ export interface ProjectState {
   /** Earlier cut lists for undo, oldest first, and the undone ones for redo, next last. */
   past: Cut[][]
   future: Cut[][]
+  /** How many cut lists read from disk have replaced the shown one: after one, an id may name other footage. */
+  reloads: number
   /** By clipName. Holds the user's corrections, including any not on disk yet. */
   transcripts: Record<string, Transcript>
   /** `modified` of cuts.txt as of our last read or write; null when the file does not exist. */
@@ -122,6 +124,7 @@ export const initialState: ProjectState = {
   dirty: false,
   past: [],
   future: [],
+  reloads: 0,
   transcripts: {},
   lastModified: null,
   renderUrl: null,
@@ -135,7 +138,7 @@ export const initialState: ProjectState = {
 }
 
 function durationsFrom(summary: Summary | null): Record<string, number> {
-  return Object.fromEntries((summary?.clips ?? []).map((clip) => [clip.file, clip.duration]))
+  return Object.fromEntries((summary?.clips ?? []).map((clip) => [nameOf(clip.file), clip.duration]))
 }
 
 /** The doc-related fields for a freshly read cuts.txt (or none). */
@@ -157,12 +160,12 @@ function carryIds(before: Cut[], after: Cut[]): Cut[] {
     return { ...cut, id: from.id }
   }
   const exact = after.map((cut) =>
-    take(cut, before.find((old) => !used.has(old.id) && old.file === cut.file && old.start === cut.start && old.end === cut.end)),
+    take(cut, before.find((old) => !used.has(old.id) && nameOf(old.file) === nameOf(cut.file) && old.start === cut.start && old.end === cut.end)),
   )
   return exact.map((cut, i) => {
     if (used.has(cut.id)) return cut
     const old = before[i]
-    return old && !used.has(old.id) && old.file === cut.file ? take(cut, old) : cut
+    return old && !used.has(old.id) && nameOf(old.file) === nameOf(cut.file) ? take(cut, old) : cut
   })
 }
 
@@ -180,7 +183,7 @@ function sameList(a: string[], b: string[]): boolean {
 
 /** Runs one edit; cutOps throw RangeError for impossible edits, which means "no change". */
 function applyEdit(cuts: Cut[], edit: EditOp, durations: Record<string, number>): Cut[] {
-  const duration = (index: number) => lookup(durations, cuts[index]?.file ?? '') ?? Infinity
+  const duration = (index: number) => durationOf(durations, cuts[index]?.file ?? '') ?? Infinity
   switch (edit.op) {
     case 'trim':
       return cuts.map((cut, i) => (i === edit.index ? trimCut(cut, edit.patch, duration(i)) : cut))
@@ -218,7 +221,8 @@ function clearedBy(state: ProjectState, what: NonNullable<ProjectState['saveErro
   return state.saveError?.what === what ? null : state.saveError
 }
 
-const NO_HISTORY = { past: [], future: [] } satisfies Partial<ProjectState>
+/** What goes with the old list when another one is read from disk. */
+const replaced = (state: ProjectState) => ({ past: [], future: [], reloads: state.reloads + 1 })
 
 export function projectReducer(state: ProjectState, action: ProjectAction): ProjectState {
   switch (action.type) {
@@ -252,7 +256,7 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
       // Someone else's list is now shown, and undo must not bring back the one from before it.
       return {
         ...state,
-        ...(action.text === serializeCuts(state.doc) ? {} : NO_HISTORY),
+        ...(action.text === serializeCuts(state.doc) ? {} : replaced(state)),
         ...reloaded(state, action.text),
         lastModified: action.modified,
         conflict: null,
@@ -307,11 +311,11 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
       // The history stays with it: every step is an earlier version of the list the person chose.
       if (action.choice === 'keep') return { ...state, conflict: null, lastModified: state.conflict.diskModified }
       const { diskText, diskModified } = state.conflict
-      return { ...state, ...NO_HISTORY, ...reloaded(state, diskText), lastModified: diskModified, dirty: false, conflict: null }
+      return { ...state, ...replaced(state), ...reloaded(state, diskText), lastModified: diskModified, dirty: false, conflict: null }
     }
 
     case 'durationFound':
-      return { ...state, durations: { ...state.durations, [action.file]: action.duration } }
+      return { ...state, durations: { ...state.durations, [nameOf(action.file)]: action.duration } }
 
     case 'saveFailed':
       return { ...state, saveError: { what: action.what, message: action.message, ...(action.retry && { retry: action.retry }) } }
@@ -326,7 +330,7 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
       return { ...state, settingsError: null }
 
     case 'previewFailed':
-      return state.unplayable.includes(action.file) ? state : { ...state, unplayable: [...state.unplayable, action.file] }
+      return state.unplayable.includes(nameOf(action.file)) ? state : { ...state, unplayable: [...state.unplayable, nameOf(action.file)] }
 
     case 'saved':
       // Edits made while the write ran produced a newer doc object: those still need saving.

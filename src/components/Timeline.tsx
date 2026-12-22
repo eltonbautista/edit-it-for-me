@@ -1,10 +1,10 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, PointerEvent as ReactPointerEvent } from 'react'
 import { flushSync } from 'react-dom'
-import { clipLength } from '../core/cleanup'
-import { clipName } from '../core/clipName'
+import { knownLengths } from '../core/cleanup'
+import { clipName, durationOf, nameOf } from '../core/clipName'
 import { lookup } from '../core/lookup'
-import { locate } from '../core/playback'
+import { cutSeconds, locate } from '../core/playback'
 import { formatTime } from '../core/time'
 import { canTrim, frameStep, layout, peaksFor, trimEdge } from '../core/timeline'
 import type { Block, Side } from '../core/timeline'
@@ -18,6 +18,8 @@ const HEIGHT = 64
 /** The widest a cut's edge is to take hold of; a block narrower than MIN_HANDLES px has none for the mouse. */
 const HANDLE = 8
 const MIN_HANDLES = 12
+/** A press that moves this many px or less is a click. A drag counts from there, so the edge does not jump. */
+const CLICK = 3
 
 /** One edge of one cut. */
 interface Edge {
@@ -32,6 +34,13 @@ interface Drag extends Edge {
   /** Where the pointer was in the strip when it took hold, and is now. */
   from: number
   to: number
+}
+
+/** Where a cut's edge is in its clip; an end written past the clip's is where the clip ends. */
+function edgeAt(cut: Cut, side: Side, durations: Record<string, number>): number | undefined {
+  if (side === 'start') return cut.start
+  const seconds = cutSeconds(cut, durations)
+  return seconds === undefined ? undefined : cut.start + seconds
 }
 
 interface Props {
@@ -116,15 +125,7 @@ export function Timeline({ playing, onTick, onSeek }: Props) {
     const name = clipName(file)
     return name === null ? undefined : lookup(transcripts, name)
   }
-  // a clip not measured yet is taken to be as long as its transcript shows
-  const lengths = useMemo(() => {
-    const known = new Map(Object.entries(durations))
-    for (const { file } of cuts) {
-      const length = clipLength(file, transcripts, durations)
-      if (length > 0) known.set(file, length)
-    }
-    return Object.fromEntries(known)
-  }, [cuts, transcripts, durations])
+  const lengths = useMemo(() => knownLengths(cuts, transcripts, durations), [cuts, transcripts, durations])
   const seconds = useMemo(() => layout(cuts, lengths, 1).reduce((sum, block) => sum + block.width, 0), [cuts, lengths])
   const fit = Math.min(view.width / (seconds || 1), MAX_PX_PER_SECOND)
   const scale = fit * (MAX_PX_PER_SECOND / fit) ** zoom
@@ -140,9 +141,10 @@ export function Timeline({ playing, onTick, onSeek }: Props) {
     const index = drag ? cuts.findIndex((cut) => cut.id === drag.id) : -1
     if (!drag || index < 0 || drag.cuts !== cuts) return null
     const cut = cuts[index]
-    const duration = lookup(durations, cut.file)
-    const was = drag.side === 'start' ? cut.start : (cut.end ?? duration ?? 0)
-    const moved = drag.to - drag.from
+    const duration = durationOf(durations, cut.file)
+    const was = edgeAt(cut, drag.side, durations) ?? 0
+    const by = drag.to - drag.from
+    const moved = Math.sign(by) * Math.max(0, Math.abs(by) - CLICK)
     const patch = moved ? trimEdge(cut, drag.side, Math.round((was + moved / scale) * 100) / 100, duration) : null
     const now = patch ? ('start' in patch ? patch.start : patch.end) : was
     const block = blocks[index]
@@ -248,7 +250,7 @@ export function Timeline({ playing, onTick, onSeek }: Props) {
   const tabStop: Edge = active && cuts.some((cut) => cut.id === active.id) ? active : { id: cuts[0]?.id ?? '', side: 'start' }
   const activeIndex = cuts.findIndex((cut) => cut.id === tabStop.id)
 
-  // Up and down may go to an edge that has no element yet, so it takes the focus once it is drawn.
+  // Page Up and Down may go to an edge that has no element yet, so it takes the focus once it is drawn.
   const wantFocus = useRef(false)
   const handles = useRef(new Map<Side, HTMLDivElement>())
   useLayoutEffect(() => {
@@ -264,14 +266,14 @@ export function Timeline({ playing, onTick, onSeek }: Props) {
 
   /** Not during a conflict, not for a clip that is gone, and only where the limits are known. */
   const canMove = (cut: Cut, side: Side) =>
-    !blocked && clips.includes(cut.file) && canTrim(cut, side, lookup(durations, cut.file))
+    !blocked && clips.includes(nameOf(cut.file)) && canTrim(cut, side, durationOf(durations, cut.file))
 
   /** The cut and side of the key that is held down, when its first press moved something. */
   const repeating = useRef('')
   const onEdgeKey = (event: KeyboardEvent, index: number, side: Side) => {
     if (event.altKey || event.metaKey || event.ctrlKey) return
     const at = index * 2 + (side === 'start' ? 0 : 1)
-    const to = { ArrowUp: at - 1, ArrowDown: at + 1, Home: 0, End: cuts.length * 2 - 1 }[event.key]
+    const to = { PageUp: at - 1, PageDown: at + 1, Home: 0, End: cuts.length * 2 - 1 }[event.key]
     if (to !== undefined) {
       event.preventDefault()
       const next = Math.min(Math.max(to, 0), cuts.length * 2 - 1)
@@ -279,12 +281,12 @@ export function Timeline({ playing, onTick, onSeek }: Props) {
       setActive({ id: cuts[next >> 1].id, side: next % 2 ? 'end' : 'start' })
       return
     }
-    const frames = { ArrowLeft: -1, ArrowRight: 1 }[event.key]
+    const frames = { ArrowLeft: -1, ArrowDown: -1, ArrowRight: 1, ArrowUp: 1 }[event.key]
     if (frames === undefined) return
     event.preventDefault()
     const cut = cuts[index]
-    const duration = lookup(durations, cut.file)
-    const was = side === 'start' ? cut.start : (cut.end ?? duration ?? 0)
+    const duration = durationOf(durations, cut.file)
+    const was = edgeAt(cut, side, durations) ?? 0
     const patch = canMove(cut, side) ? trimEdge(cut, side, frameStep(was, frames, settings.fps), duration) : null
     const name = `${cut.id}:${side}`
     const again = event.repeat && repeating.current === name
@@ -320,7 +322,7 @@ export function Timeline({ playing, onTick, onSeek }: Props) {
 
   useLayoutEffect(() => {
     if (!canvas.current) return
-    draw(canvas.current, shown, cuts, scale, view.left, view.width, transcriptOf, (file) => !clips.includes(file))
+    draw(canvas.current, shown, cuts, scale, view.left, view.width, transcriptOf, (file) => !clips.includes(nameOf(file)))
   })
 
   if (!present) return null
@@ -331,7 +333,7 @@ export function Timeline({ playing, onTick, onSeek }: Props) {
     if (index < 0) return ''
     const side = held ? drag!.side : tabStop.side
     const cut = cuts[index]
-    const value = held ? held.now : side === 'start' ? cut.start : (cut.end ?? lookup(durations, cut.file))
+    const value = held ? held.now : edgeAt(cut, side, durations)
     return `Cut ${index + 1} ${side} ${value === undefined ? 'end' : formatTime(value)}`
   }
 
@@ -339,7 +341,7 @@ export function Timeline({ playing, onTick, onSeek }: Props) {
     <section className="timeline" aria-label="Timeline">
       <div className="timeline__bar">
         <p className="timeline__help" id="timeline-help">
-          Drag an edge to trim. On an edge: ← → one frame, ↑ ↓ next edge.
+          Drag an edge to trim. On an edge: arrows one frame, Page Up / Down next edge, Home / End first or last.
         </p>
         <span className="timeline__readout">{readout()}</span>
         <label className="timeline__zoom">
@@ -360,9 +362,9 @@ export function Timeline({ playing, onTick, onSeek }: Props) {
           <div ref={playhead} className="timeline__playhead" />
           {withHandles.flatMap((block) => (['start', 'end'] as const).map((side) => {
             const cut = cuts[block.cutIndex]
-            const duration = lookup(durations, cut.file)
+            const duration = durationOf(durations, cut.file)
             const moving = held?.index === block.cutIndex && drag!.side === side
-            const value = moving ? held.now : side === 'start' ? cut.start : (cut.end ?? duration)
+            const value = moving ? held.now : edgeAt(cut, side, durations)
             const stop = cut.id === tabStop.id && side === tabStop.side
             const x = moving ? held.x : block.x + (side === 'start' ? 0 : block.width)
             const wide = Math.min(HANDLE, block.width / 2)

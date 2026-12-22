@@ -2,6 +2,7 @@ import json
 import shutil
 import subprocess
 import sys
+import wave
 from pathlib import Path
 
 import numpy as np
@@ -87,6 +88,48 @@ def test_tightening_leaves_short_gaps_and_keeps_a_word_long_enough():
 def test_a_word_with_nothing_loud_in_it_is_left_where_whisper_put_it():
     loudness = loudness_with_speech((0.0, 4.4))
     assert transcribe.tighten([word(5.0, 5.6, "um")], loudness) == [word(5.0, 5.6, "um")]
+
+
+def speech_around(*spans, seconds=7.0):
+    """Loudness with enough talk before the spans for loud and quiet levels to be told apart."""
+    return loudness_with_speech((0.0, 2.0), *spans, seconds=seconds)
+
+
+def times_of(words, loudness):
+    return [(w["start"], w["end"]) for w in transcribe.tighten(words, loudness)]
+
+
+@pytest.mark.parametrize("sound_end", [5.15, 4.86], ids=["inside its sound", "just after its sound"])
+def test_a_word_given_no_length_gets_the_sound_that_leads_up_to_it(sound_end):
+    loudness = speech_around((4.15, 4.35), (4.53, sound_end))
+    given = [word(4.15, 4.35, "uh,"), word(4.91, 4.91, "gardening")]
+    assert times_of(given, loudness)[1] == (4.53, 4.91)
+
+
+def test_a_word_given_no_length_takes_nothing_from_the_word_before_or_from_far_off():
+    loudness = speech_around((4.0, 5.0))
+    assert times_of([word(4.0, 4.91), word(4.91, 4.91)], loudness)[1] == (4.91, 4.91)
+    assert times_of([word(4.0, 5.0), word(6.0, 6.0)], loudness)[1] == (6.0, 6.0)
+
+
+def test_a_word_stuck_to_the_one_before_goes_to_its_sound_after_a_long_quiet():
+    loudness = speech_around((2.93, 3.36), (5.9, 6.5))
+    given = [word(2.93, 3.25, "well."), word(3.25, 4.33, "That"), word(6.06, 6.26, "is")]
+    assert times_of(given, loudness) == [(2.93, 3.25), (5.9, 6.06), (6.06, 6.26)]
+
+
+@pytest.mark.parametrize("sounds, given", [
+    # its own sound is long enough to be it, whatever comes before the next word
+    ([(3.0, 3.9), (6.0, 6.6)], [word(3.0, 3.4), word(3.4, 4.4), word(6.2, 6.6)]),
+    # a short last word before a pause: the next word starts where its sound does
+    ([(3.0, 3.5), (6.0, 6.6)], [word(3.0, 3.4), word(3.4, 3.6), word(6.0, 6.6)]),
+    # a short quiet after it
+    ([(3.0, 3.5), (3.9, 4.6)], [word(3.0, 3.4), word(3.4, 3.8), word(4.1, 4.6)]),
+    # not touching the word before
+    ([(3.0, 3.4), (3.6, 3.7), (6.0, 6.6)], [word(3.0, 3.4), word(3.6, 4.6), word(6.2, 6.6)]),
+], ids=["long run", "no other sound", "short quiet", "apart"])
+def test_other_words_are_not_moved_to_the_sound_before_the_next(sounds, given):
+    assert times_of(given, speech_around(*sounds))[1][0] == given[1]["start"]
 
 
 # ---------------------------------------------------------------- words with almost no length
@@ -359,3 +402,14 @@ def test_a_transcript_with_impossible_times_or_nesting_cannot_be_read(tmp_path, 
     path.write_text('{"version": 1, "size": %d, "words": %s}' % (clip.stat().st_size, words))
     with pytest.raises(SystemExit, match="transcripts/a.mp4.json can't be read"):
         transcribe.ensure(tmp_path, [clip], None, heard(), quiet)
+
+
+def test_sides_that_cancel_each_other_out_are_still_listened_to(tmp_path):
+    voice = np.round(8000 * np.sin(np.arange(48000) / 20)).astype(np.int16)
+    (tmp_path / "in.pcm").write_bytes(np.stack([voice, -voice], axis=1).tobytes())
+
+    loudness, peaks = transcribe._listen_to(tmp_path / "in.pcm", tmp_path / "out.wav")
+
+    with wave.open(str(tmp_path / "out.wav")) as f:
+        heard = np.frombuffer(f.readframes(f.getnframes()), np.int16)
+    assert np.array_equal(heard, voice) and loudness.min() > -20 and max(peaks) == 100

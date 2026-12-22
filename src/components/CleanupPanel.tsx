@@ -1,7 +1,8 @@
 import { memo, useId, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent, MouseEvent } from 'react'
-import { applySuggestions, clipLength, findCleanups, secondsSaved, startsTicked } from '../core/cleanup'
+import { applySuggestions, findCleanups, isTicked, knownLengths, NO_TICKS, secondsSaved, setTick } from '../core/cleanup'
 import type { Suggestion, Take } from '../core/cleanup'
+import { cutStarts } from '../core/playback'
 import { keepComments } from '../core/script'
 import { useProject } from '../state/useProject'
 import { mmss } from './mmss'
@@ -50,25 +51,24 @@ const TakesRow = memo(function TakesRow({ id, gone, at, kept, keptAt, ticked }: 
 
 /**
  * Filler words, repeats, long pauses and retakes, removed together. Nothing is saved: the list is worked out from the script, so
- * it follows every edit, undo and correction. Only the ticks the person changed are remembered, by suggestion id.
+ * it follows every edit, undo and correction. Only the ticks the person changed are remembered (Ticks).
  */
 export function CleanupPanel({ onPlay }: { onPlay(suggestion: Suggestion, take?: Take): void }) {
   const { state, dispatch } = useProject()
-  const { doc, transcripts, durations, readOnly, conflict } = state
+  const { doc, transcripts, durations, reloads, readOnly, conflict } = state
   const cuts = doc.cuts
-  const [changed, setChanged] = useState<ReadonlyMap<string, boolean>>(new Map())
+  const [ticks, setTicks] = useState(NO_TICKS)
   const panel = useRef<HTMLElement>(null)
 
   const found = useMemo(() => findCleanups(cuts, transcripts, durations), [cuts, transcripts, durations])
   /** Where each is in the edit, and for a retake where the take that stays is. */
   const places = useMemo(() => {
-    const starts = [0]
-    cuts.forEach((cut, i) => starts.push(starts[i] + Math.max(0, (cut.end ?? clipLength(cut.file, transcripts, durations)) - cut.start)))
+    const starts = cutStarts(cuts, knownLengths(cuts, transcripts, durations))
     const place = ({ cutIndex, from }: { cutIndex: number; from: number }) => mmss(starts[cutIndex] + Math.max(0, from - cuts[cutIndex].start))
     return new Map(found.map((s) => [s.id, { at: place(s), keptAt: s.retake ? place(s.retake.kept) : '' }]))
   }, [found, cuts, transcripts, durations])
-  const isTicked = (s: Suggestion) => changed.get(s.id) ?? startsTicked(s)
-  const chosen = found.filter(isTicked)
+  const ticked = (s: Suggestion) => isTicked(ticks, s, reloads)
+  const chosen = found.filter(ticked)
   const saved = secondsSaved(cuts, chosen, transcripts, durations)
 
   if (Object.keys(transcripts).length === 0) return null
@@ -76,7 +76,8 @@ export function CleanupPanel({ onPlay }: { onPlay(suggestion: Suggestion, take?:
   // the list handles its rows' events, so rows need no callbacks of their own
   const onTick = (event: ChangeEvent<HTMLElement>) => {
     const box = event.target as unknown as HTMLInputElement
-    setChanged((before) => new Map(before).set(box.dataset.id!, box.checked))
+    const suggestion = found.find((s) => s.id === box.dataset.id)!
+    setTicks((before) => setTick(before, suggestion, box.checked, reloads))
   }
   const onClick = (event: MouseEvent<HTMLElement>) => {
     const button = (event.target as Element).closest('[data-play]')
@@ -109,8 +110,8 @@ export function CleanupPanel({ onPlay }: { onPlay(suggestion: Suggestion, take?:
                     {group.map((s) => {
                       const { at, keptAt } = places.get(s.id)!
                       return s.retake
-                        ? <TakesRow key={s.id} id={s.id} gone={s.label} at={at} kept={s.retake.kept.text} keptAt={keptAt} ticked={isTicked(s)} />
-                        : <Row key={s.id} id={s.id} label={s.label} at={at} ticked={isTicked(s)} />
+                        ? <TakesRow key={s.id} id={s.id} gone={s.label} at={at} kept={s.retake.kept.text} keptAt={keptAt} ticked={ticked(s)} />
+                        : <Row key={s.id} id={s.id} label={s.label} at={at} ticked={ticked(s)} />
                     })}
                   </ul>
                 </fieldset>

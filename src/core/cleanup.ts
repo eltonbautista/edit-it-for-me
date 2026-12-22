@@ -5,9 +5,10 @@
  *
  * `from` and `to` are edges cuts.txt can write, chosen so that no other word's middle falls between them.
  */
-import { clipName } from './clipName'
+import { clipName, durationOf, nameOf } from './clipName'
 import { newId } from './id'
 import { lookup } from './lookup'
+import { cutSeconds, cutStarts } from './playback'
 import { edgeBetween, scriptWords, SENTENCE_END, wordsBetween } from './script'
 import type { ScriptWord, Transcripts } from './script'
 import { MIN_CUT_SECONDS } from './types'
@@ -31,7 +32,11 @@ export interface Take {
 
 export interface Suggestion extends Span {
   /** Names the words by their place in their clip, so it stays the same when cuts change. */
+  name: string
+  /** `name` and the cut it is in, which tells apart the copies of footage that plays twice. */
   id: string
+  /** Each word it is about, by kind: what an untick is remembered by. */
+  words: string[]
   kind: 'filler' | 'repeat' | 'pause' | 'retake'
   label: string
   /** A retake's words in the cuts after the first. */
@@ -86,15 +91,38 @@ function byCut(words: ScriptWord[]): ScriptWord[][] {
   return runs
 }
 
-/** Numbers the copies of a name, as the same words can play twice. */
-function namer() {
-  const seen = new Map<string, number>()
-  return (kind: Suggestion['kind'], first: ScriptWord, last: ScriptWord) => {
-    const name = `${kind}:${clipName(first.file)}:${first.index}-${last.index}`
-    const copy = seen.get(name) ?? 0
-    seen.set(name, copy + 1)
-    return `${name}#${copy}`
-  }
+/** How a suggestion is told from others: by the words it lies between or covers, and by the cut they are in. */
+function identity(kind: Suggestion['kind'], first: ScriptWord, last: ScriptWord, words: ScriptWord[]) {
+  const clip = nameOf(first.file)
+  const name = `${kind}:${clip}:${first.index}-${last.index}`
+  const cutId = first.key.slice(0, first.key.lastIndexOf(':'))
+  return { name, id: `${name}@${cutId}`, words: words.map((word) => `${kind}:${clip}:${word.index}`) }
+}
+
+/**
+ * The ticks the person changed. An untick goes by the words, so no copy, cut or move can undo it: every copy of them
+ * shows unticked. A tick is for one suggestion in one cut, so it is never passed on to another copy.
+ */
+export interface Ticks {
+  off: ReadonlySet<string>
+  /** By `list` and suggestion id, the words of each one ticked by hand. */
+  on: ReadonlyMap<string, string[]>
+}
+
+export const NO_TICKS: Ticks = { off: new Set(), on: new Map() }
+
+/** `list` counts the cut lists read from disk: their ids may name other footage than the same ids did before. */
+export function isTicked(ticks: Ticks, suggestion: Suggestion, list: number): boolean {
+  if (ticks.on.has(`${list}:${suggestion.id}`)) return true
+  return startsTicked(suggestion) && !suggestion.words.some((word) => ticks.off.has(word))
+}
+
+export function setTick(ticks: Ticks, suggestion: Suggestion, ticked: boolean, list: number): Ticks {
+  const on = new Map(ticks.on)
+  if (ticked) return { off: ticks.off, on: on.set(`${list}:${suggestion.id}`, suggestion.words) }
+  const gone = new Set(suggestion.words)
+  for (const [key, words] of on) if (words.some((word) => gone.has(word))) on.delete(key)
+  return { off: new Set([...ticks.off, ...gone]), on }
 }
 
 /** What removes words [first, last] of one cut's run and no others, or null when no cut can. */
@@ -130,14 +158,14 @@ function saidTwice(run: ScriptWord[], at: number, length: number): boolean {
 
 /** Filler words, and the first of anything said twice in a row. */
 export function findFillers(words: ScriptWord[]): Suggestion[] {
-  const name = namer()
   const found: Suggestion[] = []
   for (const run of byCut(words)) {
     const add = (kind: 'filler' | 'repeat', first: number, length: number) => {
       const removed = span(run, first, first + length - 1)
       if (!removed) return
       const label = bare(run.slice(first, first + length).map((w) => w.word.text).join(' '))
-      found.push({ id: name(kind, run[first], run[first + length - 1]), kind, label, cutIndex: run[first].cutIndex, ...removed })
+      const named = identity(kind, run[first], run[first + length - 1], run.slice(first, first + length))
+      found.push({ ...named, kind, label, cutIndex: run[first].cutIndex, ...removed })
     }
     for (let at = 0; at < run.length; at++) {
       const length = FILLERS.has(plain(run[at].word.text)) ? 1 : setOff(run, at)
@@ -155,7 +183,6 @@ export function findFillers(words: ScriptWord[]): Suggestion[] {
 
 /** Silences between two words of a cut longer than `longest`, each shortened to `keep`, half on each side. */
 export function findPauses(words: ScriptWord[], longest: number, keep = 0.25): Suggestion[] {
-  const name = namer()
   const found: Suggestion[] = []
   for (const run of byCut(words)) {
     let silentFrom = run[0].word.end
@@ -166,7 +193,7 @@ export function findPauses(words: ScriptWord[], longest: number, keep = 0.25): S
       const to = Math.round((next.start - keep / 2) * 100) / 100
       if (pause > longest + EPS && to > from) {
         const label = `${pause.toFixed(1)} s pause`
-        found.push({ id: name('pause', run[i - 1], run[i]), kind: 'pause', label, cutIndex: run[i].cutIndex, from, to })
+        found.push({ ...identity('pause', run[i - 1], run[i], [run[i]]), kind: 'pause', label, cutIndex: run[i].cutIndex, from, to })
       }
       silentFrom = Math.max(silentFrom, next.end)
     }
@@ -286,14 +313,14 @@ export function findRetakes(words: ScriptWord[], transcripts: Transcripts, cuts:
       const other = lines[j]
       if (other.words[0].word.speaker !== line.words[0].word.speaker) continue
       if (!saysAgain(line.said, other.said) || sameFootage(line, other)) continue
-      kept[i] = kept[j] ?? j // the furthest of those that match, as they come in order
+      const stays = kept[j] ?? j // the furthest of those that match, as they come in order
+      if (!sameFootage(line, lines[stays])) kept[i] = stays // a chain can lead back to a copy of this very line
     }
     next.unshift(i)
     if (next.length > NEXT_TAKES) next.pop()
   }
 
   const runs = new Map(byCut(words).map((run) => [run[0].cutIndex, run]))
-  const name = namer()
   return lines.flatMap(({ words: sentence }, i) => {
     const stays = kept[i]
     if (stays === undefined) return []
@@ -307,7 +334,8 @@ export function findRetakes(words: ScriptWord[], transcripts: Transcripts, cuts:
     }
     const [head, ...more] = spans
     const retake = { removed: takeOf(sentence, cuts, runs), kept: takeOf(lines[stays].words, cuts, runs) }
-    const suggestion: Suggestion = { id: name('retake', sentence[0], sentence[sentence.length - 1]), kind: 'retake', label: retake.removed.text, ...head, retake }
+    const named = identity('retake', sentence[0], sentence[sentence.length - 1], sentence)
+    const suggestion: Suggestion = { ...named, kind: 'retake', label: retake.removed.text, ...head, retake }
     if (more.length > 0) suggestion.more = more
     return [suggestion]
   })
@@ -318,7 +346,7 @@ const lastEnds = new WeakMap<Word[], number>()
 
 /** A clip's length, or as much of it as its transcript shows. */
 export function clipLength(file: string, transcripts: Transcripts, durations: Durations): number {
-  const known = lookup(durations, file)
+  const known = durationOf(durations, file)
   if (known !== undefined) return known
   const name = clipName(file)
   const transcript = name === null ? undefined : lookup(transcripts, name)
@@ -331,9 +359,25 @@ export function clipLength(file: string, transcripts: Transcripts, durations: Du
   return Math.max(last, transcript.peaks.length / 20) // peaks are twenty a second
 }
 
+/**
+ * The measured lengths by clip name. A cut clip not measured yet is taken to be as long as its transcript shows, or as
+ * the furthest end written for it.
+ */
+export function knownLengths(cuts: Cut[], transcripts: Transcripts, durations: Durations): Durations {
+  const known = new Map(Object.entries(durations))
+  for (const { file, end } of cuts) {
+    if (durationOf(durations, file) !== undefined) continue
+    const name = nameOf(file)
+    const length = Math.max(clipLength(file, transcripts, durations), end ?? 0, known.get(name) ?? 0)
+    if (length > 0) known.set(name, length)
+  }
+  return Object.fromEntries(known)
+}
+
 /** Everything that can be cleaned up, in the order it plays. */
 export function findCleanups(cuts: Cut[], transcripts: Transcripts, durations: Durations): Suggestion[] {
   const words = scriptWords(cuts, transcripts)
+  const lengths = knownLengths(cuts, transcripts, durations)
   const runs = new Map(byCut(words).map((run) => [run[0].cutIndex, run]))
   const middle = ({ word }: ScriptWord) => (word.start + word.end) / 2
   /** A first or last word takes a short lead-in or tail with it, which would otherwise be left as a cut of silence. */
@@ -343,7 +387,7 @@ export function findCleanups(cuts: Cut[], transcripts: Transcripts, durations: D
     let { from, to } = s
     if (from <= middle(run[0]) + EPS && from - cut.start < EDGE_SECONDS) from = cut.start
     if (to > middle(run[run.length - 1])) {
-      const end = cut.end ?? clipLength(cut.file, transcripts, durations)
+      const end = cut.start + (cutSeconds(cut, lengths) ?? 0)
       if (end - to < EDGE_SECONDS) to = cut.end ?? Infinity
     }
     return { ...s, from, to }
@@ -413,7 +457,7 @@ export function applySuggestions(cuts: Cut[], suggestions: Suggestion[]): Cut[] 
 
 /** How much shorter the edit gets; time that two suggestions share counts once. */
 export function secondsSaved(cuts: Cut[], suggestions: Suggestion[], transcripts: Transcripts, durations: Durations): number {
-  const length = (list: Cut[]) =>
-    list.reduce((sum, cut) => sum + Math.max(0, (cut.end ?? clipLength(cut.file, transcripts, durations)) - cut.start), 0)
+  const lengths = knownLengths(cuts, transcripts, durations)
+  const length = (list: Cut[]) => cutStarts(list, lengths).at(-1)!
   return Math.max(0, length(cuts) - length(applySuggestions(cuts, suggestions)))
 }

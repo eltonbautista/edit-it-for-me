@@ -75,9 +75,41 @@ describe('CleanupPanel', () => {
     await user.click(box(/^like/))
     expect(ticked()).toEqual([false, true, true])
     dispatch({ type: 'edit', edit: { op: 'add', cut: { id: 'n', file: 'a.mp4', start: 0, end: 2 } } })
-    expect(ticked()).toEqual([false, true, true, true]) // the second copy of "um" starts ticked
+    expect(ticked()).toEqual([false, true, false, true]) // a copy of the unticked "um" is not ticked either
     await user.click(remove())
     expect(box(/^um 0:01/)).not.toBeChecked() // the one left unticked is still there
+  })
+
+  it('leaves the second copy of an unticked word unticked when the first is deleted', async () => {
+    const { user } = setup({}, 'a.mp4 0 3\na.mp4 0 3\n')
+    await user.click(screen.getByRole('checkbox', { name: 'um 0:04' }))
+    dispatch({ type: 'edit', edit: { op: 'remove', index: 0 } })
+    expect(box(/^um 0:01/)).not.toBeChecked()
+  })
+
+  it('never passes a ticked retake to another copy', async () => {
+    const takes = { 'a.mp4': transcript('a.mp4', 'We built the tunnel. We built a tunnel.') }
+    const { user } = setup({ transcripts: takes }, 'a.mp4 0 8\na.mp4 0 8\n')
+    const retake = () => screen.getAllByRole('checkbox', { name: /^Remove: We built the tunnel/ })
+    await user.click(retake()[0])
+    dispatch({ type: 'edit', edit: { op: 'remove', index: 0 } })
+    expect(retake()[0]).not.toBeChecked()
+    dispatch({ type: 'undo' })
+    expect(retake()[0]).toBeChecked()
+  })
+
+  it('forgets its own ticks when cuts.txt is read again, as ids may then name other footage', async () => {
+    const { user } = setup()
+    await user.click(box(/^um/))
+    await user.click(box(/^like/))
+    dispatch({ type: 'externalCuts', text: 'a.mp4 0 6\n', modified: 2 })
+    expect(box(/^um/)).not.toBeChecked()
+    expect(box(/^like/)).not.toBeChecked()
+  })
+
+  it('counts a cut written to run past its clip as ending there', () => {
+    setup({ durations: { 'a.mp4': 7 } }, 'a.mp4 0 999\na.mp4 0 7\n')
+    expect(screen.getByRole('checkbox', { name: 'um 0:08' })).toBeInTheDocument()
   })
 
   it('follows a correction', () => {
