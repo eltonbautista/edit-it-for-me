@@ -1,15 +1,19 @@
 import { Fragment, memo } from 'react'
+import { clipName } from '../core/clipName'
 import type { ScriptWord } from '../core/script'
+import { SpeakerEditor, WordEditor } from './ScriptEditors'
 
 /** Removed words that can be brought back, shown before the paragraph's word number `at`. */
 export interface Gap {
   at: number
-  /** The cut they were left out after. */
   cutId: string
   count: number
+  /** Left out before this cut or after it, at an end of its clip's run; absent: between it and the next cut. */
+  side?: 'before' | 'after'
 }
 
 export interface ParagraphProps {
+  id: string
   speaker: string | null
   words: ScriptWord[]
   gaps: Gap[]
@@ -19,18 +23,24 @@ export interface ParagraphProps {
   /** The word the cursor is before (words.length: after the last), or -1 when the cursor is elsewhere. */
   caret: number
   blocked: boolean
+  /** The word being corrected, or -1. */
+  editAt: number
+  /** The speaker's name is being changed. */
+  naming: boolean
+  /** Closes the edit box; `refocus` gives the script the focus back. */
+  onDone(refocus: boolean): void
 }
 
-function Paragraph({ speaker, words, gaps, selFrom, selTo, caret, blocked }: ParagraphProps) {
+function Paragraph({ id, speaker, words, gaps, selFrom, selTo, caret, blocked, editAt, naming, onDone }: ParagraphProps) {
   // The restore button carries its cut in data-restore; the script handles the click, so no callbacks come down.
   const restoreButtons = (at: number) =>
     gaps
       .filter((gap) => gap.at === at)
-      .map(({ cutId, count }) => {
+      .map(({ cutId, count, side }) => {
         const label = `Restore ${count} removed ${count === 1 ? 'word' : 'words'}`
         return (
-          <Fragment key={cutId}>
-            <button type="button" className="para__gap" data-restore={cutId} aria-label={label} title={label} disabled={blocked}>
+          <Fragment key={`${cutId}:${side}`}>
+            <button type="button" className="para__gap" data-restore={cutId} data-side={side} aria-label={label} title={label} disabled={blocked}>
               … {count}
             </button>{' '}
           </Fragment>
@@ -39,9 +49,18 @@ function Paragraph({ speaker, words, gaps, selFrom, selTo, caret, blocked }: Par
 
   return (
     <div className="para">
-      {speaker !== null && <div className="para__who">{speaker}</div>}
+      <div className="para__who">
+        {naming ? (
+          <SpeakerEditor speaker={speaker} words={words} onDone={onDone} />
+        ) : (
+          <button type="button" className={speaker === null ? 'para__name para__name--none' : 'para__name'} data-speaker={id}
+            aria-label={speaker === null ? 'Name the speaker' : `Speaker ${speaker}. Rename`}>
+            {speaker ?? '+ Speaker name'}
+          </button>
+        )}
+      </div>
       <p className="para__text">
-        {words.map(({ word }, i) => {
+        {words.map(({ word, file, index }, i) => {
           const classes = ['w']
           if (i >= selFrom && i < selTo) classes.push('w--sel')
           if (i === caret) classes.push('w--caret')
@@ -50,7 +69,7 @@ function Paragraph({ speaker, words, gaps, selFrom, selTo, caret, blocked }: Par
             <Fragment key={i}>
               {restoreButtons(i)}
               <span className={classes.join(' ')} data-w="" data-first={i === 0 ? '' : undefined}>
-                {word.text}{' '}
+                {i === editAt ? <WordEditor clip={clipName(file) as string} index={index} onDone={onDone} /> : word.text}{' '}
               </span>
             </Fragment>
           )
@@ -67,9 +86,9 @@ function Paragraph({ speaker, words, gaps, selFrom, selTo, caret, blocked }: Par
  */
 function same(a: ParagraphProps, b: ParagraphProps): boolean {
   return (
-    a.speaker === b.speaker && a.selFrom === b.selFrom && a.selTo === b.selTo && a.caret === b.caret && a.blocked === b.blocked &&
+    a.speaker === b.speaker && a.editAt === b.editAt && a.naming === b.naming && a.selFrom === b.selFrom && a.selTo === b.selTo && a.caret === b.caret && a.blocked === b.blocked &&
     a.words.length === b.words.length && a.words.every((w, i) => w.word === b.words[i].word) &&
-    a.gaps.length === b.gaps.length && a.gaps.every((g, i) => g.at === b.gaps[i].at && g.cutId === b.gaps[i].cutId && g.count === b.gaps[i].count)
+    a.gaps.length === b.gaps.length && a.gaps.every((g, i) => g.at === b.gaps[i].at && g.cutId === b.gaps[i].cutId && g.side === b.gaps[i].side && g.count === b.gaps[i].count)
   )
 }
 

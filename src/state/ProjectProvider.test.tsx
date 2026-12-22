@@ -528,7 +528,7 @@ describe('ProjectProvider: transcripts', () => {
     const write = vi.spyOn(store, 'writeTranscript').mockRejectedValueOnce(new Error('disk full'))
     correct('howdy')
     await settle(400)
-    expect(api.state.saveError).toEqual({ what: 'transcript', message: 'disk full' })
+    expect(api.state.saveError).toEqual({ what: 'transcript', message: 'transcripts/a.mp4.json (disk full)', retry: true })
     await tickStatus(store, 'Rendering')
     expect(word()).toBe('howdy')
     correct('hiya')
@@ -536,6 +536,91 @@ describe('ProjectProvider: transcripts', () => {
     expect(write).toHaveBeenCalledTimes(2)
     expect(await onDisk(store)).toBe('hiya')
     expect(api.state.saveError).toBeNull()
+  })
+
+  const both = () =>
+    mount({ 'a.mp4': 'x', 'b.mp4': 'x', [PATH]: json('hello'), 'transcripts/b.mp4.json': json('there', 'b.mp4') })
+  /** Every write of b.mp4's transcript fails until the returned spy is restored. */
+  const failB = (store: MemoryStore) => {
+    const write = store.writeTranscript.bind(store)
+    return vi.spyOn(store, 'writeTranscript').mockImplementation(async (transcript, replaces) => {
+      if (transcript.clip === 'b.mp4') throw new Error('disk full')
+      await write(transcript, replaces)
+    })
+  }
+  const notSaved = { what: 'transcript', message: 'transcripts/b.mp4.json (disk full)', retry: true }
+
+  it('names the file that was not saved when another was, and Retry writes it', async () => {
+    const { store } = await both()
+    await settle(0)
+    const spy = failB(store)
+    correct('two', 'b.mp4') // fails first: the good write after it must not hide that
+    correct('one')
+    await settle(400)
+    expect(await onDisk(store)).toBe('one')
+    expect(api.state.saveError).toEqual(notSaved)
+    correct('uno') // nor must a new correction, to another clip
+    await settle(400)
+    expect(api.state.saveError).toEqual(notSaved)
+    spy.mockRestore()
+    act(() => api.dispatch({ type: 'retrySave' }))
+    await settle(0)
+    expect(await onDisk(store, 'b.mp4')).toBe('two')
+    expect(api.state.saveError).toBeNull()
+  })
+
+  const leaving = () => {
+    const event = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+
+  it('asks before the tab closes while a correction is waiting or has failed', async () => {
+    const { store } = await withClip()
+    await settle(0)
+    expect(leaving()).toBe(false)
+    correct('howdy')
+    expect(leaving()).toBe(true)
+    await settle(400)
+    expect(leaving()).toBe(false)
+    vi.spyOn(store, 'writeTranscript').mockRejectedValueOnce(new Error('disk full'))
+    correct('hiya')
+    await settle(400)
+    expect(leaving()).toBe(true)
+  })
+
+  describe('when another folder is opened', () => {
+    const recent = (dir: FakeDirectoryHandle) => ({ name: dir.name, handle: asHandle(dir), openedAt: 1 })
+    /** A folder on the fake file system, opened, with a correction still waiting for the pause. */
+    const corrected = async () => {
+      render(<ProjectProvider><Probe /></ProjectProvider>)
+      const first = new FakeDirectoryHandle('first', { 'a.mp4': 'x' })
+      first.externalWrite(PATH, json('hello'))
+      await act(async () => { await api.reopenRecent(recent(first)) })
+      await vi.waitFor(() => expect(word()).toBe('hello'))
+      correct('howdy')
+      return first
+    }
+    const openSecond = () => act(async () => { await api.reopenRecent(recent(new FakeDirectoryHandle('second'))) })
+    const onFirst = async (first: FakeDirectoryHandle) =>
+      (await (await (await first.getDirectoryHandle('transcripts')).getFileHandle('a.mp4.json')).getFile()).text()
+
+    it('writes a correction still waiting before switching', async () => {
+      const first = await corrected()
+      await openSecond()
+      expect(await onFirst(first)).toContain('howdy')
+      await vi.waitFor(() => expect(api.state.storeName).toBe('second'))
+    })
+
+    it.each([true, false])('asks before losing a correction that cannot be written (open anyway: %s)', async (leave) => {
+      const first = await corrected()
+      vi.spyOn(first, 'getDirectoryHandle').mockRejectedValue(new DOMException('disk full', 'QuotaExceededError'))
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(leave)
+      await openSecond()
+      expect(confirm).toHaveBeenCalledWith(expect.stringContaining('transcripts/a.mp4.json'))
+      await vi.waitFor(() => expect(api.state.storeName).toBe(leave ? 'second' : 'first'))
+      confirm.mockRestore()
+    })
   })
 })
 

@@ -145,7 +145,7 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
 
     return () => {
       cancelled = true
-      transcriptSync.current = null // corrections still waiting for the pause are written all the same
+      transcriptSync.current = null // switchTo has written what was waiting; a timer still running writes all the same
       stopWatching?.()
       clearTimeout(renderTimer)
       clearInterval(clipsTimer)
@@ -216,6 +216,15 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
     return () => window.removeEventListener('beforeunload', warn)
   }, [unsaved])
 
+  // The same for transcript corrections that are waiting to be written, or could not be.
+  useEffect(() => {
+    const warn = (event: BeforeUnloadEvent) => {
+      if (transcriptSync.current?.pending) event.preventDefault()
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [])
+
   // The render's object URL is released when it is replaced or the app closes.
   useEffect(() => {
     const url = state.renderUrl
@@ -247,8 +256,10 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
       if (action.type === 'setSettings' && !state.settingsError) writeSettingsSoon(action.settings)
       if (action.type === 'clearSettingsError') writeSettingsSoon(DEFAULT_SETTINGS)
       if (action.type === 'setTranscript') transcriptSync.current?.save(action.transcript)
+      // a failed cuts.txt is written again by its own effect, once the notice is gone
+      if (action.type === 'retrySave' && state.saveError?.what === 'transcript') void transcriptSync.current?.flush()
     },
-    [writeSettingsSoon, state.settingsError],
+    [writeSettingsSoon, state.settingsError, state.saveError],
   )
   useEffect(() => () => clearTimeout(settingsTimer.current), [])
 
@@ -269,11 +280,19 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
     }
   }, [])
 
+  /** The same for transcript corrections. */
+  const flushTranscripts = useCallback(async (): Promise<boolean> => {
+    const left = (await transcriptSync.current?.flush()) ?? []
+    if (left.length === 0) return true
+    const files = left.map((clip) => `transcripts/${clip}.json`).join(', ')
+    return window.confirm(`Your corrections to ${files} could not be saved. Open the other folder anyway and lose them?`)
+  }, [])
+
   const switchTo = useCallback(
     async (next: ProjectStore) => {
-      if (await flushCuts()) setOpened(next)
+      if ((await flushCuts()) && (await flushTranscripts())) setOpened(next)
     },
-    [flushCuts],
+    [flushCuts, flushTranscripts],
   )
 
   const openFolder = useCallback(async () => {

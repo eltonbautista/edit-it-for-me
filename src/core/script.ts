@@ -37,6 +37,11 @@ const SHORTEST = Math.round(MIN_CUT_SECONDS * 100) + 1
 const PAUSE_SECONDS = 1.2
 const PARAGRAPH_WORDS = 80
 const SENTENCE_END = /[.?!…。？！]["'”’)]*$/
+/** Footage left after the last transcribed word, or before the first, when an edge is restored all the way to it. */
+const RESTORE_TAIL = 0.3
+/** The longest a corrected word can be: what a caption can show (MAX_SHOWN in captions.py). */
+export const WORD_CHARS = 80
+export const NAME_CHARS = 40
 
 /** One clip's words ordered by their middles, so a cut holds a run of them. */
 interface Timeline {
@@ -286,4 +291,142 @@ export function restoreAfter(cuts: Cut[], cutIndex: number): Cut[] {
   const joined: Cut = { ...cut, end: next.end }
   if (next.note !== undefined) joined.note = cut.note === undefined ? next.note : `${cut.note}\n${next.note}`
   return [...cuts.slice(0, cutIndex), joined, ...cuts.slice(cutIndex + 2)]
+}
+
+export interface HiddenEdge {
+  /** The first cut of a run of one clip ('before'), or its last ('after'). */
+  cutIndex: number
+  side: 'before' | 'after'
+  words: Word[]
+}
+
+/**
+ * The words left out before the first cut and after the last cut of each run of one clip (cuts that resume one
+ * another). Only the stretch up to a word that plays somewhere in the edit: restoring never says a word twice. A cut
+ * that shows no words offers nothing, as there is no place in the script to show it.
+ */
+export function hiddenAtEdges(cuts: Cut[], transcripts: Transcripts): HiddenEdge[] {
+  const timelineOf = timelines(transcripts)
+  const playing = new Map<Timeline, boolean[]>()
+  const found = cuts.map((cut) => {
+    const timeline = timelineOf(cut.file)
+    if (!timeline) return null
+    const [from, to] = held(timeline, cut)
+    let played = playing.get(timeline)
+    if (!played) playing.set(timeline, (played = []))
+    for (let at = from; at < to; at++) played[at] = true
+    return from < to ? { timeline, played, from, to } : null
+  })
+
+  return found.flatMap((cut, cutIndex) => {
+    if (!cut) return []
+    const { timeline, played, from, to } = cut
+    const edges: HiddenEdge[] = []
+    if (!resumption(cuts, cutIndex - 1)) {
+      let at = from
+      while (at > 0 && !played[at - 1]) at--
+      if (at < from) edges.push({ cutIndex, side: 'before', words: timeline.words.slice(at, from) })
+    }
+    if (!resumption(cuts, cutIndex)) {
+      let end = to
+      while (end < timeline.words.length && !played[end]) end++
+      if (end > to) edges.push({ cutIndex, side: 'after', words: timeline.words.slice(to, end) })
+    }
+    return edges
+  })
+}
+
+/**
+ * Stretches a cut over what hiddenAtEdges offers: up to the middle of the gap before the next word that plays, or
+ * just past the clip's last word (never past `duration`, the clip's length, when it is known). Throws RangeError if
+ * there is nothing to restore.
+ */
+export function restoreEdge(
+  cuts: Cut[], cutIndex: number, side: HiddenEdge['side'], transcripts: Transcripts, duration = Infinity,
+): Cut[] {
+  const offer = hiddenAtEdges(cuts, transcripts).find((e) => e.cutIndex === cutIndex && e.side === side)
+  if (!offer) throw new RangeError(`Nothing was left out ${side} cut ${cutIndex}`)
+  const cut = cuts[cutIndex]
+  const timeline = timelines(transcripts)(cut.file) as Timeline
+  const { words } = timeline
+  const [from, to] = held(timeline, cut)
+  let restored: Cut
+  if (side === 'before') {
+    const at = from - offer.words.length
+    const want = at === 0 ? words[0].start - RESTORE_TAIL : (words[at - 1].end + words[at].start) / 2
+    restored = { ...cut, start: edge(timeline, at, want) }
+  } else {
+    const end = to + offer.words.length
+    const last = words[end - 1].end
+    const want = end === words.length ? Math.min(last + RESTORE_TAIL, duration) : (last + words[end].start) / 2
+    restored = { ...cut, end: edge(timeline, end, want) }
+  }
+  return cuts.map((each, i) => (i === cutIndex ? restored : each))
+}
+
+/**
+ * What can be typed as a word or a name: one line, no control characters or half characters (captions can't take
+ * them), and no longer than `max`.
+ */
+export function cleanText(text: string, max: number): string {
+  return text.replace(/\s+/g, ' ').replace(/\p{Cc}/gu, '').trim().slice(0, max).replace(/\p{Cs}/gu, '').trim()
+}
+
+/** The transcript with `change` made to each word it returns something new for; itself when none. */
+function changeWords(t: Transcript, change: (word: Word, index: number) => Partial<Word> | null): Transcript {
+  let changed = false
+  const words = t.words.map((word, index) => {
+    const patch = change(word, index)
+    if (!patch) return word
+    changed = true
+    return { ...word, ...patch }
+  })
+  return changed ? { ...t, words } : t
+}
+
+/** Puts right what was heard. Empty text is refused. */
+export function correctWord(t: Transcript, index: number, text: string): Transcript {
+  const clean = cleanText(text, WORD_CHARS)
+  return changeWords(t, (word, i) => (i === index && clean && word.text !== clean ? { text: clean } : null))
+}
+
+/** Renames a speaker (null: everyone without a name) throughout one clip. */
+export function renameSpeaker(t: Transcript, from: string | null, to: string): Transcript {
+  const name = cleanText(to, NAME_CHARS)
+  return changeWords(t, (word) => (word.speaker === from && name && from !== name ? { speaker: name } : null))
+}
+
+/** Says who spoke these words. */
+export function setSpeaker(t: Transcript, indexes: number[], to: string): Transcript {
+  const name = cleanText(to, NAME_CHARS)
+  const chosen = new Set(indexes)
+  return changeWords(t, (word, i) => (chosen.has(i) && name && word.speaker !== name ? { speaker: name } : null))
+}
+
+/** A word as search compares it: lower case, letters and digits only. */
+const searchable = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{M}\p{N}\s]+/gu, '').split(/\s+/).filter(Boolean)
+
+/**
+ * Where the script says `query`, each time as the words that say it. Case and punctuation are ignored; a match starts
+ * at the start of a word, so it can be found while still being typed. Matches don't overlap.
+ */
+export function findWords(words: ScriptWord[], query: string): ScriptWord[][] {
+  const wanted = searchable(query).join(' ')
+  if (!wanted) return []
+  // the script as one line, with a space before every word, and which word is at each place in it
+  let line = ''
+  const at: number[] = []
+  words.forEach(({ word }, i) => {
+    for (const token of searchable(word.text)) {
+      for (let c = 0; c <= token.length; c++) at.push(i)
+      line += ` ${token}`
+    }
+  })
+  const found: ScriptWord[][] = []
+  const needle = ` ${wanted}`
+  for (let from = line.indexOf(needle); from >= 0; from = line.indexOf(needle, from + needle.length)) {
+    const inside = new Set(at.slice(from + 1, from + needle.length))
+    found.push(Array.from(inside, (i) => words[i]).filter((w) => searchable(w.word.text).length > 0))
+  }
+  return found
 }

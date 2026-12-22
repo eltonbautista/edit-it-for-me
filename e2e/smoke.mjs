@@ -124,9 +124,21 @@ try {
 
   await word('nine').click()
   await page.locator('[data-w][aria-current]', { hasText: 'nine' }).waitFor()
+
+  // correct a word: the transcript on disk changes, the cuts don't
+  await word('nine').dblclick()
+  await page.getByRole('textbox', { name: 'Correct the word nine' }).fill('Kampot')
+  await page.keyboard.press('Enter')
+  await page.waitForFunction(async () => {
+    const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle('interview')
+    const transcripts = await folder.getDirectoryHandle('transcripts')
+    const file = await (await transcripts.getFileHandle('talk.mp4.json')).getFile()
+    return JSON.parse(await file.text()).words[8].text === 'Kampot'
+  })
+  assert.equal(await readCuts(), cut, 'a correction leaves the cuts alone')
   await page.screenshot({ path: SCREENSHOT })
   assert.deepEqual(errors, [], 'no console errors')
-  console.log(`ok: script, delete, undo and playback work (${((Date.now() - started) / 1000).toFixed(1)} s). Screenshot: ${SCREENSHOT}`)
+  console.log(`ok: script, delete, undo, playback and correction work (${((Date.now() - started) / 1000).toFixed(1)} s). Screenshot: ${SCREENSHOT}`)
 } finally {
   await browser?.close()
   server?.close()

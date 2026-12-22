@@ -25,9 +25,9 @@ function follow(stored: Stored, words: ScriptWord[]): Stored | null {
   return { ...stored, words }
 }
 
-/** Where in the script (counting words) the element is, or -1 when it is not a word. */
-function wordAt(root: Element, target: EventTarget): number {
-  const span = (target as Element).closest('[data-w]')
+/** Where in the script (counting words) the element is, or -1 when it is not a word (or is a word's edit box). */
+export function wordAt(root: Element, target: EventTarget): number {
+  const span = (target as Element).closest('input') ? null : (target as Element).closest('[data-w]')
   return span ? Array.prototype.indexOf.call(root.querySelectorAll('[data-w]'), span) : -1
 }
 

@@ -1,13 +1,16 @@
-import { useLayoutEffect, useMemo, useRef } from 'react'
+import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, MouseEvent, RefObject } from 'react'
 import { clipName } from '../core/clipName'
-import { hiddenAfter, insertCuts, paragraphs, removeWords, restoreAfter, scriptWords, takeWords } from '../core/script'
+import {
+  hiddenAfter, hiddenAtEdges, insertCuts, paragraphs, removeWords, restoreAfter, restoreEdge, scriptWords, takeWords,
+} from '../core/script'
 import type { ScriptWord, Transcripts } from '../core/script'
 import type { Cut } from '../core/types'
-import { useWordSelection } from '../hooks/useWordSelection'
+import { useWordSelection, wordAt } from '../hooks/useWordSelection'
 import { useProject } from '../state/useProject'
 import { ScriptParagraph } from './ScriptParagraph'
 import type { Gap } from './ScriptParagraph'
+import { ScriptSearch } from './ScriptSearch'
 
 type Block =
   | { key: string; file: string }
@@ -17,7 +20,9 @@ type Block =
 /** What the script shows, top to bottom: paragraphs, and a named block wherever a clip has no words to show. */
 function layout(cuts: Cut[], words: ScriptWord[], transcripts: Transcripts): Block[] {
   const blocks: Block[] = []
-  const gaps: { after: number; cutId: string; count: number }[] = []
+  /** `after`: how many words of the script come before the removed ones. */
+  const gaps: (Omit<Gap, 'at'> & { after: number })[] = []
+  const edges = hiddenAtEdges(cuts, transcripts)
   const seen = new Map<string, number>()
   let done = 0
   let next = 0
@@ -41,15 +46,24 @@ function layout(cuts: Cut[], words: ScriptWord[], transcripts: Transcripts): Blo
       const repeated = previous && 'file' in previous && clipName(previous.file) === name
       if (!repeated) blocks.push({ key: cut.id, file: cut.file })
     }
+    const start = next
     while (words[next]?.cutIndex === i) next++
+    for (const { cutIndex, side, words: hidden } of edges) {
+      if (cutIndex === i) gaps.push({ after: side === 'before' ? start : next, cutId: cut.id, count: hidden.length, side })
+    }
     const count = hiddenAfter(cuts, i, transcripts).length
     if (count > 0) gaps.push({ after: next, cutId: cut.id, count })
   })
   addParagraphs()
 
-  for (const { after, cutId, count } of gaps) {
-    const home = blocks.find((b) => 'words' in b && (after === 0 || (after > b.first && after <= b.first + b.words.length)))
-    if (home && 'words' in home) home.gaps.push({ at: after - home.first, cutId, count })
+  for (const { after, ...gap } of gaps) {
+    // words left out ahead of a run go with the paragraph that follows them, any others with the one before
+    const home = blocks.find((b) => {
+      if (!('words' in b)) return false
+      const end = b.first + b.words.length
+      return gap.side === 'before' ? after >= b.first && after < end : after === 0 || (after > b.first && after <= end)
+    })
+    if (home && 'words' in home) home.gaps.push({ at: after - home.first, ...gap })
   }
   return blocks
 }
@@ -66,7 +80,13 @@ interface ScriptViewProps {
   clipboardRef: RefObject<Cut[]>
 }
 
-/** The edit as a document: deleting, moving and restoring words changes which footage plays. */
+/** What has an edit box open: a word (by its key) or a paragraph's speaker (by its key). */
+type Editing = { word: string } | { speaker: string } | null
+
+/**
+ * The edit as a document: deleting, moving and restoring words changes which footage plays. Correcting a word or
+ * naming a speaker changes only the transcript.
+ */
 export function ScriptView({ onSeek, currentKey, clipboardRef }: ScriptViewProps) {
   const { state, dispatch } = useProject()
   const { doc, transcripts, readOnly, conflict } = state
@@ -78,6 +98,12 @@ export function ScriptView({ onSeek, currentKey, clipboardRef }: ScriptViewProps
   const blocks = useMemo(() => layout(cuts, words, transcripts), [cuts, words, transcripts])
   const { from, to, selected, place, handlers } = useWordSelection(words)
   const root = useRef<HTMLDivElement>(null)
+  const [editing, setEditing] = useState<Editing>(null)
+  // Memoized paragraphs may hold an older copy of this; it only uses a state setter and a ref, which never change.
+  const closeEditor = (refocus: boolean) => {
+    setEditing(null)
+    if (refocus) root.current?.focus({ preventScroll: true })
+  }
 
   // The spoken word changes several times a second, so it is marked on the element itself and nothing re-renders.
   useLayoutEffect(() => {
@@ -133,7 +159,11 @@ export function ScriptView({ onSeek, currentKey, clipboardRef }: ScriptViewProps
       event.preventDefault()
       if (!blocked) paste()
     } else if (key === 'Enter') {
-      if (words[from]) onSeek(words[from])
+      event.preventDefault() // or the key would be pressed again in the box that opens
+      if (words[from]) {
+        onSeek(words[from])
+        setEditing({ word: words[from].key })
+      }
     } else {
       handlers.onKeyDown(event)
     }
@@ -141,13 +171,24 @@ export function ScriptView({ onSeek, currentKey, clipboardRef }: ScriptViewProps
 
   const onClick = (event: MouseEvent<HTMLDivElement>) => {
     const target = event.target as Element
-    const cutId = target.closest('[data-restore]')?.getAttribute('data-restore')
-    if (cutId) {
-      set(restoreAfter(cuts, cuts.findIndex((cut) => cut.id === cutId)))
+    const restore = target.closest('[data-restore]')
+    const speaker = target.closest('[data-speaker]')?.getAttribute('data-speaker')
+    if (restore) {
+      const at = cuts.findIndex((cut) => cut.id === restore.getAttribute('data-restore'))
+      const side = restore.getAttribute('data-side') as Gap['side'] | null
+      set(side ? restoreEdge(cuts, at, side, transcripts, state.durations[cuts[at].file]) : restoreAfter(cuts, at))
       root.current?.focus({ preventScroll: true }) // the button that had the focus is gone
-    } else if (!event.shiftKey && from === to && words[from] && target.closest('[data-w]')) {
-      onSeek(words[from])
+    } else if (speaker) {
+      setEditing({ speaker })
+    } else if (wordAt(event.currentTarget, target) >= 0) {
+      setEditing(null) // going back to the words gives up an open name box
+      if (!event.shiftKey && from === to && words[from]) onSeek(words[from])
     }
+  }
+
+  const onDoubleClick = (event: MouseEvent<HTMLDivElement>) => {
+    const word = words[wordAt(event.currentTarget, event.target)]
+    if (word) setEditing({ word: word.key })
   }
 
   const count = selected.length
@@ -161,9 +202,11 @@ export function ScriptView({ onSeek, currentKey, clipboardRef }: ScriptViewProps
       {cuts.length === 0 && <p className="board__empty">No cuts yet. Ask Claude to write cuts.txt, or add a cut in the storyboard.</p>}
       {words.length > 0 && (
         <p className="script__hint" id="script-keys">
-          Drag to select. Delete removes. ⌘/Ctrl with X, C or V moves or copies. Enter jumps to the word at the cursor.
+          Click a word to jump to it, double-click or press Enter to correct it. Drag to select. Delete removes. ⌘/Ctrl with X,
+          C or V moves or copies.
         </p>
       )}
+      {words.length > 0 && <ScriptSearch words={words} root={root} />}
       <div
         ref={root}
         className="script__text"
@@ -175,6 +218,7 @@ export function ScriptView({ onSeek, currentKey, clipboardRef }: ScriptViewProps
         onMouseOver={handlers.onMouseOver}
         onKeyDown={onKeyDown}
         onClick={onClick}
+        onDoubleClick={onDoubleClick}
       >
         {blocks.map((block) => {
           if ('file' in block) {
@@ -187,6 +231,10 @@ export function ScriptView({ onSeek, currentKey, clipboardRef }: ScriptViewProps
           return (
             <ScriptParagraph
               key={block.key}
+              id={block.key}
+              editAt={editing && 'word' in editing ? block.words.findIndex((w) => w.key === editing.word) : -1}
+              naming={editing !== null && 'speaker' in editing && editing.speaker === block.key}
+              onDone={closeEditor}
               speaker={block.speaker}
               words={block.words}
               gaps={block.gaps}

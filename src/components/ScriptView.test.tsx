@@ -23,6 +23,7 @@ const CUTS = 'a.mp4 0 5\nb.mp4 0 3\n'
 let state: ProjectState
 let dispatch: (action: ProjectAction) => void
 const onSeek = vi.fn()
+const sent: ProjectAction[] = []
 
 function Harness({ initial, currentKey }: { initial: ProjectState; currentKey: string | null }) {
   const [current, send] = useReducer(projectReducer, initial)
@@ -31,7 +32,11 @@ function Harness({ initial, currentKey }: { initial: ProjectState; currentKey: s
     state = current // after each commit, so tests always read the latest state
     dispatch = (action) => act(() => send(action))
   })
-  const api = { state: current, dispatch: send, store: null, openFolder: async () => {}, reopenRecent: async () => {} }
+  const record = (action: ProjectAction) => {
+    sent.push(action)
+    send(action)
+  }
+  const api = { state: current, dispatch: record, store: null, openFolder: async () => {}, reopenRecent: async () => {} }
   return (
     <ProjectContext.Provider value={api}>
       <ScriptView onSeek={onSeek} currentKey={currentKey} clipboardRef={clipboardRef} />
@@ -56,10 +61,19 @@ const selected = () => [...script().querySelectorAll('.w--sel')].map((el) => el.
 const drag = (user: ReturnType<typeof userEvent.setup>, from: string, to: string) =>
   user.pointer([{ keys: '[MouseLeft>]', target: word(from) }, { target: word(to) }, { keys: '[/MouseLeft]' }])
 
+const editor = () => screen.getByRole('textbox', { name: /^Correct the word/ })
+const said = (clip: string) => state.transcripts[clip].words.map((w) => w.text).join(' ')
+const speakers = (clip: string) => state.transcripts[clip].words.map((w) => w.speaker)
+/** The clip of every transcript sent to be saved, in order. */
+const corrected = () => sent.flatMap((a) => (a.type === 'setTranscript' ? [a.transcript.clip] : []))
+
 const WITHOUT_TWO = [['a.mp4', 0, 0.9], ['a.mp4', 1.9, 5], ['b.mp4', 0, 3]]
 const UNTOUCHED = [['a.mp4', 0, 5], ['b.mp4', 0, 3]]
 
-beforeEach(() => onSeek.mockClear())
+beforeEach(() => {
+  onSeek.mockClear()
+  sent.length = 0
+})
 
 describe('ScriptView', () => {
   it('shows the words that play, in paragraphs under their speakers', () => {
@@ -99,7 +113,9 @@ describe('ScriptView', () => {
   it('selects one word on a double click', async () => {
     const { user } = setup()
     await user.dblClick(word('three'))
-    expect(selected()).toEqual(['three'])
+    expect(selected()).toHaveLength(1)
+    expect(editor()).toHaveValue('three')
+    expect(editor().closest('[data-w]')).toHaveClass('w--sel')
   })
 
   it('moves the cursor with the arrows, extends with Shift and clears with Escape', async () => {
@@ -125,11 +141,13 @@ describe('ScriptView', () => {
     expect(selected()).toHaveLength(8)
   })
 
-  it('seeks to the word at the cursor on Enter', async () => {
+  it('seeks to the word at the cursor on Enter, and edits it', async () => {
     const { user } = setup()
     act(() => script().focus())
     await user.keyboard('{ArrowDown}{ArrowDown}{Enter}')
     expect(onSeek).toHaveBeenCalledWith(expect.objectContaining({ file: 'b.mp4', index: 0 }))
+    expect(editor()).toHaveValue('six')
+    expect(editor()).toHaveFocus()
   })
 
   it.each(['{Delete}', '{Backspace}'])('removes the selection with %s', async (key) => {
@@ -169,7 +187,7 @@ describe('ScriptView', () => {
     expect(restore).toHaveTextContent('… 2')
     await user.click(restore)
     expect(times()).toEqual(UNTOUCHED)
-    expect(screen.queryByRole('button')).not.toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: /^Restore/ })).not.toBeInTheDocument()
     expect(script()).toHaveFocus()
   })
 
@@ -307,6 +325,266 @@ describe('ScriptView', () => {
     expect(state.doc.cuts).toHaveLength(3)
     // a paragraph reads its words' text each time it renders, and Bob's did not
     expect(reads).toBe(before)
+  })
+
+  describe('correcting words', () => {
+    it.each(['Enter', 'a double click'])('saves a correction made after %s, leaving the cuts alone', async (how) => {
+      const { user } = setup()
+      if (how === 'a double click') await user.dblClick(word('two'))
+      else {
+        await user.click(word('two'))
+        await user.keyboard('{Enter}')
+      }
+      await user.keyboard('Kampot{Enter}')
+      expect(said('a.mp4')).toBe('one Kampot three four five.')
+      expect(corrected()).toEqual(['a.mp4'])
+      expect(times()).toEqual(UNTOUCHED)
+      expect(state.past).toHaveLength(0)
+      expect(screen.queryByRole('textbox', { name: /^Correct/ })).not.toBeInTheDocument()
+      expect(script()).toHaveFocus()
+    })
+
+    it('cancels with Escape, keeping the word selected', async () => {
+      const { user } = setup()
+      await user.dblClick(word('two'))
+      await user.keyboard('wrong{Escape}')
+      expect(corrected()).toEqual([])
+      expect(word('two')).toHaveClass('w--sel')
+      expect(script()).toHaveFocus()
+    })
+
+    it('refuses empty text and keeps the box open', async () => {
+      const { user } = setup()
+      await user.dblClick(word('two'))
+      await user.keyboard('{Backspace}{Enter}')
+      expect(editor()).toHaveAttribute('aria-invalid', 'true')
+      expect(corrected()).toEqual([])
+      await user.keyboard('to{Enter}')
+      expect(said('a.mp4')).toBe('one to three four five.')
+    })
+
+    it('saves when the person clicks away, and drops an empty box', async () => {
+      const { user } = setup()
+      await user.dblClick(word('two'))
+      await user.keyboard('to')
+      await user.click(word('four'))
+      expect(said('a.mp4')).toBe('one to three four five.')
+      await user.dblClick(word('four'))
+      await user.keyboard('{Backspace}')
+      await user.click(word('one'))
+      expect(said('a.mp4')).toBe('one to three four five.')
+      expect(corrected()).toEqual(['a.mp4'])
+    })
+
+    it('turns pasted line breaks into spaces, within the length a word can be', async () => {
+      const { user } = setup()
+      await user.dblClick(word('two'))
+      await user.paste('New\r\nYork\n')
+      await user.keyboard('{Enter}')
+      expect(said('a.mp4')).toBe('one New York three four five.')
+      await user.dblClick(word('New York'))
+      expect(editor()).toHaveAttribute('maxlength', '80')
+    })
+
+    it('can correct a word again, and the corrected word stays selected, spoken and copyable', async () => {
+      const { user, move } = setup()
+      const [a] = state.doc.cuts
+      move(`${a.id}:1`)
+      await user.dblClick(word('two'))
+      await user.keyboard('to{Enter}')
+      expect(word('to')).toHaveAttribute('aria-current', 'true')
+      expect(word('to')).toHaveClass('w--sel')
+      await user.dblClick(word('to'))
+      await user.keyboard('too{Enter}')
+      await user.keyboard('{Meta>}c{/Meta}')
+      expect(await navigator.clipboard.readText()).toBe('too')
+    })
+
+    it('leaves the keys and clicks in the box to the box', async () => {
+      const { user } = setup()
+      await user.dblClick(word('two'))
+      onSeek.mockClear()
+      await user.keyboard('{ArrowRight}{Backspace}{Meta>}a{/Meta}')
+      await user.click(editor())
+      expect(editor()).toHaveFocus()
+      expect(times()).toEqual(UNTOUCHED)
+      expect(onSeek).not.toHaveBeenCalled()
+    })
+
+    it('does not overwrite a word that changed on disk while it was being typed', async () => {
+      const { user } = setup()
+      await user.dblClick(word('two'))
+      dispatch({ type: 'refreshed', transcripts: { 'a.mp4': transcript('a.mp4', 'Ann', 'uno dos tres cuatro cinco') } })
+      await user.keyboard('to{Enter}')
+      expect(said('a.mp4')).toBe('uno dos tres cuatro cinco')
+      expect(state.saveError).toEqual({ what: 'transcript', message: expect.stringContaining('changed on disk') })
+    })
+
+    it('works while the cut list is read-only', async () => {
+      const { user } = setup(CUTS, { readOnly: true })
+      await user.dblClick(word('two'))
+      await user.keyboard('to{Enter}')
+      expect(said('a.mp4')).toBe('one to three four five.')
+    })
+
+    it('does not re-render the other paragraphs', async () => {
+      let reads = 0
+      const counted = transcript('b.mp4', 'Bob', 'six seven eight')
+      for (const each of counted.words) {
+        const { text } = each
+        Object.defineProperty(each, 'text', { get: () => (reads++, text), enumerable: true })
+      }
+      const { user } = setup(CUTS, { transcripts: { ...transcripts, 'b.mp4': counted } })
+      const before = reads
+      await user.dblClick(word('two'))
+      await user.keyboard('to{Enter}')
+      expect(said('a.mp4')).toContain('to')
+      expect(reads).toBe(before)
+    })
+  })
+
+  describe('speakers', () => {
+    const ann = {
+      'a.mp4': transcript('a.mp4', 'Ann', 'one two three four five.'),
+      'b.mp4': transcript('b.mp4', 'Ann', 'six seven eight'),
+    }
+
+    it('renames a speaker in every clip', async () => {
+      const { user } = setup(CUTS, { transcripts: ann })
+      await user.click(screen.getAllByRole('button', { name: 'Speaker Ann. Rename' })[0])
+      expect(screen.getByRole('textbox', { name: 'Speaker name' })).toHaveValue('Ann')
+      await user.keyboard('Anne{Enter}')
+      expect(corrected()).toEqual(['a.mp4', 'b.mp4'])
+      expect(speakers('a.mp4')).toEqual(Array(5).fill('Anne'))
+      expect(speakers('b.mp4')).toEqual(Array(3).fill('Anne'))
+      expect(times()).toEqual(UNTOUCHED)
+      expect(screen.queryByRole('textbox', { name: 'Speaker name' })).not.toBeInTheDocument()
+      expect(script()).toHaveFocus()
+    })
+
+    it('changes only this paragraph', async () => {
+      const { user } = setup(CUTS, { transcripts: ann })
+      await user.click(screen.getAllByRole('button', { name: 'Speaker Ann. Rename' })[1])
+      await user.keyboard('Bo')
+      await user.click(screen.getByRole('button', { name: 'Only this paragraph' }))
+      expect(corrected()).toEqual(['b.mp4'])
+      expect(speakers('a.mp4')).toEqual(Array(5).fill('Ann'))
+      expect(speakers('b.mp4')).toEqual(Array(3).fill('Bo'))
+    })
+
+    it('names a speaker who has no name yet', async () => {
+      const { user } = setup('a.mp4 0 5\n', { transcripts: { 'a.mp4': transcript('a.mp4', null, 'one two') } })
+      await user.click(screen.getByRole('button', { name: 'Name the speaker' }))
+      await user.keyboard('Ann{Enter}')
+      expect(speakers('a.mp4')).toEqual(['Ann', 'Ann'])
+    })
+
+    it('gives up the name box when the person goes back to the words', async () => {
+      const { user } = setup()
+      await user.click(screen.getByRole('button', { name: 'Speaker Ann. Rename' }))
+      await user.click(word('seven'))
+      expect(screen.queryByRole('textbox', { name: 'Speaker name' })).not.toBeInTheDocument()
+      expect(corrected()).toEqual([])
+    })
+
+    it('cancels with Escape or Cancel, and refuses an empty name', async () => {
+      const { user } = setup()
+      const open = () => user.click(screen.getByRole('button', { name: 'Speaker Ann. Rename' }))
+      await open()
+      await user.keyboard('Bo{Escape}')
+      await open()
+      await user.click(screen.getByRole('button', { name: 'Cancel' }))
+      await open()
+      await user.keyboard('{Backspace}{Enter}')
+      expect(screen.getByRole('textbox', { name: 'Speaker name' })).toHaveAttribute('aria-invalid', 'true')
+      expect(corrected()).toEqual([])
+    })
+  })
+
+  describe('words removed at the edges', () => {
+    it('restores them before the first word and after the last', async () => {
+      const { user } = setup('a.mp4 1.9 3.9\n')
+      expect(shown()).toBe('three four')
+      const buttons = screen.getAllByRole('button', { name: /^Restore/ })
+      expect(buttons.map((b) => b.getAttribute('aria-label'))).toEqual(['Restore 2 removed words', 'Restore 1 removed word'])
+      await user.click(buttons[0])
+      expect(shown()).toBe('one two three four')
+      expect(script()).toHaveFocus()
+      await user.click(screen.getByRole('button', { name: 'Restore 1 removed word' }))
+      expect(shown()).toBe('one two three four five.')
+      expect(times()).toEqual([['a.mp4', 0, 5.1]])
+      expect(state.past).toHaveLength(2)
+    })
+
+    it("stops a restore at the clip's length", async () => {
+      const { user } = setup('a.mp4 0 3.9\n', { durations: { 'a.mp4': 4.85 } })
+      await user.click(screen.getByRole('button', { name: 'Restore 1 removed word' }))
+      expect(times()).toEqual([['a.mp4', 0, 4.85]])
+    })
+
+    it('is blocked with the other edits', () => {
+      setup('a.mp4 1.9 3.9\n', { readOnly: true })
+      for (const button of screen.getAllByRole('button', { name: /^Restore/ })) expect(button).toBeDisabled()
+    })
+  })
+
+  describe('search', () => {
+    const box = () => screen.getByRole('searchbox', { name: 'Search the script' })
+    const marked = () => [...script().querySelectorAll('[data-found="current"]')].map((el) => el.textContent?.trim()).join(' ')
+    const count = () => screen.getByRole('status').textContent
+    const TWICE = 'a.mp4 0 5\nb.mp4 0 3\na.mp4 0 5\n'
+
+    it('counts the matches and moves through them with the buttons and keys, round the ends', async () => {
+      const { user } = setup(TWICE)
+      await user.type(box(), 'THREE')
+      expect(count()).toBe('1 of 2')
+      expect(marked()).toBe('three')
+      await user.click(screen.getByRole('button', { name: 'Next match' }))
+      expect(count()).toBe('2 of 2')
+      await user.click(screen.getByRole('button', { name: 'Next match' }))
+      expect(count()).toBe('1 of 2')
+      await user.click(screen.getByRole('button', { name: 'Previous match' }))
+      expect(count()).toBe('2 of 2')
+      await user.type(box(), '{Enter}')
+      expect(count()).toBe('1 of 2')
+      await user.keyboard('{Shift>}{Enter}{/Shift}')
+      expect(count()).toBe('2 of 2')
+    })
+
+    it('finds a phrase across cuts and marks all of it', async () => {
+      const { user } = setup()
+      await user.type(box(), 'five six')
+      expect(count()).toBe('1 of 1')
+      expect(marked()).toBe('five. six')
+      expect(script().querySelectorAll('[data-found]')).toHaveLength(2)
+    })
+
+    it('says when there is nothing, and clears with Escape', async () => {
+      const { user } = setup()
+      await user.type(box(), 'zebra')
+      expect(count()).toBe('No matches')
+      expect(screen.getByRole('button', { name: 'Next match' })).toBeDisabled()
+      await user.keyboard('{Escape}')
+      expect(box()).toHaveValue('')
+      expect(count()).toBe('')
+      expect(script().querySelectorAll('[data-found]')).toHaveLength(0)
+    })
+
+    it('stays right after an edit and a correction', async () => {
+      const { user } = setup(TWICE)
+      await user.type(box(), 'two')
+      await user.click(screen.getByRole('button', { name: 'Next match' }))
+      expect(count()).toBe('2 of 2')
+      await user.click(screen.getAllByText('two', { selector: '[data-w]' })[0])
+      await user.keyboard('{Delete}')
+      // the match it was on is now the only one
+      expect(count()).toBe('1 of 1')
+      expect(marked()).toBe('two')
+      await user.dblClick(word('seven'))
+      await user.keyboard('two{Enter}')
+      expect(count()).toBe('2 of 2')
+      expect(script().querySelectorAll('[data-found]')).toHaveLength(2)
+    })
   })
 
   it('shows a clip without a transcript as one block with its name', () => {

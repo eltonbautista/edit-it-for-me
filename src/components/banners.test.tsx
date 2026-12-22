@@ -65,9 +65,16 @@ describe('SaveErrorBanner', () => {
     expect(dispatch).toHaveBeenCalledWith({ type: 'retrySave' })
   })
 
-  it('says a transcript correction was not saved, without a Retry', () => {
-    renderWithProject(<SaveErrorBanner />, loadedState(null, { saveError: { what: 'transcript', message: 'disk full' } }))
-    expect(screen.getByRole('alert')).toHaveTextContent("Couldn't save the transcript correction: disk full")
+  it('says which transcript was not saved, and offers Retry', async () => {
+    const saveError = { what: 'transcript' as const, message: 'transcripts/a.mp4.json (disk full)', retry: true as const }
+    const { dispatch } = renderWithProject(<SaveErrorBanner />, loadedState(null, { saveError }))
+    expect(screen.getByRole('alert')).toHaveTextContent("Couldn't save the transcript correction: transcripts/a.mp4.json (disk full)")
+    await userEvent.click(screen.getByRole('button', { name: 'Retry' }))
+    expect(dispatch).toHaveBeenCalledWith({ type: 'retrySave' })
+  })
+
+  it('offers no Retry when the correction was lost to a change on disk', () => {
+    renderWithProject(<SaveErrorBanner />, loadedState(null, { saveError: { what: 'transcript', message: 'changed on disk' } }))
     expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
   })
 

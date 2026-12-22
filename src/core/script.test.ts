@@ -1,6 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { parseCuts, serializeCuts } from './cutsFile'
-import { hiddenAfter, insertCuts, paragraphs, removeWords, restoreAfter, scriptWords, takeWords } from './script'
+import {
+  cleanText, correctWord, findWords, hiddenAfter, hiddenAtEdges, insertCuts, paragraphs, removeWords, renameSpeaker,
+  restoreAfter, restoreEdge, scriptWords, setSpeaker, takeWords,
+} from './script'
 import type { ScriptWord, Transcripts } from './script'
 import { MIN_CUT_SECONDS } from './types'
 import type { Cut, Transcript, Word } from './types'
@@ -277,6 +280,129 @@ describe('hidden words', () => {
   })
 })
 
+const offers = (cuts: Cut[], transcripts = A) =>
+  hiddenAtEdges(cuts, transcripts).map((e) => [e.cutIndex, e.side, e.words.map((w) => w.text).join(' ')])
+
+describe('words removed at the edges', () => {
+  it('offers what was removed before the first cut and after the last, and restores it', () => {
+    const edited = without([cut('1', 0, 10)], [0, 1, 8, 9])
+    expect(offers(edited)).toEqual([[0, 'before', 'w0 w1'], [0, 'after', 'w8 w9']])
+    const head = restoreEdge(edited, 0, 'before', A)
+    expect(texts(reload(head))).toEqual(['w0', 'w1', 'w2', 'w3', 'w4', 'w5', 'w6', 'w7'])
+    // the first word begins at 0.2, so the cut starts just before it
+    expect(head[0].start).toBe(0)
+    expect(head[0].id).toBe('1')
+    // the last word ends at 9.8: a tail is left after it
+    expect(restoreEdge(edited, 0, 'after', A)[0].end).toBe(10.1)
+  })
+
+  it("does not put a restored end past the clip's length", () => {
+    expect(restoreEdge([cut('1', 0, 9)], 0, 'after', A, 10)[0].end).toBe(10)
+  })
+
+  it('offers them at both ends of each run of one clip', () => {
+    const t: Transcripts = { ...A, 'b.mp4': transcript('b.mp4', steady(3)) }
+    const cuts = [cut('1', 2, 4), cut('2', 5, 6), cut('3', 0, 2, 'b.mp4')]
+    expect(offers(cuts, t)).toEqual([[0, 'before', 'w0 w1'], [1, 'after', 'w6 w7 w8 w9'], [2, 'after', 'w2']])
+  })
+
+  it('stops at a word that already plays elsewhere in the edit', () => {
+    const cuts = [cut('1', 5, 7), cut('2', 1, 3)]
+    expect(offers(cuts)).toEqual([
+      [0, 'before', 'w3 w4'], [0, 'after', 'w7 w8 w9'], [1, 'before', 'w0'], [1, 'after', 'w3 w4'],
+    ])
+    const restored = restoreEdge(cuts, 0, 'before', A)
+    expect(times(restored)).toEqual([[3, 7], [1, 3]])
+    // having been brought back once, they are no longer offered anywhere else
+    expect(offers(restored)).toEqual([[0, 'after', 'w7 w8 w9'], [1, 'before', 'w0']])
+  })
+
+  it('offers nothing next to a cut with no words, after an open end, or without a transcript', () => {
+    expect(offers([cut('1', 0, 0.1)])).toEqual([])
+    expect(offers([cut('1', 0, null)])).toEqual([])
+    expect(offers([cut('1', 2, 4, 'b.mp4')])).toEqual([])
+    expect(() => restoreEdge([cut('1', 0, null)], 0, 'after', A)).toThrow(RangeError)
+  })
+})
+
+describe('cleanText', () => {
+  it('turns line breaks and runs of space into one space, drops control characters and cuts long text', () => {
+    expect(cleanText('  New\r\n York\u0007 ', 80)).toBe('New York')
+    expect(cleanText('x'.repeat(100), 80)).toHaveLength(80)
+    // half of an emoji at the limit is dropped, not saved
+    expect(cleanText('abc\u{1F600}', 4)).toBe('abc')
+    expect(cleanText(' \n ', 80)).toBe('')
+  })
+})
+
+describe('corrections', () => {
+  const words = steady(4).map((w, i) => ({ ...w, speaker: i < 2 ? 'Ann' : null }))
+  const t = transcript('a.mp4', words)
+  const speakers = (changed: Transcript) => changed.words.map((w) => w.speaker)
+
+  it("corrects one word's text, keeping its times and every other word", () => {
+    const changed = correctWord(t, 1, ' Kampot\n')
+    expect(changed.words[1]).toEqual({ ...words[1], text: 'Kampot' })
+    expect(changed.words[0]).toBe(words[0])
+    expect(changed.words).not.toBe(t.words)
+    expect(changed.words[1]).not.toBe(words[1])
+  })
+
+  it('gives back the same transcript for empty or unchanged text, or a word that is not there', () => {
+    expect(correctWord(t, 1, '  ')).toBe(t)
+    expect(correctWord(t, 1, 'w1')).toBe(t)
+    expect(correctWord(t, 9, 'x')).toBe(t)
+  })
+
+  it('renames a speaker on all their words, and can name the unnamed', () => {
+    expect(speakers(renameSpeaker(t, 'Ann', 'Anne'))).toEqual(['Anne', 'Anne', null, null])
+    expect(speakers(renameSpeaker(t, null, 'Bo'))).toEqual(['Ann', 'Ann', 'Bo', 'Bo'])
+    expect(renameSpeaker(t, 'Zed', 'x')).toBe(t)
+    expect(renameSpeaker(t, 'Ann', ' ')).toBe(t)
+  })
+
+  it('sets the speaker of just the chosen words', () => {
+    expect(speakers(setSpeaker(t, [1, 2], 'Bo'))).toEqual(['Ann', 'Bo', 'Bo', null])
+    expect(setSpeaker(t, [0], 'Ann')).toBe(t)
+    expect(setSpeaker(t, [0], '')).toBe(t)
+  })
+})
+
+describe('findWords', () => {
+  const say = (text: string) => {
+    const spoken = text.split('|').map((each, i) => ({ start: i + 0.2, end: i + 0.8, text: each, speaker: null }))
+    const t = { 'a.mp4': transcript('a.mp4', spoken) }
+    return (cuts: Cut[], query: string) => findWords(scriptWords(cuts, t), query).map((m) => m.map((w) => w.index))
+  }
+  const whole = [cut('1', 0, null)]
+
+  it('ignores case and punctuation, in the script and in what is typed', () => {
+    const find = say('Well,|"Don\u2019t."|stop')
+    expect(find(whole, 'well')).toEqual([[0]])
+    expect(find(whole, 'DONT!')).toEqual([[1]])
+    expect(find(whole, "don't stop")).toEqual([[1, 2]])
+  })
+
+  it('matches from the start of a word, so it finds as you type', () => {
+    const find = say('the|other|theory')
+    expect(find(whole, 'the')).toEqual([[0], [2]])
+  })
+
+  it('matches a phrase that runs across cuts, and words a correction put together', () => {
+    const find = say('we|went|to|New York|City')
+    expect(find([cut('1', 0, 2), cut('2', 3, 5)], 'went new york city')).toEqual([[1, 3, 4]])
+    expect(find(whole, 'york ci')).toEqual([[3, 4]])
+  })
+
+  it('finds every time it is said, without overlapping, and nothing for an empty query', () => {
+    const find = say('no|no|no|—|yes')
+    expect(find(whole, 'no no')).toEqual([[0, 1]])
+    expect(find(whole, 'no')).toEqual([[0], [1], [2]])
+    expect(find(whole, 'no yes')).toEqual([[2, 4]])
+    expect(find(whole, ' ,. ')).toEqual([])
+  })
+})
+
 /** A small seeded generator, so a failure repeats. */
 function random(seed: number) {
   return () => {
@@ -297,6 +423,7 @@ function jumble(count: number, next: () => number): Word[] {
 }
 
 it('shows exactly the expected words through many random deletes, moves and restores', () => {
+  let edgeRestores = 0
   const next = random(7)
   const below = (n: number) => Math.floor(next() * n)
   let steps = 0
@@ -313,7 +440,17 @@ it('shows exactly the expected words through many random deletes, moves and rest
       const others = words.filter((w) => !chosen.includes(w))
       const restorable = cuts.flatMap((_, i) => (hiddenAfter(cuts, i, t).length > 0 ? [i] : []))
       const action = next()
-      if (action < 0.3 && restorable.length > 0) {
+      const edges = hiddenAtEdges(cuts, t)
+      if (next() < 0.25 && edges.length > 0) {
+        const { cutIndex, side, words: hidden } = edges[below(edges.length)]
+        const back = hidden.map((w) => `${cuts[cutIndex].file[0]}${w.text.slice(1)}`)
+        // nothing offered plays already
+        expect(back.filter((w) => expected.includes(w))).toEqual([])
+        const at = words.filter((w) => (side === 'before' ? w.cutIndex < cutIndex : w.cutIndex <= cutIndex)).length
+        expected.splice(at, 0, ...back)
+        cuts = restoreEdge(cuts, cutIndex, side, t)
+        edgeRestores++
+      } else if (action < 0.3 && restorable.length > 0) {
         const at = restorable[below(restorable.length)]
         const back = hiddenAfter(cuts, at, t).map((w) => `${cuts[at].file[0]}${w.text.slice(1)}`)
         expected.splice(words.filter((w) => w.cutIndex <= at).length, 0, ...back)
@@ -334,6 +471,7 @@ it('shows exactly the expected words through many random deletes, moves and rest
     }
   }
   expect(steps).toBeGreaterThan(300)
+  expect(edgeRestores).toBeGreaterThan(30)
 })
 
 it('10,000 words in 500 cuts: scriptWords + removeWords under 50 ms', () => {

@@ -32,7 +32,7 @@ export interface ProjectState {
   /** Clips this browser could not decode (no preview), so their rows say the times are typed by hand. */
   unplayable: string[]
   /** Why the last write failed. Edits stay in the doc; nothing retries until the person does (or edits again). */
-  saveError: { what: 'cuts' | 'settings' | 'transcript'; message: string } | null
+  saveError: { what: 'cuts' | 'settings' | 'transcript'; message: string; retry?: true } | null
   /** reel.settings.json / summary.json exist but are not valid. Settings are not written while the first is set. */
   settingsError: string | null
   summaryError: string | null
@@ -75,7 +75,8 @@ export type ProjectAction =
   | { type: 'resolveConflict'; choice: 'reload' | 'keep' }
   | { type: 'durationFound'; file: string; duration: number }
   | { type: 'previewFailed'; file: string }
-  | { type: 'saveFailed'; what: 'cuts' | 'settings' | 'transcript'; message: string }
+  /** `retry`: the transcripts named can be written again (cuts.txt always can). */
+  | { type: 'saveFailed'; what: 'cuts' | 'settings' | 'transcript'; message: string; retry?: true }
   | { type: 'retrySave' }
   | { type: 'clearSettingsError' }
   | { type: 'openFailed'; message: string }
@@ -302,7 +303,7 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
       return { ...state, durations: { ...state.durations, [action.file]: action.duration } }
 
     case 'saveFailed':
-      return { ...state, saveError: { what: action.what, message: action.message } }
+      return { ...state, saveError: { what: action.what, message: action.message, ...(action.retry && { retry: action.retry }) } }
 
     case 'retrySave':
       return { ...state, saveError: null }
