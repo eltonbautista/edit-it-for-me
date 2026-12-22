@@ -2,6 +2,7 @@ import { useState } from 'react'
 import type { DragEvent } from 'react'
 import { cutLength } from '../core/cutOps'
 import type { Warning } from '../core/cutOps'
+import { lookup } from '../core/lookup'
 import { formatTime, parseTime } from '../core/time'
 import type { Cut } from '../core/types'
 import { useProject } from '../state/useProject'
@@ -60,7 +61,7 @@ export function ShotRow({ cut, index, total, warnings, previewFailed = false }: 
   const { state, dispatch } = useProject()
   const [menuOpen, setMenuOpen] = useState(false)
   const { readOnly, selectedId } = state
-  const duration: number | undefined = state.durations[cut.file]
+  const duration = lookup(state.durations, cut.file)
   const endAt = cut.end ?? duration
   const length = endAt === undefined ? null : endAt - cut.start
 

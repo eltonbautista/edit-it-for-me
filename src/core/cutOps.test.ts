@@ -188,3 +188,9 @@ describe('validateCuts with the folder listing', () => {
     expect(validateCuts([cut('a.mp4')], {}, null, ['a.mp4'])).toEqual([])
   })
 })
+
+it.each(['__proto__', 'constructor'])('counts a clip named %s as not measured', (file) => {
+  const cuts = [{ id: '1', file, start: 0, end: 1 }]
+  expect(totalLength(cuts, {})).toBe(0)
+  expect(validateCuts(cuts, {}, null)).toEqual([{ cutId: '1', kind: 'unknown-clip' }])
+})

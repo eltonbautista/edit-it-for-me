@@ -1,8 +1,10 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, MouseEvent, RefObject } from 'react'
 import { clipName } from '../core/clipName'
+import { lookup } from '../core/lookup'
 import {
-  hiddenAfter, hiddenAtEdges, insertCuts, paragraphs, removeWords, restoreAfter, restoreEdge, scriptWords, takeWords,
+  cleanText, hiddenAtEdges, hiddenBetween, insertCuts, keepComments, NAME_CHARS, paragraphs, removeWords, restoreAfter,
+  restoreEdge, scriptWords, takeWords, WORD_CHARS,
 } from '../core/script'
 import type { ScriptWord, Transcripts } from '../core/script'
 import type { Cut } from '../core/types'
@@ -23,6 +25,7 @@ function layout(cuts: Cut[], words: ScriptWord[], transcripts: Transcripts): Blo
   /** `after`: how many words of the script come before the removed ones. */
   const gaps: (Omit<Gap, 'at'> & { after: number })[] = []
   const edges = hiddenAtEdges(cuts, transcripts)
+  const between = hiddenBetween(cuts, transcripts)
   const seen = new Map<string, number>()
   let done = 0
   let next = 0
@@ -40,10 +43,11 @@ function layout(cuts: Cut[], words: ScriptWord[], transcripts: Transcripts): Blo
 
   cuts.forEach((cut, i) => {
     const name = clipName(cut.file)
-    if (name === null || !transcripts[name]?.words.length) {
+    if (name === null || !lookup(transcripts, name)?.words.length) {
       addParagraphs()
       const previous = blocks.at(-1)
-      const repeated = previous && 'file' in previous && clipName(previous.file) === name
+      // a full path has no clipName: two of those are the same clip only when written the same
+      const repeated = previous && 'file' in previous && (name === null ? previous.file === cut.file : clipName(previous.file) === name)
       if (!repeated) blocks.push({ key: cut.id, file: cut.file })
     }
     const start = next
@@ -51,8 +55,9 @@ function layout(cuts: Cut[], words: ScriptWord[], transcripts: Transcripts): Blo
     for (const { cutIndex, side, words: hidden } of edges) {
       if (cutIndex === i) gaps.push({ after: side === 'before' ? start : next, cutId: cut.id, count: hidden.length, side })
     }
-    const count = hiddenAfter(cuts, i, transcripts).length
-    if (count > 0) gaps.push({ after: next, cutId: cut.id, count })
+    for (const { cutIndex, words: hidden } of between) {
+      if (cutIndex === i) gaps.push({ after: next, cutId: cut.id, count: hidden.length })
+    }
   })
   addParagraphs()
 
@@ -80,8 +85,34 @@ interface ScriptViewProps {
   clipboardRef: RefObject<Cut[]>
 }
 
-/** What has an edit box open: a word (by its key) or a paragraph's speaker (by its key). */
-type Editing = { word: string } | { speaker: string } | null
+/** An open edit box: for a word, or for the speaker of a paragraph. */
+interface Editing {
+  naming: boolean
+  /** The word, or the paragraph's words, as they were when the box opened. */
+  words: ScriptWord[]
+  /** The text in the box. Held here, as the box itself is made anew when its paragraph changes. */
+  text: string
+}
+
+/**
+ * The first of those words still in the script, known by when it was said and what (its speaker, for a name box), so
+ * that a box never moves on to another word.
+ */
+function stillThere({ naming, words: opened }: Editing, words: ScriptWord[]): ScriptWord | undefined {
+  for (const was of opened) {
+    const same = (w: ScriptWord) =>
+      w.word.start === was.word.start && w.word.end === was.word.end && clipName(w.file) === clipName(was.file) &&
+      (naming ? w.word.speaker === was.word.speaker : w.word.text === was.word.text)
+    const found = words.find((w) => w.key === was.key && same(w)) ?? words.find(same)
+    if (found) return found
+  }
+}
+
+/** What would be lost with the box: the text in it, when that is not what it opened with. */
+function typedText({ naming, words, text }: Editing): string {
+  const typed = cleanText(text, naming ? NAME_CHARS : WORD_CHARS)
+  return typed === (naming ? words[0].word.speaker : words[0].word.text) ? '' : typed
+}
 
 /**
  * The edit as a document: deleting, moving and restoring words changes which footage plays. Correcting a word or
@@ -98,7 +129,14 @@ export function ScriptView({ onSeek, currentKey, clipboardRef }: ScriptViewProps
   const blocks = useMemo(() => layout(cuts, words, transcripts), [cuts, words, transcripts])
   const { from, to, selected, place, handlers } = useWordSelection(words)
   const root = useRef<HTMLDivElement>(null)
-  const [editing, setEditing] = useState<Editing>(null)
+  const [editing, setEditing] = useState<Editing | null>(null)
+  const edited = editing ? stillThere(editing, words) : undefined
+  const openEditor = (naming: boolean, opened: ScriptWord[]) => {
+    const text = naming ? (opened[0].word.speaker ?? '') : opened[0].word.text
+    setEditing({ naming, words: opened, text })
+  }
+  // Like closeEditor, only uses a state setter, so a memoized paragraph may hold an older copy.
+  const setDraft = (text: string) => setEditing((open) => open && { ...open, text })
   // Memoized paragraphs may hold an older copy of this; it only uses a state setter and a ref, which never change.
   const closeEditor = (refocus: boolean) => {
     setEditing(null)
@@ -113,10 +151,39 @@ export function ScriptView({ onSeek, currentKey, clipboardRef }: ScriptViewProps
     return () => span?.removeAttribute('aria-current')
   }, [currentKey, words])
 
+  // An outside change can take the word away from under its box. The box closes (set while rendering, as in
+  // useWordSelection, so that it can't come back with the word), and then we say what was in it.
+  const [lost, setLost] = useState<Editing | null>(null)
+  if (editing && !edited) {
+    setLost(editing)
+    setEditing(null)
+  }
+  const toldRef = useRef<Editing | null>(null) // dispatch changes once it has run: tell each box's loss only once
+  useEffect(() => {
+    if (!lost || toldRef.current === lost) return
+    toldRef.current = lost
+    const text = typedText(lost)
+    if (!text) return
+    const what = lost.naming ? 'speaker you were naming' : 'word you were correcting'
+    dispatch({ type: 'saveFailed', what: 'transcript', message: `"${text}" was not saved, as the ${what} is no longer in the script` })
+  }, [lost, dispatch])
+
+  // Closing the tab asks first while a box holds something not saved yet.
+  useEffect(() => {
+    if (!editing) return
+    const warn = (event: BeforeUnloadEvent) => {
+      if (typedText(editing)) event.preventDefault()
+    }
+    window.addEventListener('beforeunload', warn)
+    return () => window.removeEventListener('beforeunload', warn)
+  }, [editing])
+
   const set = (next: Cut[]) => dispatch({ type: 'edit', edit: { op: 'set', cuts: next } })
 
-  const remove = (targets: ScriptWord[], at: number) => {
-    set(removeWords(cuts, targets, transcripts))
+  /** `moving`: the footage is kept to be pasted, and takes its comments along. */
+  const remove = (targets: ScriptWord[], at: number, moving = false) => {
+    const left = removeWords(cuts, targets, transcripts)
+    set(moving ? left : keepComments(cuts, left))
     place(at)
   }
 
@@ -135,7 +202,8 @@ export function ScriptView({ onSeek, currentKey, clipboardRef }: ScriptViewProps
     if (pieces.length === 0 || from < 0 || sameFootage(pieces, takeWords(cuts, selected, transcripts))) return
     const base = selected.length ? removeWords(cuts, selected, transcripts) : cuts
     try {
-      set(insertCuts(base, pieces, words[to] ?? null, transcripts))
+      const pasted = insertCuts(base, pieces, words[to] ?? null, transcripts)
+      set(selected.length ? keepComments(cuts, pasted) : pasted)
     } catch (error) {
       if (error instanceof RangeError) return // the word to paste before went out with the selection
       throw error
@@ -154,7 +222,7 @@ export function ScriptView({ onSeek, currentKey, clipboardRef }: ScriptViewProps
     } else if (key === 'mod+c' || key === 'mod+x') {
       event.preventDefault()
       if (key === 'mod+x' && blocked) return
-      if (selected.length && copy() && key === 'mod+x') remove(selected, from)
+      if (selected.length && copy() && key === 'mod+x') remove(selected, from, true)
     } else if (key === 'mod+v') {
       event.preventDefault()
       if (!blocked) paste()
@@ -162,7 +230,7 @@ export function ScriptView({ onSeek, currentKey, clipboardRef }: ScriptViewProps
       event.preventDefault() // or the key would be pressed again in the box that opens
       if (words[from]) {
         onSeek(words[from])
-        setEditing({ word: words[from].key })
+        openEditor(false, [words[from]])
       }
     } else {
       handlers.onKeyDown(event)
@@ -176,10 +244,12 @@ export function ScriptView({ onSeek, currentKey, clipboardRef }: ScriptViewProps
     if (restore) {
       const at = cuts.findIndex((cut) => cut.id === restore.getAttribute('data-restore'))
       const side = restore.getAttribute('data-side') as Gap['side'] | null
-      set(side ? restoreEdge(cuts, at, side, transcripts, state.durations[cuts[at].file]) : restoreAfter(cuts, at))
+      const duration = lookup(state.durations, cuts[at].file)
+      set(side ? restoreEdge(cuts, at, side, transcripts, duration) : restoreAfter(cuts, at, transcripts))
       root.current?.focus({ preventScroll: true }) // the button that had the focus is gone
     } else if (speaker) {
-      setEditing({ speaker })
+      const block = blocks.find((b) => b.key === speaker)
+      if (block && 'words' in block) openEditor(true, block.words)
     } else if (wordAt(event.currentTarget, target) >= 0) {
       setEditing(null) // going back to the words gives up an open name box
       if (!event.shiftKey && from === to && words[from]) onSeek(words[from])
@@ -188,7 +258,7 @@ export function ScriptView({ onSeek, currentKey, clipboardRef }: ScriptViewProps
 
   const onDoubleClick = (event: MouseEvent<HTMLDivElement>) => {
     const word = words[wordAt(event.currentTarget, event.target)]
-    if (word) setEditing({ word: word.key })
+    if (word) openEditor(false, [word])
   }
 
   const count = selected.length
@@ -232,8 +302,10 @@ export function ScriptView({ onSeek, currentKey, clipboardRef }: ScriptViewProps
             <ScriptParagraph
               key={block.key}
               id={block.key}
-              editAt={editing && 'word' in editing ? block.words.findIndex((w) => w.key === editing.word) : -1}
-              naming={editing !== null && 'speaker' in editing && editing.speaker === block.key}
+              editAt={editing && !editing.naming ? block.words.findIndex((w) => w.key === edited?.key) : -1}
+              naming={editing !== null && editing.naming && block.words.some((w) => w.key === edited?.key)}
+              draft={editing && block.words.some((w) => w.key === edited?.key) ? editing.text : ''}
+              onDraft={setDraft}
               onDone={closeEditor}
               speaker={block.speaker}
               words={block.words}

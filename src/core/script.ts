@@ -8,6 +8,7 @@
  */
 import { clipName } from './clipName'
 import { newId } from './id'
+import { lookup } from './lookup'
 import { MIN_CUT_SECONDS } from './types'
 import type { Cut, Transcript, Word } from './types'
 
@@ -58,7 +59,7 @@ const sorted = new WeakMap<Word[], Timeline>()
 function timelines(transcripts: Transcripts): (file: string) => Timeline | null {
   return (file) => {
     const name = clipName(file)
-    const words = name === null ? undefined : transcripts[name]?.words
+    const words = name === null ? undefined : lookup(transcripts, name)?.words
     if (!words) return null
     let timeline = sorted.get(words)
     if (!timeline) {
@@ -276,21 +277,85 @@ function resumption(cuts: Cut[], cutIndex: number): { cut: Cut; end: number; nex
   return clipName(cut.file) === clipName(next.file) ? { cut, end: cut.end, next } : null
 }
 
-/** The words left out between this cut and the next one of the same clip. */
-export function hiddenAfter(cuts: Cut[], cutIndex: number, transcripts: Transcripts): Word[] {
-  const gap = resumption(cuts, cutIndex)
-  const timeline = gap && timelines(transcripts)(gap.cut.file)
-  return gap && timeline ? timeline.words.slice(wordsBefore(timeline, gap.end), wordsBefore(timeline, gap.next.start)) : []
+/** Which words of each clip play anywhere in the edit, by their place in its timeline. */
+function playing(cuts: Cut[], timelineOf: (file: string) => Timeline | null): Map<Timeline, boolean[]> {
+  const result = new Map<Timeline, boolean[]>()
+  for (const cut of cuts) {
+    const timeline = timelineOf(cut.file)
+    if (!timeline) continue
+    const [from, to] = held(timeline, cut)
+    let played = result.get(timeline)
+    if (!played) result.set(timeline, (played = []))
+    for (let at = from; at < to; at++) played[at] = true
+  }
+  return result
 }
 
-/** Joins this cut and the next, bringing back what lies between. Throws RangeError if there is nothing to join. */
-export function restoreAfter(cuts: Cut[], cutIndex: number): Cut[] {
+/**
+ * The words left out between a cut and the next one of its clip that can be brought back: those that play nowhere in
+ * the edit (one that was moved elsewhere would be said twice). `free` marks them among the words from `from` on.
+ */
+function between(cuts: Cut[], cutIndex: number, timelineOf: (file: string) => Timeline | null, played: Map<Timeline, boolean[]>) {
   const gap = resumption(cuts, cutIndex)
-  if (!gap) throw new RangeError(`Nothing was left out after cut ${cutIndex}`)
-  const { cut, next } = gap
-  const joined: Cut = { ...cut, end: next.end }
-  if (next.note !== undefined) joined.note = cut.note === undefined ? next.note : `${cut.note}\n${next.note}`
-  return [...cuts.slice(0, cutIndex), joined, ...cuts.slice(cutIndex + 2)]
+  const timeline = gap && timelineOf(gap.cut.file)
+  if (!gap || !timeline) return null
+  const from = wordsBefore(timeline, gap.end)
+  const free = choose(timeline, from, wordsBefore(timeline, gap.next.start), (at) => !played.get(timeline)?.[at])
+  const words = timeline.words.slice(from, from + free.length).filter((_, i) => free[i])
+  return words.length > 0 ? { ...gap, timeline, from, free, words } : null
+}
+
+/** What can be restored between cuts: after which cut, and the words. */
+export function hiddenBetween(cuts: Cut[], transcripts: Transcripts): { cutIndex: number; words: Word[] }[] {
+  const timelineOf = timelines(transcripts)
+  const played = playing(cuts, timelineOf)
+  return cuts.flatMap((_, cutIndex) => {
+    const found = between(cuts, cutIndex, timelineOf, played)
+    return found ? [{ cutIndex, words: found.words }] : []
+  })
+}
+
+/**
+ * Brings back what hiddenBetween offers. With nothing in between playing elsewhere, the two cuts are joined; else
+ * each stretch of free words goes onto the cut it touches, or becomes a cut of its own. Throws RangeError if there is
+ * nothing to restore.
+ */
+export function restoreAfter(cuts: Cut[], cutIndex: number, transcripts: Transcripts): Cut[] {
+  const timelineOf = timelines(transcripts)
+  const found = between(cuts, cutIndex, timelineOf, playing(cuts, timelineOf))
+  if (!found) throw new RangeError(`Nothing was left out after cut ${cutIndex}`)
+  const { cut, next, end, timeline, from, free } = found
+  let replaced: Cut[]
+  if (!free.includes(false)) {
+    const joined: Cut = { ...cut, end: next.end }
+    if (next.note !== undefined) joined.note = cut.note === undefined ? next.note : `${cut.note}\n${next.note}`
+    replaced = [joined]
+  } else {
+    const left = { ...cut }
+    const right = { ...next }
+    const pieces = divide(timeline, { id: cut.id, file: cut.file, start: end, end: next.start }, from, free)
+    if (free[0] && pieces[0]?.chosen) left.end = pieces.shift()!.end
+    if (free.at(-1) && pieces.at(-1)?.chosen) right.start = pieces.pop()!.start
+    const own = pieces.filter((piece) => piece.chosen).map((piece) => ({ id: newId(), file: cut.file, start: piece.start, end: piece.end }))
+    replaced = [left, ...own, right]
+  }
+  return [...cuts.slice(0, cutIndex), ...replaced, ...cuts.slice(cutIndex + 2)]
+}
+
+/**
+ * For a script edit that removed the first cut: its comments, which open the file, move to the cut now first. With no
+ * cut left there is nowhere to keep them.
+ */
+export function keepComments(before: Cut[], after: Cut[]): Cut[] {
+  const gone = before[0]
+  const [first, ...rest] = after
+  if (!gone || !first || (gone.note === undefined && !gone.lead) || after.some((cut) => cut.id === gone.id)) return after
+  const moved: Cut = { ...first }
+  const notes = [gone.note, first.note].filter((note) => note !== undefined)
+  if (notes.length > 0) moved.note = notes.join('\n')
+  // the lines as written, when both had them; serializeCuts writes from the note if these don't say the same
+  if (gone.lead || first.lead) moved.lead = [...(gone.lead ?? []), ...(first.lead ?? [])]
+  return [moved, ...rest]
 }
 
 export interface HiddenEdge {
@@ -307,29 +372,24 @@ export interface HiddenEdge {
  */
 export function hiddenAtEdges(cuts: Cut[], transcripts: Transcripts): HiddenEdge[] {
   const timelineOf = timelines(transcripts)
-  const playing = new Map<Timeline, boolean[]>()
-  const found = cuts.map((cut) => {
+  const everywhere = playing(cuts, timelineOf)
+  return cuts.flatMap((cut, cutIndex) => {
     const timeline = timelineOf(cut.file)
-    if (!timeline) return null
+    if (!timeline) return []
     const [from, to] = held(timeline, cut)
-    let played = playing.get(timeline)
-    if (!played) playing.set(timeline, (played = []))
-    for (let at = from; at < to; at++) played[at] = true
-    return from < to ? { timeline, played, from, to } : null
-  })
-
-  return found.flatMap((cut, cutIndex) => {
-    if (!cut) return []
-    const { timeline, played, from, to } = cut
+    if (from >= to) return []
+    const played = everywhere.get(timeline)!
     const edges: HiddenEdge[] = []
     if (!resumption(cuts, cutIndex - 1)) {
       let at = from
       while (at > 0 && !played[at - 1]) at--
+      while (at > 0 && at < from && inseparable(timeline, at)) at++ // no cut could tell it from one that plays
       if (at < from) edges.push({ cutIndex, side: 'before', words: timeline.words.slice(at, from) })
     }
     if (!resumption(cuts, cutIndex)) {
       let end = to
       while (end < timeline.words.length && !played[end]) end++
+      while (end < timeline.words.length && end > to && inseparable(timeline, end)) end--
       if (end > to) edges.push({ cutIndex, side: 'after', words: timeline.words.slice(to, end) })
     }
     return edges

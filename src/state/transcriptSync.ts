@@ -1,3 +1,4 @@
+import { lookup } from '../core/lookup'
 import type { Transcript } from '../core/types'
 import { WriteConflictError } from '../store/ProjectStore'
 import type { ProjectStore } from '../store/ProjectStore'
@@ -18,6 +19,9 @@ export class TranscriptSync {
   private readonly timers = new Map<string, ReturnType<typeof setTimeout>>()
   /** Why the last write of a clip's transcript failed. */
   private readonly failed = new Map<string, string>()
+  /** Clips whose transcript file could not be read, and what was last said about them. */
+  private readonly unreadable = new Set<string>()
+  private told: string | null = null
   private queue = Promise.resolve()
 
   constructor(store: ProjectStore, report: (action: ProjectAction) => void, delayMs: number) {
@@ -58,13 +62,15 @@ export class TranscriptSync {
   }
 
   private async read(clips: string[]): Promise<void> {
-    const found = await this.store.readTranscripts(clips)
-    const changes: Record<string, Transcript | null> = {}
+    for (const clip of clips) this.unreadable.delete(clip)
+    const found = await this.store.readTranscripts(clips, (clip) => this.unreadable.add(clip))
+    this.reportUnreadable()
+    const changes = new Map<string, Transcript | null>()
     const lost: string[] = []
     for (const clip of clips) {
-      const now = found[clip]
+      const now = lookup(found, clip)
       if (now === this.disk.get(clip)) continue // the store gives the same object while the file is unchanged
-      changes[clip] = now ?? null
+      changes.set(clip, now ?? null)
       if (now) this.disk.set(clip, now)
       else this.disk.delete(clip)
       if (this.unsaved.delete(clip)) {
@@ -73,8 +79,8 @@ export class TranscriptSync {
         lost.push(clip)
       }
     }
-    if (Object.keys(changes).length === 0) return
-    this.report({ type: 'refreshed', transcripts: changes })
+    if (changes.size === 0) return
+    this.report({ type: 'refreshed', transcripts: Object.fromEntries(changes) })
     if (lost.length === 0) return
     const files = lost.map((clip) => `transcripts/${clip}.json`).join(', ')
     this.report({ type: 'saveFailed', what: 'transcript', message: `${files} changed on disk, so your last correction was not saved` })
@@ -95,6 +101,14 @@ export class TranscriptSync {
     if (this.unsaved.get(clip) === transcript) this.unsaved.delete(clip)
     this.failed.delete(clip)
     this.reportFailed()
+  }
+
+  private reportUnreadable(): void {
+    const files = Array.from(this.unreadable, (clip) => `transcripts/${clip}.json`).join(', ')
+    const message = files || null
+    if (message === this.told) return
+    this.told = message
+    this.report({ type: 'refreshed', transcriptError: message })
   }
 
   /** Names every file that could not be written, so one notice never hides another. */

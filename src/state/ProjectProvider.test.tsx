@@ -454,6 +454,40 @@ describe('ProjectProvider: transcripts', () => {
     expect(word('sub/b.mp4')).toBe('there')
   })
 
+  it.each(['__proto__', 'constructor', 'toString'])('takes nothing for a transcript of a clip named %s', async (name) => {
+    await mount({ 'a.mp4': 'x', [PATH]: json('hello'), 'cuts.txt': `${name} 0 1\n` })
+    await settle(0)
+    expect(Object.keys(api.state.transcripts)).toEqual(['a.mp4'])
+  })
+
+  it('reads one for a clip named __proto__', async () => {
+    await mount({ 'cuts.txt': '__proto__ 0 1\n', 'transcripts/__proto__.json': json('odd', '__proto__') })
+    await settle(0)
+    expect(Object.keys(api.state.transcripts)).toEqual(['__proto__'])
+  })
+
+  it('loads the others when one file cannot be read, and names that one until it can', async () => {
+    let broken = true
+    const files = { 'a.mp4': 'x', 'b.mp4': 'x', [PATH]: json('hello'), 'transcripts/b.mp4.json': json('there', 'b.mp4') }
+    const { store } = await mount(files, (s) => {
+      const read = s.readTranscripts.bind(s)
+      // one clip's file fails, as a real folder can (no permission, say)
+      vi.spyOn(s, 'readTranscripts').mockImplementation((clips, unreadable) => {
+        if (!broken) return read(clips, unreadable)
+        unreadable?.('b.mp4')
+        return read(clips.filter((clip) => clip !== 'b.mp4'), unreadable)
+      })
+    })
+    await settle(0)
+    expect(word()).toBe('hello')
+    expect(api.state.transcriptError).toContain('transcripts/b.mp4.json')
+    expect(api.state.transcriptError).not.toContain('a.mp4')
+    broken = false
+    await tickStatus(store, 'Rendering')
+    expect(word('b.mp4')).toBe('there')
+    expect(api.state.transcriptError).toBeNull()
+  })
+
   it('reads them again when the render command says something new', async () => {
     const { store } = await mount({ 'a.mp4': 'x' })
     await settle(0)

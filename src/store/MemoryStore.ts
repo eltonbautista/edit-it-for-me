@@ -88,8 +88,8 @@ export class MemoryStore implements ProjectStore {
     return file ? parseStatus(file.text) : null
   }
 
-  async readTranscripts(clips: string[]): Promise<Record<string, Transcript>> {
-    return this.transcripts.read(clips)
+  async readTranscripts(clips: string[], unreadable?: (clip: string) => void): Promise<Record<string, Transcript>> {
+    return this.transcripts.read(clips, unreadable)
   }
 
   async writeTranscript(transcript: Transcript, replaces?: Transcript): Promise<void> {

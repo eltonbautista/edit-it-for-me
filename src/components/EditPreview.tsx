@@ -1,17 +1,18 @@
 import { useEffect, useState } from 'react'
+import { lookup } from '../core/lookup'
 import { editTime } from '../core/playback'
 import type { CutPlayerApi } from '../hooks/useCutPlayer'
 import { useProject } from '../state/useProject'
 import { CaptionOverlay } from './CaptionOverlay'
 import { mmss } from './mmss'
 
-/** Space plays or pauses, except where it types or ticks something. */
+/** Space plays or pauses, except where it types, ticks or presses something. */
 function useSpaceBar(toggle: () => void) {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== ' ' || event.metaKey || event.ctrlKey || event.altKey) return
-      if ((event.target as Element).closest?.('textarea, select, input:not([type="range"]), [contenteditable]')) return
-      event.preventDefault() // no scrolling, and no press of the button that has the focus
+      if ((event.target as Element).closest?.('button, textarea, select, input:not([type="range"]), [contenteditable]')) return
+      event.preventDefault() // no scrolling
       if (!event.repeat) toggle()
     }
     window.addEventListener('keydown', onKeyDown)
@@ -27,7 +28,7 @@ function Transport({ player }: { player: CutPlayerApi }) {
   const [at, setAt] = useState(0)
   useEffect(() => onTick((time) => setAt(Math.round(time * 10) / 10)), [onTick])
   // until every clip's length is known there is no total to scrub along
-  const measured = doc.cuts.every((cut) => cut.end !== null || durations[cut.file] !== undefined)
+  const measured = doc.cuts.every((cut) => cut.end !== null || lookup(durations, cut.file) !== undefined)
   const total = measured ? editTime(doc.cuts, durations, doc.cuts.length, 0) : 0
 
   return (

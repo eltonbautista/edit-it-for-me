@@ -1,4 +1,5 @@
 /** Where the edit is when it is played: "edit time" counts from the start of the reel, "source time" within a clip. */
+import { lookup } from './lookup'
 import type { ScriptWord } from './script'
 import type { Cut } from './types'
 
@@ -20,7 +21,7 @@ const EPS = 1e-3
 
 /** How long a cut plays. */
 function lengthOf(cut: Cut, durations: Durations): number {
-  const end = Math.min(cut.end ?? Infinity, durations[cut.file] ?? Infinity)
+  const end = Math.min(cut.end ?? Infinity, lookup(durations, cut.file) ?? Infinity)
   return end === Infinity ? NOT_YET_KNOWN : Math.max(0, end - cut.start)
 }
 

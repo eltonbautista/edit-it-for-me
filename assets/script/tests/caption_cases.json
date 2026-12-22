@@ -1,0 +1,31 @@
+{
+  "about": "How words become captions. Read by test_captions.py and by src/core/captions.test.ts, so the preview and the render can't drift apart. Words and captions are [text, start, end].",
+  "group": [
+    {
+      "name": "a pause of more than 0.6 s starts a new caption",
+      "words": [["hello", 0, 0.4], ["there", 1.0, 1.3], ["again", 1.95, 2.2]],
+      "captions": [["hello there", 0, 1.3], ["again", 1.95, 2.2]]
+    },
+    {
+      "name": "a sentence ends a caption of two words or more, at . ? or !",
+      "words": [["Yes.", 0, 0.2], ["Sure.", 0.2, 0.4], ["Is", 0.4, 0.6], ["it?", 0.6, 0.8], ["Go", 0.8, 1.0], ["now!", 1.0, 1.2], ["ok", 1.2, 1.4]],
+      "captions": [["Yes. Sure.", 0, 0.4], ["Is it?", 0.4, 0.8], ["Go now!", 0.8, 1.2], ["ok", 1.2, 1.4]]
+    },
+    {
+      "name": "a caption lasts 2.8 s at most",
+      "words": [["one", 0, 0.5], ["two", 1.0, 1.5], ["three", 2.0, 2.8], ["four", 2.8, 2.9]],
+      "captions": [["one two three", 0, 2.8], ["four", 2.8, 2.9]]
+    },
+    {
+      "name": "a caption holds 44 characters at most, an emoji counting as one",
+      "words": [["abcdefghijklmnopqrstu", 0, 0.1], ["abcdefghijklmnopqrst😀", 0.1, 0.2], ["x", 0.2, 0.3]],
+      "captions": [["abcdefghijklmnopqrstu abcdefghijklmnopqrst😀", 0, 0.2], ["x", 0.2, 0.3]]
+    }
+  ],
+  "wrap": [
+    { "text": "Hello there", "lines": ["Hello there"] },
+    { "text": "We slip into the dark tunnel under the gate", "lines": ["We slip into the dark", "tunnel under the gate"] },
+    { "text": "😀😀😀😀😀😀😀😀😀😀 and 10 more", "lines": ["😀😀😀😀😀😀😀😀😀😀 and 10 more"] },
+    { "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "lines": ["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"] }
+  ]
+}

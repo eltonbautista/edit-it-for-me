@@ -414,10 +414,11 @@ describe('ScriptView', () => {
     it('does not overwrite a word that changed on disk while it was being typed', async () => {
       const { user } = setup()
       await user.dblClick(word('two'))
+      await user.keyboard('to')
       dispatch({ type: 'refreshed', transcripts: { 'a.mp4': transcript('a.mp4', 'Ann', 'uno dos tres cuatro cinco') } })
-      await user.keyboard('to{Enter}')
+      expect(screen.queryByRole('textbox', { name: /^Correct/ })).not.toBeInTheDocument()
       expect(said('a.mp4')).toBe('uno dos tres cuatro cinco')
-      expect(state.saveError).toEqual({ what: 'transcript', message: expect.stringContaining('changed on disk') })
+      expect(state.saveError).toEqual({ what: 'transcript', message: expect.stringContaining('"to" was not saved') })
     })
 
     it('works while the cut list is read-only', async () => {
@@ -498,6 +499,124 @@ describe('ScriptView', () => {
       await user.keyboard('{Backspace}{Enter}')
       expect(screen.getByRole('textbox', { name: 'Speaker name' })).toHaveAttribute('aria-invalid', 'true')
       expect(corrected()).toEqual([])
+    })
+  })
+
+  describe('a box that is open when cuts.txt changes outside', () => {
+    let written = 1
+    const rewrite = (text: string) => dispatch({ type: 'externalCuts', text, modified: ++written })
+    const nameBox = () => screen.getByRole('textbox', { name: 'Speaker name' })
+    /** Whether closing the tab now would ask first. */
+    const asks = () => {
+      const event = new Event('beforeunload', { cancelable: true })
+      window.dispatchEvent(event)
+      return event.defaultPrevented
+    }
+
+    it.each([
+      ['its cut is trimmed', 'a.mp4 2 5\nb.mp4 0 3\n'],
+      ['its cut moves', 'b.mp4 0 3\na.mp4 0 5\n'],
+      ['its cut is replaced', 'b.mp4 0 3\na.mp4 3 4\n'],
+    ])('keeps what was typed when %s', async (_, text) => {
+      const { user } = setup()
+      await user.dblClick(word('four'))
+      await user.keyboard('for')
+      rewrite(text)
+      expect(editor()).toHaveValue('for')
+      expect(editor()).toHaveFocus()
+      await user.keyboard('e{Enter}') // the box is where it was left, not selected anew
+      expect(said('a.mp4')).toBe('one two three fore five.')
+      expect(state.saveError).toBeNull()
+    })
+
+    it('says what was typed when the word is cut away, and changes nothing', async () => {
+      const { user } = setup()
+      await user.dblClick(word('two'))
+      await user.keyboard('TYPED')
+      rewrite('b.mp4 0 3\n')
+      expect(screen.queryByRole('textbox', { name: /^Correct/ })).not.toBeInTheDocument()
+      expect(state.saveError).toEqual({ what: 'transcript', message: expect.stringContaining('"TYPED" was not saved') })
+      expect(corrected()).toEqual([])
+      expect(asks()).toBe(false)
+      rewrite(CUTS) // and the box does not come back with the word
+      expect(screen.queryByRole('textbox', { name: /^Correct/ })).not.toBeInTheDocument()
+    })
+
+    it('closes without a word when nothing was typed', async () => {
+      const { user } = setup()
+      await user.dblClick(word('two'))
+      rewrite('b.mp4 0 3\n')
+      expect(screen.queryByRole('textbox', { name: /^Correct/ })).not.toBeInTheDocument()
+      expect(state.saveError).toBeNull()
+    })
+
+    it("keeps a speaker's new name while any of the paragraph is there, and says it when none is", async () => {
+      const { user } = setup()
+      await user.click(screen.getByRole('button', { name: 'Speaker Ann. Rename' }))
+      await user.keyboard('Anne')
+      rewrite('a.mp4 2 5\nb.mp4 0 3\n') // the first word is cut
+      expect(nameBox()).toHaveValue('Anne')
+      rewrite('b.mp4 0 3\n')
+      expect(screen.queryByRole('textbox', { name: 'Speaker name' })).not.toBeInTheDocument()
+      expect(state.saveError).toEqual({ what: 'transcript', message: expect.stringContaining('"Anne" was not saved') })
+      expect(corrected()).toEqual([])
+    })
+
+    it.each([['word'], ['speaker']])('has closing the tab ask first while a changed %s box is open', async (kind) => {
+      const { user } = setup()
+      if (kind === 'word') await user.dblClick(word('two'))
+      else await user.click(screen.getByRole('button', { name: 'Speaker Ann. Rename' }))
+      expect(asks()).toBe(false)
+      await user.keyboard('x')
+      expect(asks()).toBe(true)
+      await user.keyboard('{Escape}')
+      expect(asks()).toBe(false)
+    })
+  })
+
+  describe('comments of a first cut that a script edit removes', () => {
+    const SRC = '# Reel plan\na.mp4 0 1\n# next\nb.mp4 0 3\n'
+    const notes = () => state.doc.cuts.map((cut) => [cut.file, cut.note])
+
+    it('move to the next cut on Delete', async () => {
+      const { user } = setup(SRC)
+      await user.click(word('one'))
+      await user.keyboard('{Delete}')
+      expect(notes()).toEqual([['b.mp4', 'Reel plan\nnext']])
+    })
+
+    it('stay at the top when something is pasted over it', async () => {
+      const { user } = setup(SRC)
+      await user.dblClick(word('seven'))
+      await user.keyboard('{Escape}')
+      await user.keyboard('{Meta>}c{/Meta}')
+      await user.click(word('one'))
+      await user.keyboard('{Shift>}{ArrowRight}{/Shift}{Meta>}v{/Meta}')
+      expect(state.doc.cuts[0].note).toBe('Reel plan')
+    })
+
+    it('go along with the footage when it is cut to be moved', async () => {
+      const { user } = setup(SRC)
+      await user.dblClick(word('one'))
+      await user.keyboard('{Escape}')
+      await user.keyboard('{Meta>}x{/Meta}')
+      expect(notes()).toEqual([['b.mp4', 'next']])
+    })
+  })
+
+  describe('words that were moved', () => {
+    it('get no button where they came from', () => {
+      setup('a.mp4 0 0.9\na.mp4 1.9 5\na.mp4 0.9 1.9\n')
+      expect(shown()).toBe('one three four five. two')
+      expect(screen.queryByRole('button', { name: /^Restore/ })).not.toBeInTheDocument()
+    })
+
+    it('are not counted or brought back with the others', async () => {
+      const { user } = setup('a.mp4 0 0.9\na.mp4 2.9 5\na.mp4 1.9 2.9\n')
+      // offered both after 'one' and before 'three'
+      await user.click(screen.getAllByRole('button', { name: 'Restore 1 removed word' })[0])
+      expect(shown()).toBe('one two four five. three')
+      expect(screen.queryByRole('button', { name: /^Restore/ })).not.toBeInTheDocument()
     })
   })
 
@@ -592,6 +711,13 @@ describe('ScriptView', () => {
     expect(screen.getAllByText(/b-roll\.mp4/)).toHaveLength(1)
     // words either side of the block are separate paragraphs
     expect(screen.getAllByText('Ann')).toHaveLength(2)
+  })
+
+  it('shows clips given by full path as separate blocks, each with its name', () => {
+    setup('/a/first.mp4 0 1\n/a/second.mp4 0 1\n/a/second.mp4 2 3\n')
+    expect([...script().querySelectorAll('.script__clip')].map((el) => el.textContent)).toEqual([
+      '/a/first.mp4 no transcript', '/a/second.mp4 no transcript',
+    ])
   })
 
   it('says how to get a script when there is no transcript', () => {

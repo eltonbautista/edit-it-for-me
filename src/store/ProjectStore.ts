@@ -62,7 +62,7 @@ export interface ProjectStore {
    * The transcripts of `clips` (paths as cuts.txt writes them), keyed by clipName. A clip with no transcript, or an
    * invalid one, is left out. An unchanged file gives the same object as the last read.
    */
-  readTranscripts(clips: string[]): Promise<Record<string, Transcript>>
+  readTranscripts(clips: string[], unreadable?: (clip: string) => void): Promise<Record<string, Transcript>>
   /**
    * Creates or overwrites transcripts/<clip>.json. With `replaces` (an object this store read or wrote) it is refused
    * with a WriteConflictError when the file has changed since, or is gone. Rejects a transcript the scripts would.

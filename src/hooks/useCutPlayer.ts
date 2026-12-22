@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useState } from 'react'
 import { clipName } from '../core/clipName'
+import { lookup } from '../core/lookup'
 import { editTime, locate } from '../core/playback'
 import type { Cut } from '../core/types'
 import { useProject } from '../state/useProject'
@@ -201,10 +202,15 @@ class CutPlayer {
     })
   }
 
-  /** The current cut's clip can't be played: say so and go past it. */
-  private skip() {
+  /** Names every clip of the edit that can't be played. */
+  private report() {
     const files = (this.project?.cuts ?? []).map((cut) => cut.file)
     this.setSkipped([...new Set(files.filter((file) => this.cannotPlay(file)))])
+  }
+
+  /** The current cut's clip can't be played: say so and go past it. */
+  private skip() {
+    this.report()
     this.next()
   }
 
@@ -212,7 +218,10 @@ class CutPlayer {
     const cuts = this.project?.cuts ?? []
     const from = this.place
     if (!from) return
-    const index = from.index + 1
+    // a loop, not a skip for each: there can be thousands of cuts of a missing clip
+    let index = from.index + 1
+    while (index < cuts.length && this.cannotPlay(cuts[index].file)) index++
+    if (index > from.index + 1) this.report()
     if (index >= cuts.length) {
       this.finished = true
       return this.stop()
@@ -220,7 +229,7 @@ class CutPlayer {
     const cut = cuts[index]
     this.place = placeAt(cuts, index)
     // where one cut carries straight on into the next, the video is already there
-    const carriesOn = this.playing && this.loaded === cut.file && cuts[from.index].end === cut.start && !this.video?.ended
+    const carriesOn = this.playing && this.loaded === cut.file && cuts[index - 1].end === cut.start && !this.video?.ended
     if (carriesOn) this.emit()
     else this.show()
   }
@@ -242,7 +251,7 @@ class CutPlayer {
   private measured() {
     const { video, loaded, project } = this
     if (!video || !loaded || !project) return
-    if (Number.isFinite(video.duration) && project.durations[loaded] === undefined) project.found(loaded, video.duration)
+    if (Number.isFinite(video.duration) && lookup(project.durations, loaded) === undefined) project.found(loaded, video.duration)
     if (this.place && this.place.time >= video.duration - LEAD) this.next() // the cut starts past the clip's end
   }
 

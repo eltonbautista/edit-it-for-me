@@ -190,6 +190,20 @@ describe('useCutPlayer', () => {
     expect(empty.video.src).toBe('')
   })
 
+  it('gets past thousands of cuts it cannot play, looking at each once or twice', async () => {
+    const gone = Array.from({ length: 20000 }, (_, i) => cut('gone.mp4', 0, 1, `gone${i}`))
+    let looks = 0
+    for (const each of gone) Object.defineProperty(each, 'file', { get: () => (looks++, 'gone.mp4') })
+    const { video, toggle, player } = await play([...gone, cut('a.mp4', 5, 6)])
+    looks = 0
+    await toggle()
+    expect(video.currentTime).toBe(5)
+    expect(player().skipped).toEqual(['gone.mp4'])
+    expect(player().playing).toBe(true)
+    act(() => player().seek(0))
+    expect(looks).toBeLessThan(200000)
+  })
+
   it('plays an open-ended cut of an unmeasured clip to where the video ends, and reports its length', async () => {
     const { video, toggle, frame, fire, dispatch } = await play([cut('a.mp4', 1, null), cut('b.mp4', 3, 4)], { durations: {} })
     await toggle()

@@ -1,3 +1,4 @@
+import json
 import shutil
 import subprocess
 import sys
@@ -73,6 +74,21 @@ def test_short_text_stays_on_one_line_and_longer_text_splits_in_two_balanced_lin
 
 def w(text, start, end):
     return Word(start, end, text)
+
+
+# shared with src/core/captions.test.ts, so the app's preview groups and wraps as the render does
+CASES = json.loads((Path(__file__).parent / "caption_cases.json").read_text(encoding="utf-8"))
+
+
+@pytest.mark.parametrize("case", CASES["group"], ids=lambda case: case["name"])
+def test_shared_grouping_cases(case):
+    found = captions.group_words([Word(start, end, text) for text, start, end in case["words"]])
+    assert [[c.text, c.start, c.end] for c in found] == case["captions"]
+
+
+@pytest.mark.parametrize("case", CASES["wrap"], ids=lambda case: case["text"][:20])
+def test_shared_wrapping_cases(case):
+    assert captions.wrap(case["text"]) == case["lines"]
 
 
 def test_words_are_grouped_and_a_pause_starts_a_new_caption():

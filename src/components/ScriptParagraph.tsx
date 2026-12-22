@@ -27,11 +27,14 @@ export interface ParagraphProps {
   editAt: number
   /** The speaker's name is being changed. */
   naming: boolean
+  /** The text in this paragraph's open box; empty when it has none. */
+  draft: string
+  onDraft(text: string): void
   /** Closes the edit box; `refocus` gives the script the focus back. */
   onDone(refocus: boolean): void
 }
 
-function Paragraph({ id, speaker, words, gaps, selFrom, selTo, caret, blocked, editAt, naming, onDone }: ParagraphProps) {
+function Paragraph({ id, speaker, words, gaps, selFrom, selTo, caret, blocked, editAt, naming, draft, onDraft, onDone }: ParagraphProps) {
   // The restore button carries its cut in data-restore; the script handles the click, so no callbacks come down.
   const restoreButtons = (at: number) =>
     gaps
@@ -51,7 +54,7 @@ function Paragraph({ id, speaker, words, gaps, selFrom, selTo, caret, blocked, e
     <div className="para">
       <div className="para__who">
         {naming ? (
-          <SpeakerEditor speaker={speaker} words={words} onDone={onDone} />
+          <SpeakerEditor speaker={speaker} words={words} draft={draft} onDraft={onDraft} onDone={onDone} />
         ) : (
           <button type="button" className={speaker === null ? 'para__name para__name--none' : 'para__name'} data-speaker={id}
             aria-label={speaker === null ? 'Name the speaker' : `Speaker ${speaker}. Rename`}>
@@ -69,7 +72,7 @@ function Paragraph({ id, speaker, words, gaps, selFrom, selTo, caret, blocked, e
             <Fragment key={i}>
               {restoreButtons(i)}
               <span className={classes.join(' ')} data-w="" data-first={i === 0 ? '' : undefined}>
-                {i === editAt ? <WordEditor clip={clipName(file) as string} index={index} onDone={onDone} /> : word.text}{' '}
+                {i === editAt ? <WordEditor clip={clipName(file) as string} index={index} draft={draft} onDraft={onDraft} onDone={onDone} /> : word.text}{' '}
               </span>
             </Fragment>
           )
@@ -86,7 +89,7 @@ function Paragraph({ id, speaker, words, gaps, selFrom, selTo, caret, blocked, e
  */
 function same(a: ParagraphProps, b: ParagraphProps): boolean {
   return (
-    a.speaker === b.speaker && a.editAt === b.editAt && a.naming === b.naming && a.selFrom === b.selFrom && a.selTo === b.selTo && a.caret === b.caret && a.blocked === b.blocked &&
+    a.speaker === b.speaker && a.editAt === b.editAt && a.draft === b.draft && a.naming === b.naming && a.selFrom === b.selFrom && a.selTo === b.selTo && a.caret === b.caret && a.blocked === b.blocked &&
     a.words.length === b.words.length && a.words.every((w, i) => w.word === b.words[i].word) &&
     a.gaps.length === b.gaps.length && a.gaps.every((g, i) => g.at === b.gaps[i].at && g.cutId === b.gaps[i].cutId && g.side === b.gaps[i].side && g.count === b.gaps[i].count)
   )

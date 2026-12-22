@@ -9,7 +9,7 @@ import { useProject } from '../state/useProject'
 type LineInputProps = Omit<InputHTMLAttributes<HTMLInputElement>, 'onChange'> & { value: string; onText(text: string): void }
 
 /** A one-line box, like a v-model input, that turns pasted line breaks into spaces (a plain input would drop them). */
-function LineInput({ onText, ...input }: LineInputProps) {
+function LineInput({ onText, selectAll, ...input }: LineInputProps & { selectAll: boolean }) {
   const onPaste = (event: ClipboardEvent<HTMLInputElement>) => {
     const pasted = event.clipboardData.getData('text')
     if (!/[\r\n]/.test(pasted)) return
@@ -19,7 +19,7 @@ function LineInput({ onText, ...input }: LineInputProps) {
     onText(box.value)
   }
   return (
-    <input {...input} type="text" autoFocus onFocus={(event) => event.target.select()} onPaste={onPaste}
+    <input {...input} type="text" autoFocus onFocus={(event) => selectAll && event.target.select()} onPaste={onPaste}
       onChange={(event) => onText(event.target.value)} />
   )
 }
@@ -28,15 +28,18 @@ interface WordEditorProps {
   /** Which transcript, and which word of it. */
   clip: string
   index: number
+  /** The text in the box, held by the caller so that it outlives the box. */
+  draft: string
+  onDraft(text: string): void
   onDone(refocus: boolean): void
 }
 
 /** The box a word is corrected in: Enter or leaving it saves, Escape cancels, and empty text is not saved. */
-export function WordEditor({ clip, index, onDone }: WordEditorProps) {
+export function WordEditor({ clip, index, draft: text, onDraft, onDone }: WordEditorProps) {
   const { state, dispatch } = useProject()
-  // the word as it was when the box opened
-  const [original] = useState(() => state.transcripts[clip].words[index])
-  const [text, setText] = useState(original.text)
+  const original = state.transcripts[clip].words[index].text
+  // nothing typed yet: the box opens with its text selected
+  const [untouched] = useState(() => text === original)
   const [refused, setRefused] = useState(false)
   const closed = useRef(false)
   const empty = cleanText(text, WORD_CHARS) === ''
@@ -47,13 +50,8 @@ export function WordEditor({ clip, index, onDone }: WordEditorProps) {
   }
   const save = (refocus: boolean) => {
     const transcript = state.transcripts[clip]
-    if (transcript?.words[index] !== original) {
-      const message = `transcripts/${clip}.json changed on disk, so your last correction was not saved`
-      dispatch({ type: 'saveFailed', what: 'transcript', message })
-    } else {
-      const corrected = correctWord(transcript, index, text)
-      if (corrected !== transcript) dispatch({ type: 'setTranscript', transcript: corrected })
-    }
+    const corrected = correctWord(transcript, index, text)
+    if (corrected !== transcript) dispatch({ type: 'setTranscript', transcript: corrected })
     close(refocus)
   }
 
@@ -74,8 +72,8 @@ export function WordEditor({ clip, index, onDone }: WordEditorProps) {
   }
 
   return (
-    <LineInput className="word-edit" aria-label={`Correct the word ${original.text}`} aria-invalid={refused && empty}
-      maxLength={WORD_CHARS} value={text} onText={setText} onKeyDown={onKeyDown} onBlur={onBlur} />
+    <LineInput className="word-edit" aria-label={`Correct the word ${original}`} aria-invalid={refused && empty}
+      maxLength={WORD_CHARS} value={text} selectAll={untouched} onText={onDraft} onKeyDown={onKeyDown} onBlur={onBlur} />
   )
 }
 
@@ -83,13 +81,15 @@ interface SpeakerEditorProps {
   speaker: string | null
   /** The paragraph's words: all of one clip. */
   words: ScriptWord[]
+  draft: string
+  onDraft(text: string): void
   onDone(refocus: boolean): void
 }
 
 /** Names a speaker: everywhere they speak (the Enter key), or only in this paragraph. */
-export function SpeakerEditor({ speaker, words, onDone }: SpeakerEditorProps) {
+export function SpeakerEditor({ speaker, words, draft: name, onDraft, onDone }: SpeakerEditorProps) {
   const { state, dispatch } = useProject()
-  const [name, setName] = useState(speaker ?? '')
+  const [untouched] = useState(() => name === (speaker ?? ''))
   const [refused, setRefused] = useState(false)
   const empty = cleanText(name, NAME_CHARS) === ''
 
@@ -112,7 +112,8 @@ export function SpeakerEditor({ speaker, words, onDone }: SpeakerEditorProps) {
 
   return (
     <form className="speaker-edit" onSubmit={everywhere} onKeyDown={(event) => event.key === 'Escape' && onDone(true)}>
-      <LineInput aria-label="Speaker name" aria-invalid={refused && empty} maxLength={NAME_CHARS} value={name} onText={setName} />
+      <LineInput aria-label="Speaker name" aria-invalid={refused && empty} maxLength={NAME_CHARS} value={name} selectAll={untouched}
+        onText={onDraft} />
       <button type="submit" className="btn">{speaker === null ? 'Name in every clip' : 'Rename in every clip'}</button>
       <button type="button" className="btn" onClick={here}>Only this paragraph</button>
       <button type="button" className="btn" onClick={() => onDone(true)}>Cancel</button>

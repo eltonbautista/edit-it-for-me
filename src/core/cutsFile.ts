@@ -82,6 +82,12 @@ function lineStillFits(cut: Cut): boolean {
   return !('error' in read) && read.file === cut.file && read.start === cut.start && read.end === cut.end
 }
 
+/** Hundredths, or thousandths where rounding would move a time (one written by hand) and the words it holds. */
+function writtenTime(seconds: number): string {
+  const short = formatTime(seconds)
+  return Math.abs((parseTime(short) as number) - seconds) < 1e-6 ? short : formatTime(seconds, 3)
+}
+
 /**
  * Writes a CutsDoc back to cuts.txt text, keeping every comment. Lines nobody changed are written exactly as they
  * were read (spacing, time style, comment style, blank lines, line endings); changed ones use the app's format.
@@ -92,7 +98,7 @@ export function serializeCuts(doc: CutsDoc): string {
     const notes = cut.note === undefined ? [] : cut.note.split('\n')
     if (cut.lead && sameList(commentsIn(cut.lead), notes)) lines.push(...cut.lead)
     else lines.push(...notes.map(commentLine))
-    lines.push(lineStillFits(cut) ? cut.line! : `${cut.file} ${formatTime(cut.start)} ${cut.end === null ? 'end' : formatTime(cut.end)}`)
+    lines.push(lineStillFits(cut) ? cut.line! : `${cut.file} ${writtenTime(cut.start)} ${cut.end === null ? 'end' : writtenTime(cut.end)}`)
   }
   if (doc.trailingRaw && sameList(commentsIn(doc.trailingRaw), doc.trailingComments)) lines.push(...doc.trailingRaw)
   else lines.push(...doc.trailingComments.map(commentLine))

@@ -83,3 +83,9 @@ describe('editWords', () => {
     expect(wordAt(words, 1.9)).toBeUndefined()
   })
 })
+
+it.each(['__proto__', 'constructor', 'toString'])('treats a clip named %s like any other not measured yet', (name) => {
+  const cuts: Cut[] = [{ id: '1', file: name, start: 0, end: 1 }, { id: '2', file: 'a.mp4', start: 0, end: 5 }]
+  expect(editTime(cuts, {}, cuts.length, 0)).toBe(6)
+  expect(locate(cuts, {}, 3)).toEqual({ cutIndex: 1, time: 2 })
+})

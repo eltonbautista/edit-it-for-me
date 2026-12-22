@@ -37,16 +37,21 @@ const caption = (container: HTMLElement) => container.querySelector('.caption')
 const lines = (container: HTMLElement) => [...container.querySelectorAll('.caption__text > div')].map((line) => line.textContent)
 
 describe('EditPreview', () => {
-  it('plays and pauses with Space, without pressing the focused button or scrolling', async () => {
+  it('plays and pauses with Space, without scrolling', async () => {
+    const { player } = show()
+    expect(fireEvent.keyDown(document.body, { key: ' ' })).toBe(false) // false: the default was prevented
+    expect(player.toggle).toHaveBeenCalledTimes(1)
+  })
+
+  it('leaves Space to a focused button or tab, which it presses', async () => {
     const { player } = show()
     const button = screen.getByRole('button', { name: 'Other' })
     const click = vi.fn()
     button.addEventListener('click', click)
     button.focus()
     await userEvent.keyboard(' ')
-    expect(player.toggle).toHaveBeenCalledTimes(1)
-    expect(click).not.toHaveBeenCalled()
-    expect(fireEvent.keyDown(document.body, { key: ' ' })).toBe(false) // false: the default was prevented
+    expect(click).toHaveBeenCalledTimes(1)
+    expect(player.toggle).not.toHaveBeenCalled()
   })
 
   it('leaves Space to text fields and checkboxes', async () => {

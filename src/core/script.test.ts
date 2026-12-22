@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { parseCuts, serializeCuts } from './cutsFile'
 import {
-  cleanText, correctWord, findWords, hiddenAfter, hiddenAtEdges, insertCuts, paragraphs, removeWords, renameSpeaker,
-  restoreAfter, restoreEdge, scriptWords, setSpeaker, takeWords,
+  cleanText, correctWord, findWords, hiddenAtEdges, hiddenBetween, insertCuts, keepComments, paragraphs, removeWords,
+  renameSpeaker, restoreAfter, restoreEdge, scriptWords, setSpeaker, takeWords,
 } from './script'
 import type { ScriptWord, Transcripts } from './script'
 import { MIN_CUT_SECONDS } from './types'
@@ -37,6 +37,10 @@ function pick(cuts: Cut[], indices: number[], id?: string, transcripts = A): Scr
 
 const without = (cuts: Cut[], indices: number[], transcripts = A) =>
   removeWords(cuts, pick(cuts, indices, undefined, transcripts), transcripts)
+
+/** The removed words offered between this cut and the next. */
+const hiddenAfter = (cuts: Cut[], cutIndex: number, transcripts: Transcripts) =>
+  hiddenBetween(cuts, transcripts).find((h) => h.cutIndex === cutIndex)?.words ?? []
 
 /** Saves and reads back, as the app does with its own file. */
 function reload(cuts: Cut[]): Cut[] {
@@ -254,29 +258,87 @@ describe('hidden words', () => {
     const { doc } = parseCuts('# the intro\na.mp4 0 10\n')
     const edited = without(doc.cuts, [4, 5])
     expect(hiddenAfter(edited, 0, A).map((w) => w.text)).toEqual(['w4', 'w5'])
-    const restored = restoreAfter(edited, 0)
+    const restored = restoreAfter(edited, 0, A)
     expect(restored).toEqual(doc.cuts)
     expect(serializeCuts({ ...doc, cuts: restored })).toBe('# the intro\na.mp4 0 10\n')
   })
 
   it('restores up to an open end', () => {
     const cuts = [cut('1', 0, null)]
-    expect(restoreAfter(without(cuts, [4]), 0)).toEqual(cuts)
+    expect(restoreAfter(without(cuts, [4]), 0, A)).toEqual(cuts)
   })
 
   it('keeps the comments of both cuts it joins', () => {
     const cuts = [{ ...cut('1', 0, 3), note: 'one' }, { ...cut('2', 4, 6), note: 'two' }]
-    expect(restoreAfter(cuts, 0)).toEqual([{ ...cut('1', 0, 6), note: 'one\ntwo' }])
+    expect(restoreAfter(cuts, 0, A)).toEqual([{ ...cut('1', 0, 6), note: 'one\ntwo' }])
   })
 
   it('has nothing to restore unless the next cut is later in the same clip', () => {
     for (const next of [cut('2', 0, 1), cut('2', 5, 6, 'b.mp4')]) {
       const cuts = [cut('1', 2, 4), next]
       expect(hiddenAfter(cuts, 0, A)).toEqual([])
-      expect(() => restoreAfter(cuts, 0)).toThrow(RangeError)
+      expect(() => restoreAfter(cuts, 0, A)).toThrow(RangeError)
     }
     expect(hiddenAfter([cut('1', 2, 4)], 0, A)).toEqual([])
-    expect(() => restoreAfter([cut('1', 2, 4)], 0)).toThrow(RangeError)
+    expect(() => restoreAfter([cut('1', 2, 4)], 0, A)).toThrow(RangeError)
+  })
+})
+
+/** The edit after the words `indices` are cut and pasted at its end. */
+function moved(cuts: Cut[], indices: number[]) {
+  const pieces = takeWords(cuts, pick(cuts, indices), A)
+  return insertCuts(without(cuts, indices), pieces, null, A)
+}
+
+describe('words that moved', () => {
+  it('are not offered again where they came from', () => {
+    const cuts = moved([cut('1', 0, 5)], [1])
+    expect(texts(cuts)).toEqual(['w0', 'w2', 'w3', 'w4', 'w1'])
+    expect(hiddenBetween(cuts, A)).toEqual([])
+    expect(() => restoreAfter(cuts, 0, A)).toThrow(RangeError)
+  })
+
+  it.each([
+    ['both sides of a moved word', [2, 3, 4], [3]],
+    ['between two moved words', [2, 3, 4], [2, 4]],
+    ['before a moved word', [2, 3], [3]],
+    ['after a moved word', [2, 3], [2]],
+  ])('leave only the others to restore, %s', (_, removed, away) => {
+    // cut away `removed`, but have `away` play at the end of the edit
+    const all = [cut('1', 0, 10)]
+    const elsewhere = takeWords(all, pick(all, away), A)
+    const cuts = [...without(all, removed), ...elsewhere]
+    const free = removed.filter((i) => !away.includes(i)).map((i) => `w${i}`)
+    expect(hiddenAfter(cuts, 0, A).map((w) => w.text)).toEqual(free)
+    const restored = restoreAfter(cuts, 0, A)
+    const expected = texts(all).filter((_, i) => !away.includes(i)).concat(away.map((i) => `w${i}`))
+    expect(texts(restored)).toEqual(expected)
+    expect(texts(reload(restored))).toEqual(expected)
+    expect(hiddenBetween(restored, A)).toEqual([])
+  })
+
+  it('are left alone by a restore at an edge', () => {
+    const cuts = moved([cut('1', 0, 5)], [0])
+    expect(offers(cuts).filter(([i, side]) => i === 0 && side === 'before')).toEqual([])
+  })
+})
+
+describe('keepComments', () => {
+  const src = '# Reel plan\n\n# the hook\na.mp4 0 2\n\n# next\na.mp4 3 5\n'
+  const saved = (doc: ReturnType<typeof parseCuts>['doc'], cuts: Cut[]) => serializeCuts({ ...doc, cuts })
+
+  it("moves a removed first cut's comments to the cut that is now first", () => {
+    const { doc } = parseCuts(src)
+    const after = keepComments(doc.cuts, without(doc.cuts, [0, 1]))
+    expect(saved(doc, after)).toBe('# Reel plan\n\n# the hook\n\n# next\na.mp4 3 5\n')
+    expect(parseCuts(saved(doc, after)).doc.cuts[0].note).toBe('Reel plan\nthe hook\nnext')
+  })
+
+  it('leaves the list alone while the first cut is there, or when nothing is left', () => {
+    const { doc } = parseCuts(src)
+    const trimmed = without(doc.cuts, [0])
+    expect(keepComments(doc.cuts, trimmed)).toBe(trimmed)
+    expect(keepComments(doc.cuts, [])).toEqual([])
   })
 })
 
@@ -454,7 +516,7 @@ it('shows exactly the expected words through many random deletes, moves and rest
         const at = restorable[below(restorable.length)]
         const back = hiddenAfter(cuts, at, t).map((w) => `${cuts[at].file[0]}${w.text.slice(1)}`)
         expected.splice(words.filter((w) => w.cutIndex <= at).length, 0, ...back)
-        cuts = restoreAfter(cuts, at)
+        cuts = restoreAfter(cuts, at, t)
       } else {
         const taken = expected.splice(from, chosen.length)
         const rest = removeWords(cuts, chosen, t)
@@ -487,4 +549,12 @@ it('10,000 words in 500 cuts: scriptWords + removeWords under 50 ms', () => {
   const median = runs.sort((a, b) => a - b)[2]
   console.log(`scriptWords + removeWords: ${median.toFixed(1)} ms`)
   expect(median).toBeLessThan(50)
+})
+
+it('does not offer at an edge a word no cut can tell from one that plays', () => {
+  // w0 and w1 have their middles within one hundredth, and only w0 plays
+  const t = { 'a.mp4': transcript('a.mp4', timed([1.001, 1.003], [1.004, 1.006], [3, 3.4])) }
+  const cuts = [cut('1', 2, 4), cut('2', 0, 1.0025)]
+  expect(texts(cuts, t)).toEqual(['w2', 'w0'])
+  expect(offers(cuts, t).filter(([i]) => i === 0)).toEqual([])
 })

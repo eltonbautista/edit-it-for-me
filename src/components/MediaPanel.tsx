@@ -1,3 +1,4 @@
+import { lookup } from '../core/lookup'
 import { useClipUrl } from '../hooks/useClipUrl'
 import { useProject } from '../state/useProject'
 import { mmss } from './mmss'
@@ -6,7 +7,7 @@ import { mmss } from './mmss'
 function ClipTile({ file, selected, onSelect }: { file: string; selected: boolean; onSelect: (file: string) => void }) {
   const { state, dispatch } = useProject()
   const url = useClipUrl(file)
-  const duration: number | undefined = state.durations[file]
+  const duration = lookup(state.durations, file)
   const failed = state.unplayable.includes(file)
 
   return (

@@ -70,8 +70,8 @@ export class FsAccessStore implements ProjectStore {
     }
   }
 
-  async readTranscripts(clips: string[]): Promise<Record<string, Transcript>> {
-    return this.transcripts.read(clips)
+  async readTranscripts(clips: string[], unreadable?: (clip: string) => void): Promise<Record<string, Transcript>> {
+    return this.transcripts.read(clips, unreadable)
   }
 
   async writeTranscript(transcript: Transcript, replaces?: Transcript): Promise<void> {

@@ -1,5 +1,6 @@
 import { duplicateCut, moveCut, removeCut, splitCut, trimCut } from '../core/cutOps'
 import { parseCuts, serializeCuts } from '../core/cutsFile'
+import { lookup } from '../core/lookup'
 import { DEFAULT_SETTINGS } from '../core/types'
 import type { Cut, CutsDoc, ParseError, ReelSettings, RenderStatus, Summary, Transcript } from '../core/types'
 import type { FileRead } from '../store/ProjectStore'
@@ -36,6 +37,8 @@ export interface ProjectState {
   /** reel.settings.json / summary.json exist but are not valid. Settings are not written while the first is set. */
   settingsError: string | null
   summaryError: string | null
+  /** The transcript files that are there but can't be read. */
+  transcriptError: string | null
   /** Why the last attempt to open a folder failed, shown until another folder opens. */
   openError: string | null
 }
@@ -90,6 +93,7 @@ export type ProjectAction =
       status?: RenderStatus | null
       settingsError?: string | null
       summaryError?: string | null
+      transcriptError?: string | null
       /** Only the transcripts that changed on disk; null = gone. */
       transcripts?: Record<string, Transcript | null>
     }
@@ -122,6 +126,7 @@ export const initialState: ProjectState = {
   saveError: null,
   settingsError: null,
   summaryError: null,
+  transcriptError: null,
   openError: null,
 }
 
@@ -171,7 +176,7 @@ function sameList(a: string[], b: string[]): boolean {
 
 /** Runs one edit; cutOps throw RangeError for impossible edits, which means "no change". */
 function applyEdit(cuts: Cut[], edit: EditOp, durations: Record<string, number>): Cut[] {
-  const duration = (index: number) => durations[cuts[index]?.file] ?? Infinity
+  const duration = (index: number) => lookup(durations, cuts[index]?.file ?? '') ?? Infinity
   switch (edit.op) {
     case 'trim':
       return cuts.map((cut, i) => (i === edit.index ? trimCut(cut, edit.patch, duration(i)) : cut))
@@ -266,13 +271,13 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
 
     case 'undo': {
       const cuts = state.past.at(-1)
-      if (!cuts || state.readOnly) return state
+      if (!cuts || state.readOnly || state.conflict) return state
       return { ...withCuts(state, cuts), past: state.past.slice(0, -1), future: [...state.future, state.doc.cuts] }
     }
 
     case 'redo': {
       const cuts = state.future.at(-1)
-      if (!cuts || state.readOnly) return state
+      if (!cuts || state.readOnly || state.conflict) return state
       return { ...withCuts(state, cuts), past: [...state.past, state.doc.cuts], future: state.future.slice(0, -1) }
     }
 
@@ -333,16 +338,18 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
       if (action.settings !== undefined) next.settings = action.settings ?? DEFAULT_SETTINGS
       if (action.settingsError !== undefined) next.settingsError = action.settingsError
       if (action.summaryError !== undefined) next.summaryError = action.summaryError
+      if (action.transcriptError !== undefined) next.transcriptError = action.transcriptError
       if (!clipsSame && action.clips !== undefined) next.clips = action.clips
       if (action.renderUrl !== undefined) next.renderUrl = action.renderUrl
       if (action.status !== undefined) next.status = action.status
       if (action.transcripts !== undefined) {
-        const transcripts = { ...state.transcripts }
+        // a Map, as assigning to a plain object's "__proto__" would not make an entry
+        const transcripts = new Map(Object.entries(state.transcripts))
         for (const [clip, transcript] of Object.entries(action.transcripts)) {
-          if (transcript) transcripts[clip] = transcript
-          else delete transcripts[clip]
+          if (transcript) transcripts.set(clip, transcript)
+          else transcripts.delete(clip)
         }
-        next.transcripts = transcripts
+        next.transcripts = Object.fromEntries(transcripts)
       }
       return next
     }

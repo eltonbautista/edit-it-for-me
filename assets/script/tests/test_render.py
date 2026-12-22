@@ -275,3 +275,52 @@ def test_a_planted_caption_image_cannot_pull_in_another_file(tmp_path, source):
     track = render.Track(0, 0, ((0, 5, real), (5, 5, planted)))
     picture = render_picture([Shot(source, 0, 10)], SMALL, "crop", tmp_path / "cache", say=lambda _: None, tracks=[track])
     assert (grey_frames(picture, 180, 320)[:, 4:12, 4:12] > 200).all()   # still the white one, never the black one
+
+
+RED = (190, 20, 30)
+
+
+def patch(path: Path, matrix: str, rng: str, tagged: bool = True) -> Path:
+    """A flat red clip whose samples are made with `matrix` and `rng`, saying so or not."""
+    name = matrix if tagged else "unknown"
+    pix = "yuvj420p" if rng == "pc" else "yuv420p"
+    vf = (f"format=gbrp,scale=out_color_matrix={'bt601' if matrix != 'bt709' else 'bt709'}:out_range={rng},format={pix},"
+          f"setparams=colorspace={name}:range={rng}")
+    ff("-f", "lavfi", "-i", f"color=c=0x{bytes(RED).hex()}:s=180x320:r=30:d=1", "-vf", vf, "-c:v", "libx264", "-crf", "1",
+       "-colorspace", name, "-color_range", rng, str(path))
+    return path
+
+
+def colour_at(path: Path, x: int, y: int) -> np.ndarray:
+    """The first frame's pixel as a player that reads the file's colour tags shows it."""
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-frames:v", "1", "-vf", "format=rgb24",
+                          "-f", "rawvideo", "-"], check=True, capture_output=True).stdout
+    return np.frombuffer(raw, np.uint8).reshape(320, 180, 3)[y, x].astype(int)
+
+
+@pytest.mark.parametrize("overlaid", [False, True], ids=["plain", "with an image"])
+@pytest.mark.parametrize("matrix, rng, tagged", [
+    ("bt709", "tv", True), ("bt709", "pc", True), ("smpte170m", "tv", True), ("smpte170m", "pc", True),
+    ("bt470bg", "tv", True), ("bt709", "tv", False), ("bt709", "pc", False),
+], ids=["709", "709 full", "601", "601 full", "601 pal", "untagged", "untagged full"])
+def test_colours_survive_the_render(tmp_path, matrix, rng, tagged, overlaid):
+    source = patch(tmp_path / "red.mp4", matrix, rng, tagged)
+    image = tmp_path / "green.png"
+    Image.new("RGBA", (60, 60), (20, 200, 40, 255)).save(image)
+    tracks = [render.Track(0, 0, ((0, 30, image),))] if overlaid else []
+    picture = render_picture([Shot(source, 0, 30)], SMALL, "crop", tmp_path / "cache", say=lambda s: None, tracks=tracks)
+    # as the preview shows it; an untagged HD picture is taken for bt709, which is how this one was made
+    expected = colour_at(source, 120, 200) if tagged else RED
+    assert np.abs(colour_at(picture, 120, 200) - expected).max() <= 4
+    if overlaid:
+        assert np.abs(colour_at(picture, 30, 30) - (20, 200, 40)).max() <= 4
+
+
+def test_an_hdr_clip_still_renders(tmp_path):
+    source = tmp_path / "hlg.mp4"
+    ff("-f", "lavfi", "-i", "testsrc2=s=180x320:r=30:d=1", "-vf",
+       "scale=out_color_matrix=bt2020:out_range=tv,format=yuv420p10le,"
+       "setparams=colorspace=bt2020nc:color_primaries=bt2020:color_trc=arib-std-b67",
+       "-c:v", "libx264", "-colorspace", "bt2020nc", "-color_primaries", "bt2020", "-color_trc", "arib-std-b67", str(source))
+    picture = render_picture([Shot(source, 0, 30)], SMALL, "crop", tmp_path / "cache", say=lambda s: None)
+    assert len(frame_times(picture)) == 30

@@ -25,21 +25,33 @@ export class TranscriptFiles {
     this.files = files
   }
 
-  async read(clips: string[]): Promise<Record<string, Transcript>> {
+  /**
+   * The transcripts of these clips that can be read. `unreadable` is told of each file that is there but can't be
+   * read or is no transcript; one that can't be read just now is given as it was last read.
+   */
+  async read(clips: string[], unreadable?: (clip: string) => void): Promise<Record<string, Transcript>> {
     const found: [string, Transcript][] = []
     for (const clip of clips) {
       const name = clipName(clip)
       if (name === null) continue
-      const file = await this.files.open(pathOf(name))
-      if (!file) continue
-      let entry = this.known.get(name)
-      if (entry?.modified !== file.modified) {
-        const parsed = parseTranscript(await file.text())
-        // Where the file is says which clip it is for, so a write goes back to the same file.
-        entry = { modified: file.modified, transcript: parsed && { ...parsed, clip: name } }
-        this.known.set(name, entry)
+      try {
+        const file = await this.files.open(pathOf(name))
+        if (!file) continue
+        let entry = this.known.get(name)
+        if (entry?.modified !== file.modified) {
+          const parsed = parseTranscript(await file.text())
+          // Where the file is says which clip it is for, so a write goes back to the same file.
+          entry = { modified: file.modified, transcript: parsed && { ...parsed, clip: name } }
+          this.known.set(name, entry)
+        }
+        if (entry.transcript) found.push([name, entry.transcript])
+        else unreadable?.(name)
+      } catch (error) {
+        console.error(error)
+        unreadable?.(name)
+        const before = this.known.get(name)?.transcript
+        if (before) found.push([name, before])
       }
-      if (entry.transcript) found.push([name, entry.transcript])
     }
     return Object.fromEntries(found)
   }

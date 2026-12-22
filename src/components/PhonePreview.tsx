@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react'
 import { MIN_CUT_SECONDS } from '../core/types'
 import { newId } from '../core/id'
+import { lookup } from '../core/lookup'
 import { formatTime } from '../core/time'
 import { useClipUrl } from '../hooks/useClipUrl'
 import type { CutPlayerApi } from '../hooks/useCutPlayer'
@@ -38,7 +39,7 @@ function SourceClip({ clip }: { clip: string }) {
             playsInline
             onLoadedMetadata={(event) => {
               const length = event.currentTarget.duration
-              if (state.durations[clip] === undefined && Number.isFinite(length)) dispatch({ type: 'durationFound', file: clip, duration: length })
+              if (lookup(state.durations, clip) === undefined && Number.isFinite(length)) dispatch({ type: 'durationFound', file: clip, duration: length })
             }}
             onError={() => dispatch({ type: 'previewFailed', file: clip })}
           />

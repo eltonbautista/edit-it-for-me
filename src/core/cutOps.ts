@@ -1,4 +1,5 @@
 import { newId } from './id'
+import { lookup } from './lookup'
 import { MIN_CUT_SECONDS } from './types'
 import type { Cut } from './types'
 
@@ -19,7 +20,7 @@ export function cutLength(cut: Cut, clipDuration: number): number {
 /** Sum of all cut lengths; a cut whose file is not in `durations` counts 0. */
 export function totalLength(cuts: Cut[], durations: Record<string, number>): number {
   return cuts.reduce((sum, cut) => {
-    const duration = durations[cut.file]
+    const duration = lookup(durations, cut.file)
     return duration === undefined ? sum : sum + Math.max(0, cutLength(cut, duration))
   }, 0)
 }
@@ -87,7 +88,7 @@ export function validateCuts(cuts: Cut[], durations: Record<string, number>, max
   let running = 0
   let capReported = false
   for (const cut of cuts) {
-    const duration = durations[cut.file]
+    const duration = lookup(durations, cut.file)
     const missing = clips ? !clips.includes(cut.file) : duration === undefined
     if (missing) warnings.push({ cutId: cut.id, kind: 'unknown-clip' })
     if (duration !== undefined && !missing) {

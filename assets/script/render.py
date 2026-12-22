@@ -24,9 +24,11 @@ from PIL import Image
 import reel_maker
 
 CACHE = ".reel-cache"   # in the project folder; safe to delete
-VERSION = 3   # raise when the way a shot is encoded changes, so cached shots are made again
+VERSION = 4   # raise when the way a shot is encoded changes, so cached shots are made again
 HDR_FILTERS = ["zscale=t=linear:npl=100", "format=gbrpf32le", "zscale=p=bt709", "tonemap=hable:desat=0",
                "zscale=t=bt709:m=bt709:r=tv", "format=yuv420p"]   # as in reel_maker.build_filters
+# the reel is bt709: a picture that says it uses one of these other colour matrices has its samples converted
+OTHER_MATRICES = {"smpte170m", "bt470bg", "smpte240m", "fcc", "bt2020nc", "bt2020c"}
 
 
 @dataclass(frozen=True)
@@ -163,11 +165,13 @@ def seek_frame(keys: Optional[Sequence[float]], frame: int, fps: int) -> int:
     return int(keys[before - 2] * fps) if before >= 2 else 0
 
 
-def _filters(shot: Shot, fmt: Format, fit: str, crop: str, tonemap: bool, skip: int) -> str:
+def _filters(shot: Shot, fmt: Format, fit: str, crop: str, tonemap: bool, convert: bool, skip: int) -> str:
     chain = [f"fps={fmt.fps}:start_time=0", "tpad=stop_mode=clone:stop=-1",   # hold the last frame for as long as the shot needs
              f"trim=start_frame={skip}:end_frame={skip + shot.frames}", "setpts=PTS-STARTPTS"]
     if tonemap:
-        chain += HDR_FILTERS
+        chain += HDR_FILTERS   # comes out as bt709
+    elif convert:
+        chain.append("scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int")
     if crop:
         chain.append(f"crop={crop}")
     w, h = fmt.width, fmt.height
@@ -272,7 +276,8 @@ def _encode(shot: Shot, fps: int, seek_at: int, last: float, filters: str, track
     # a shot that starts after the picture ends seeks to just before the last frame, which is then held
     seek = max(0.0, min(seek_at / fps, last - 0.001))
     inputs: List[str] = []
-    # an untagged picture would have the images converted with the wrong colour matrix: the reel is written as bt709
+    # an untagged picture would have the images converted with the wrong colour matrix: the reel is written as bt709,
+    # so it is called that here (one with another matrix has been converted by now)
     options, retime = from_zero(shot.src, seek)
     graph = f"[0:v:0]{retime}{filters},setparams=colorspace=bt709[v0]"
     temporary: List[Path] = []
@@ -311,7 +316,10 @@ def render_picture(shots: Sequence[Shot], fmt: Format, fit: str, cache: Path,
     """
     cache.mkdir(parents=True, exist_ok=True)
     can_tonemap = reel_maker.has_filter("zscale")
-    hdr = {src for src in {shot.src for shot in shots} if reel_maker.probe(src).is_hdr}
+    sources = {shot.src for shot in shots}
+    hdr = {src for src in sources if reel_maker.probe(src).is_hdr}
+    other = {src for src in sources
+             if any(s.get("color_space") in OTHER_MATRICES for s in _probe(src, "stream=color_space")["streams"])}
     if hdr and not can_tonemap:
         say("warning: HDR clips found but this ffmpeg has no zscale filter; "
             "colours may look washed out. Install a full ffmpeg build to fix.")
@@ -330,7 +338,7 @@ def render_picture(shots: Sequence[Shot], fmt: Format, fit: str, cache: Path,
         files.append(path)
         if not path.exists():
             seek_at = seek_frame(keyframes(shot.src), shot.start, fmt.fps)
-            filters = _filters(shot, fmt, fit, crop, tonemap, shot.start - seek_at)
+            filters = _filters(shot, fmt, fit, crop, tonemap, shot.src in other, shot.start - seek_at)
             missing[path] = (shot, seek_at, filters, over)
 
     ends = {src: _last_frame_time(src) for src in {job[0].src for job in missing.values()}}

@@ -395,10 +395,12 @@ describe('undo and redo', () => {
       expect(files(state)).toEqual(['a.mp4', 'b.mp4'])
     })
 
-    it('undo before choosing changes my list but leaves the choice to make', () => {
-      const state = run(conflicted(), { type: 'undo' })
-      expect(files(state)).toEqual(['a.mp4', 'b.mp4'])
-      expect(state.conflict?.diskText).toBe('z.mp4 5 6\n')
+    it('neither undoes nor redoes before the choice is made', () => {
+      const undone = run(loaded(two), removeFirst, removeFirst, { type: 'undo' })
+      const state = run(undone, { type: 'externalCuts', text: 'z.mp4 5 6\n', modified: 200 })
+      expect(state.conflict).not.toBeNull()
+      expect(run(state, { type: 'undo' })).toBe(state)
+      expect(run(state, { type: 'redo' })).toBe(state)
     })
   })
 })
@@ -426,4 +428,13 @@ describe('transcripts', () => {
     expect(run(edited, { type: 'saved', doc: edited.doc, modified: 5 }).saveError?.what).toBe('transcript')
     expect(run(failed, { type: 'setTranscript', transcript: transcript('again') }).saveError).toBeNull()
   })
+})
+
+it('keeps transcripts of clips named like object keys as ordinary entries', () => {
+  const transcript: Transcript = { version: 1, clip: '__proto__', size: 1, language: null, words: [], peaks: [] }
+  const added = projectReducer(loaded(two), { type: 'refreshed', transcripts: { ['__proto__']: transcript } })
+  expect(Object.keys(added.transcripts)).toEqual(['__proto__'])
+  expect(Object.getPrototypeOf(added.transcripts)).toBe(Object.prototype)
+  const gone = projectReducer(added, { type: 'refreshed', transcripts: { ['__proto__']: null } })
+  expect(Object.keys(gone.transcripts)).toEqual([])
 })

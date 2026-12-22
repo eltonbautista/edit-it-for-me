@@ -155,3 +155,10 @@ describe('keeping the file as Claude wrote it', () => {
     expect(serializeCuts({ ...doc, cuts: [doc.cuts[1], doc.cuts[0]] })).toBe('# B\nb.mov 3 4\n# A\na.mov 1 2\n')
   })
 })
+
+it('writes a time finer than hundredths in full, so changing one edge of a line leaves the other where it was', () => {
+  const { doc } = parseCuts('a.mp4 8.502 9.191\n')
+  const written = serializeCuts({ ...doc, cuts: [{ ...doc.cuts[0], end: 12 }] })
+  expect(written).toBe('a.mp4 0:08.502 0:12.00\n')
+  expect(parseCuts(written).doc.cuts[0].start).toBe(8.502)
+})
