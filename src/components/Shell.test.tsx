@@ -56,3 +56,52 @@ describe('Shell player', () => {
     expect(screen.getByText('there')).toHaveAttribute('aria-current', 'true')
   })
 })
+
+describe('Shell: a title that is being written', () => {
+  const words = ['one', 'two'].map((text, i) => ({ start: i, end: i + 0.8, text, speaker: null }))
+  const state = { ...loadedState('a.mp4 0 5\n', { clips: ['a.mp4'] }), transcripts: { 'a.mp4': { ...transcript, words } } }
+  const field = () => screen.getByRole('textbox', { name: 'Title' })
+  /** Whether closing the tab now would ask first. */
+  const asks = () => {
+    const event = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+  async function typing() {
+    const user = userEvent.setup()
+    const view = renderWithProject(<Shell />, state)
+    await user.pointer([{ keys: '[MouseLeft>]', target: screen.getByText('one') }, { target: screen.getByText('two') }, { keys: '[/MouseLeft]' }])
+    await user.click(screen.getByRole('button', { name: 'Add title' }))
+    await user.type(field(), 'Maria')
+    return { user, ...view }
+  }
+
+  it('is still there after a look at the storyboard, unsaved, and closing the browser tab asks meanwhile', async () => {
+    const { user, dispatch } = await typing()
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Style' }), 'headline')
+    await user.click(tab('Storyboard'))
+    expect(asks()).toBe(true)
+    await user.click(tab('Script'))
+    expect(field()).toHaveValue('Maria')
+    expect(screen.getByRole('combobox', { name: 'Style' })).toHaveValue('headline')
+    expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'setLayers' }))
+  })
+
+  it('leaves the keyboard on the tabs when the script comes back', async () => {
+    const { user } = await typing()
+    await user.click(tab('Storyboard'))
+    await user.keyboard('{ArrowLeft}')
+    expect(field()).toHaveValue('Maria')
+    expect(tab('Script')).toHaveFocus()
+  })
+
+  it('stays gone once cancelled', async () => {
+    const { user, dispatch } = await typing()
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    await user.click(tab('Storyboard'))
+    expect(asks()).toBe(false)
+    await user.click(tab('Script'))
+    expect(screen.queryByRole('form')).toBeNull()
+    expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'setLayers' }))
+  })
+})

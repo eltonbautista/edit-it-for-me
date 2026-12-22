@@ -163,14 +163,15 @@ const MAX_LAYERS = 500
 const hasText = (v: unknown, longest: number) => typeof v === 'string' && v !== '' && [...v].length <= longest
 const isTime = (v: unknown): v is number => typeof v === 'number' && Math.abs(v) < 1e12
 
+/** A plain name that stays in the project folder. Half a surrogate pair is no name a file can have. */
+const inFolder = (v: unknown) => hasText(v, 500) && !/\0|\p{Surrogate}/u.test(v as string) && clipName(v as string) !== null
+
 /** What is wrong with a layer, or null. _problem in assets/script/layers.py refuses the same ones. */
 function layerProblem(layer: unknown): string | null {
   if (!isRecord(layer)) return 'it is not an object'
   const { id, file, start, end, kind } = layer
   if (!hasText(id, 100)) return '"id" must be some text'
-  if (!hasText(file, 500) || (file as string).includes('\0') || clipName(file as string) === null) {
-    return '"file" must name a clip in the project folder'
-  }
+  if (!inFolder(file)) return '"file" must name a clip in the project folder'
   if (!isTime(start) || !isTime(end) || start < 0 || end <= start) {
     return '"start" and "end" must be seconds in the clip, the end after the start'
   }

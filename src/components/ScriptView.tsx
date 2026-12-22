@@ -10,6 +10,7 @@ import {
 } from '../core/script'
 import type { ScriptWord, Transcripts } from '../core/script'
 import type { Cut, TitleLayer } from '../core/types'
+import type { KeptTitle, Titling } from '../hooks/useKeptTitle'
 import { useWordSelection, wordAt } from '../hooks/useWordSelection'
 import { useProject } from '../state/useProject'
 import { LayerEditor } from './LayerEditor'
@@ -86,6 +87,8 @@ interface ScriptViewProps {
   currentKey: string | null
   /** The footage last cut or copied. Held by the caller, so it outlives a visit to the storyboard. */
   clipboardRef: RefObject<Cut[]>
+  /** The open title box, kept by the caller for the same reason. */
+  keptTitle: KeptTitle
 }
 
 /** An open edit box: for a word, or for the speaker of a paragraph. */
@@ -117,12 +120,6 @@ function typedText({ naming, words, text }: Editing): string {
   return typed === (naming ? words[0].word.speaker : words[0].word.text) ? '' : typed
 }
 
-/** The title being written: a new one, or (by its id) one that is there. */
-interface Titling {
-  layer: TitleLayer
-  isNew: boolean
-}
-
 /** A few of the words a title sits on, to say which footage that is. */
 function quote(words: ScriptWord[]): string {
   const text = (some: ScriptWord[]) => some.map((w) => w.word.text).join(' ')
@@ -133,7 +130,7 @@ function quote(words: ScriptWord[]): string {
  * The edit as a document: deleting, moving and restoring words changes which footage plays. Correcting a word or
  * naming a speaker changes only the transcript.
  */
-export function ScriptView({ onSeek, currentKey, clipboardRef }: ScriptViewProps) {
+export function ScriptView({ onSeek, currentKey, clipboardRef, keptTitle }: ScriptViewProps) {
   const { state, dispatch } = useProject()
   const { doc, transcripts, readOnly, conflict, layers, durations, settings } = state
   const cuts = doc.cuts
@@ -170,12 +167,16 @@ export function ScriptView({ onSeek, currentKey, clipboardRef }: ScriptViewProps
   }, [titles, chips, cuts, durations, settings.fps])
 
   const layersBlocked = blocked || state.layersError !== null || state.layersConflict !== null
-  const [titling, setTitling] = useState<Titling | null>(null)
+  const [titling, setTitling] = useState<Titling | null>(() => {
+    const open = keptTitle.read()
+    return open && { ...open, resumed: true }
+  })
+  useEffect(() => keptTitle.keep(titling), [titling, keptTitle])
   /** What had the focus when the title box opened, to give it back. */
   const opener = useRef<HTMLElement | null>(null)
-  const openTitle = (next: Titling) => {
+  const openTitle = (layer: TitleLayer, isNew: boolean) => {
     opener.current = document.activeElement as HTMLElement | null
-    setTitling(next)
+    setTitling({ layer, draft: layer, isNew })
   }
   const closeTitle = () => {
     setTitling(null)
@@ -190,11 +191,11 @@ export function ScriptView({ onSeek, currentKey, clipboardRef }: ScriptViewProps
   const addTitle = () => {
     if (!moment) return
     const { file, start, end } = moment
-    openTitle({ layer: { id: newId(), file, start, end, kind: 'title', text: '', subtitle: null, style: 'lower-third' }, isNew: true })
+    openTitle({ id: newId(), file, start, end, kind: 'title', text: '', subtitle: null, style: 'lower-third' }, true)
   }
   const editTitle = (id: string) => {
     const layer = titles.find((each) => each.id === id)
-    if (layer) openTitle({ layer, isNew: false })
+    if (layer) openTitle(layer, false)
   }
   const removeTitle = (id: string) => dispatch({ type: 'setLayers', layers: layers.filter((layer) => layer.id !== id) })
   const saveTitle = (saved: TitleLayer) => {
@@ -360,8 +361,11 @@ export function ScriptView({ onSeek, currentKey, clipboardRef }: ScriptViewProps
         </ScriptSearch>
       )}
       {titling && (
-        <LayerEditor key={titling.layer.id} layer={titling.layer} isNew={titling.isNew} on={onWords(titling)} blocked={layersBlocked}
-          onSave={saveTitle} onClose={closeTitle}
+        <LayerEditor key={titling.layer.id} layer={titling.layer} draft={titling.draft} isNew={titling.isNew} on={onWords(titling)}
+          blocked={layersBlocked} autoFocus={!titling.resumed} onSave={saveTitle} onClose={closeTitle}
+          onDraft={(draft) => {
+            keptTitle.keep({ ...titling, draft })
+          }}
           onRemove={() => {
             removeTitle(titling.layer.id)
             closeTitle()

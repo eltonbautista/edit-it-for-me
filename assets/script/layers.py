@@ -51,15 +51,21 @@ def _text(value: object, longest: int) -> bool:
     return isinstance(value, str) and 0 < len(value) <= longest
 
 
+def _in_folder(name: object) -> bool:
+    """A plain name that stays in the project folder. Half a surrogate pair is no name a file can have."""
+    if not _text(name, 500) or "\0" in name or any("\ud800" <= ch <= "\udfff" for ch in name):
+        return False
+    plain = posixpath.normpath(name)
+    return not (plain in (".", "..") or plain.startswith(("/", "../")))
+
+
 def _problem(layer: object) -> Optional[str]:
     """What is wrong with a layer, or None. parseLayers in src/store/parse.ts refuses the same ones."""
     if not isinstance(layer, dict):
         return "it is not an object"
     if not _text(layer.get("id"), 100):
         return '"id" must be some text'
-    name = layer.get("file")
-    plain = posixpath.normpath(name) if _text(name, 500) and "\0" not in name else "."
-    if plain in (".", "..") or plain.startswith(("/", "../")):
+    if not _in_folder(layer.get("file")):
         return '"file" must name a clip in the project folder'
     start, end = layer.get("start"), layer.get("end")
     if not (settings.is_number(start) and settings.is_number(end) and 0 <= start < end):

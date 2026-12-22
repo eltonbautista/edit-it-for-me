@@ -40,6 +40,7 @@
     { "why": "an end before the start", "layer": { "id": "1", "file": "a.mp4", "start": 2, "end": 1, "kind": "broll" } },
     { "why": "a time that is text", "layer": { "id": "1", "file": "a.mp4", "start": "0", "end": 1, "kind": "broll" } },
     { "why": "a time too big to work with", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1e13, "kind": "broll" } },
+    { "why": "a name with half a character in it", "layer": { "id": "1", "file": "a\ud800.mp4", "start": 0, "end": 1, "kind": "broll" } },
     { "why": "no kind", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1 } },
     { "why": "a title with no text", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "title", "text": "  ", "style": "headline" } },
     { "why": "text that is too long", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "title", "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "style": "headline" } },

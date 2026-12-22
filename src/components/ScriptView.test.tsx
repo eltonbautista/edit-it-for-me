@@ -2,6 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useEffect, useReducer, useRef } from 'react'
 import type { Cut, TitleLayer, Transcript, Word } from '../core/types'
+import { useKeptTitle } from '../hooks/useKeptTitle'
 import { projectReducer } from '../state/projectReducer'
 import type { ProjectAction, ProjectState } from '../state/projectReducer'
 import { ProjectContext } from '../state/useProject'
@@ -28,6 +29,7 @@ const sent: ProjectAction[] = []
 function Harness({ initial, currentKey }: { initial: ProjectState; currentKey: string | null }) {
   const [current, send] = useReducer(projectReducer, initial)
   const clipboardRef = useRef<Cut[]>([])
+  const keptTitle = useKeptTitle()
   useEffect(() => {
     state = current // after each commit, so tests always read the latest state
     dispatch = (action) => act(() => send(action))
@@ -39,7 +41,7 @@ function Harness({ initial, currentKey }: { initial: ProjectState; currentKey: s
   const api = { state: current, dispatch: record, store: null, openFolder: async () => {}, reopenRecent: async () => {} }
   return (
     <ProjectContext.Provider value={api}>
-      <ScriptView onSeek={onSeek} currentKey={currentKey} clipboardRef={clipboardRef} />
+      <ScriptView onSeek={onSeek} currentKey={currentKey} clipboardRef={clipboardRef} keptTitle={keptTitle} />
     </ProjectContext.Provider>
   )
 }

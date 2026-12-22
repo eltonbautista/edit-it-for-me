@@ -7,6 +7,7 @@ import type { Cut } from '../core/types'
 import { useCutPlayer } from '../hooks/useCutPlayer'
 import type { CutPlayerApi } from '../hooks/useCutPlayer'
 import { useEditWords } from '../hooks/useEditWords'
+import { useKeptTitle } from '../hooks/useKeptTitle'
 import { useProject } from '../state/useProject'
 import { CleanupPanel } from './CleanupPanel'
 import { CommandBox } from './CommandBox'
@@ -61,6 +62,7 @@ function Project() {
   }
   const notSaved = state.saveError?.what === 'cuts' || state.layersSaveError !== null || state.conflict !== null || state.layersConflict !== null
   const clipboardRef = useRef<Cut[]>([])
+  const keptTitle = useKeptTitle()
   const [chosen, setChosen] = useState<Tab | null>(null)
   // Until the person picks one: the script as soon as there is something to read in it.
   const tab = chosen ?? (Object.keys(state.transcripts).length > 0 ? 'Script' : 'Storyboard')
@@ -96,7 +98,7 @@ function Project() {
         </div>
         {/* Working in a view keeps it: a transcript arriving must not swap it away mid-edit. */}
         <div id="tab-panel" role="tabpanel" aria-labelledby={`tab-${tab}`} onFocus={() => setChosen(tab)}>
-          {tab === 'Script' ? <PlayingScript onTick={player.onTick} onSeek={seekWord} clipboardRef={clipboardRef} /> : <ShotList />}
+          {tab === 'Script' ? <PlayingScript onTick={player.onTick} onSeek={seekWord} clipboardRef={clipboardRef} keptTitle={keptTitle} /> : <ShotList />}
         </div>
         <Timeline playing={player.playing} onTick={player.onTick} onSeek={seekTo} />
       </div>
