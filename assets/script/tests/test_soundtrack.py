@@ -12,6 +12,7 @@ SCRIPT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPT_DIR))
 
 import soundtrack  # noqa: E402
+import studiosound  # noqa: E402
 from render import Shot  # noqa: E402
 from soundtrack import RATE, assemble, clip_sound  # noqa: E402
 
@@ -143,3 +144,26 @@ def test_both_ends_fade_however_long_the_shot_is(tmp_path, monkeypatch, extra):
     middle = got[4800:4800 + frames * 1600]
     assert middle[0] == 0 and middle[-1] == 0 and (middle[240:-240] == 10000).all()
     assert len(got) == (frames + 6) * 1600
+
+
+def test_cleaned_sound_is_kept_beside_the_clips_own_and_made_once(tmp_path, monkeypatch):
+    source = tmp_path / "a.mp4"
+    ff("-f", "lavfi", "-i", "color=s=64x64:r=30:d=1", "-f", "lavfi", "-i", "sine=frequency=200:duration=1",
+       "-c:v", "libx264", "-pix_fmt", "yuv420p", str(source))
+    made = []
+
+    def clean(raw, output):
+        made.append(raw)
+        output.write_bytes(b"\1\0\1\0")
+
+    monkeypatch.setattr(studiosound, "clean", clean)
+    cache = tmp_path / "cache"
+
+    cleaned = clip_sound(source, cache, clean=True)
+    raw = clip_sound(source, cache)
+
+    assert cleaned == soundtrack.clean_file(source, cache) != raw and made == [raw]
+    assert raw.stat().st_size > RATE * 3 and cleaned.read_bytes() == b"\1\0\1\0"
+    assert clip_sound(source, cache, clean=True) == cleaned and len(made) == 1
+    monkeypatch.setattr(studiosound, "VERSION", studiosound.VERSION + 1)
+    assert clip_sound(source, cache, clean=True) != cleaned and len(made) == 2

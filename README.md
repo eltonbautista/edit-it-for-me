@@ -52,7 +52,7 @@ What you need first:
 - Node.js 20.19+ or 22.12+ (what Vite requires)
 - A **Chromium-based browser** (Chrome, Edge, Brave, Arc). The app uses the File System Access API to read and write your folder; Firefox and Safari don't support it.
 - Python 3.9+ (as `python3`) and `ffmpeg` (with `ffprobe`) on your PATH, for the scripts
-- The `.venv` made by the commands below (numpy, OpenCV, Pillow, faster-whisper, sherpa-onnx, yt-dlp). Whisper downloads its model the first time captions or transcripts are used, and keeps it. So do the two models that tell speakers apart (see [Speakers](#speakers)).
+- The `.venv` made by the commands below (numpy, OpenCV, Pillow, faster-whisper, sherpa-onnx, yt-dlp). Whisper downloads its model the first time captions or transcripts are used, and keeps it. So do the two models that tell speakers apart (see [Speakers](#speakers)) and, if you turn it on, the one for [Studio Sound](#studio-sound).
 - macOS for narration (`say`); everything else is portable
 
 ```bash
@@ -143,6 +143,7 @@ If a link can't be downloaded (Instagram and TikTok sometimes refuse, or ask for
 | **Subtitle files** | `exports/reel.srt`, `reel.vtt` and `reel.txt` are written with every render, captions on or off. | automatic |
 | **Narration** | Speaks one line per cut from `narration.txt` with a computer voice (macOS `say`). | `narration.txt` and **Narration voice** |
 | **Recordings** | Uses your own recording for a cut (`@scene2.m4a` in `narration.txt`), or one recording over the whole reel. | **Voiceover file** |
+| **Studio Sound** | Takes the noise off the voices in your clips and evens them out. See [Studio Sound](#studio-sound). | **Studio Sound** |
 | **The mix** | Blends the clips' sound, the song (fades in and out, optional lowering under speech) and the voice, levelled so each can be heard. The picture lands exactly where planned, so everything stays in time. | The audio options |
 
 ### In detail
@@ -173,6 +174,17 @@ When `reel.py` transcribes a clip, it also works out who is talking and names th
 - **It only applies to new transcripts.** An existing one is never rewritten, as it may hold your corrections. To run it again, delete that file in `transcripts/` (your corrections to it go too).
 - **Each clip is listened to on its own**, so `Speaker 1` in one clip need not be `Speaker 1` in another. That is why a new name applies to this clip only. **Rename in every clip** renames that name in all of them (check they are the same person first), and **Only this paragraph** changes just that one.
 - If it can't be done (no internet the first time, say), the transcript is made without names, the terminal says why, and the render carries on.
+
+### Studio Sound
+
+Turn on **Studio Sound** for noisy recordings. In the render, a speech model on your computer takes the noise out of your clips' sound, keeps a little (5%) of the original so the room doesn't go dead, cuts the low rumble and evens out the voice. You hear it after rendering: the preview plays the original sound, and transcripts, speaker names, pause removal and suggested cuts still use it too. Music, narration and your voiceover file are not touched, and no picture is encoded again.
+
+- **What is downloaded:** one model (DPDFNet 48 kHz) from the [sherpa-onnx releases](https://github.com/k2-fsa/sherpa-onnx/releases) on GitHub, about 11 MB, the first time it is needed. No account, nothing is sent about you or your videos, and it is checked against a fixed checksum. It is kept in `~/.cache/edit-it-for-me/`.
+- **How long it takes:** about 6 seconds for each minute of footage on an Apple Silicon laptop, using one processor core and about 300 MB of memory. Each clip is cleaned whole, once; the result is kept in `.reel-cache/` (about 690 MB per hour of footage, beside the same again for the original sound).
+- **It is made for speech.** Anything else in a clip's own sound (music, birds, a crowd) is treated as noise and may be removed, so leave it off for those.
+- **The two sides are mixed into one**, so a stereo recording comes out the same in both ears. A microphone on one side only comes out quieter.
+- **It is quieter until evened out.** Keep **Even out loudness** on, or the cleaned voice sits lower than the original.
+- If it can't be done (no internet the first time, say), that clip keeps its own sound, the terminal says why, and the render carries on.
 
 ### Clean-up
 
@@ -270,6 +282,7 @@ Whatever the voice, it is levelled to sit above the music, and the music dips un
 | **Narration voice** | The macOS voice for `narration.txt`. Empty means the system voice. | `voice` (system) |
 | **Voiceover file** | A recording in the folder laid over the reel. Replaces `narration.txt`. | `voiceover` (none) |
 | **Voiceover starts at (s)** | Where in the reel the recording begins. Appears once a file is named. | `voiceoverStart` (0) |
+| **Studio Sound** | Cleans up the voices in your clips. Heard after rendering. See [Studio Sound](#studio-sound). | `studioSound` (off) |
 | **Even out loudness** | Levels the volume between clips. | `normalize` (on) |
 | **Length cap** | Stop at 30, 60 or 90 seconds. | `maxLength` (no cap) |
 
@@ -303,7 +316,7 @@ The app and `reel.py` work with these files:
 | `exports/reel.srt`, `reel.vtt`, `reel.txt` | `reel.py` | Subtitles and the transcript of the reel as it now plays |
 | `transcripts/<clip>.json` | `reel.py`, once per clip | Each word, when it is said and who says it, for the script and the waveform. A clip in `sub/` has its file in `transcripts/sub/`. Your corrections are kept; it is only made again if the clip's size changes, or if it has no words and you then set another language. |
 | `status.json` | `reel.py` | What the render is doing now, or why it failed; shown in the app |
-| `.reel-cache/` | `reel.py` | Encoded shots, decoded sound and face positions, so a re-render only does what changed. Safe to delete. |
+| `.reel-cache/` | `reel.py` | Encoded shots, decoded and cleaned sound and face positions, so a re-render only does what changed. Safe to delete. |
 | `.analysis-cache.json`, `.summary-cache.json` | the scripts | Hidden caches so a second run is fast |
 
 ### `cuts.txt` format
@@ -341,6 +354,7 @@ And there it flies.
 | The Reference box shows an error for a link | The site refused the download. Save the video into the folder and type its file name instead. |
 | The narration is rushed | The line is too long for its cut. Shorten it, or make the cut longer. |
 | The script has no speaker names | Only one voice was heard, **Speakers** is **Off**, or the terminal says why it failed. To try again, delete the clip's file in `transcripts/`. |
+| **Studio Sound** made no difference | The preview always plays the original: listen on the **Render** tab. If the terminal says it was not used for a clip, it says why. |
 | Captions are missing | The clip had no believable speech, so none were added on purpose. |
 | The app says it is read-only | A line in `cuts.txt` can't be parsed. Fix it (the banner names the line), and the app picks it up. |
 
@@ -367,7 +381,7 @@ src/store       ProjectStore interface, in-memory and File System Access stores,
 src/state       reducer and provider: sync, debounced saves, conflicts
 src/components  the Storyboard UI
 assets/script   reel.py (the one command), render.py and soundtrack.py (frame-exact picture and sound),
-                reel_maker.py (the standalone tool, unmodified), suggest.py, junk.py, beats.py, reframe.py, transcribe.py, speakers.py, models.py, captions.py, exports.py, audiomix.py, narrate.py, style.py, summarize.py, settings.py
+                reel_maker.py (the standalone tool, unmodified), suggest.py, junk.py, beats.py, reframe.py, transcribe.py, speakers.py, studiosound.py, models.py, captions.py, exports.py, audiomix.py, narrate.py, style.py, summarize.py, settings.py
 docs/superpowers/  design spec and implementation plan
 ```
 

@@ -37,6 +37,7 @@ const VALIDATORS: Record<keyof ReelSettings, (value: unknown) => boolean> = {
   musicVolume: isNumber,
   duck: isBoolean,
   normalize: isBoolean,
+  studioSound: isBoolean,
   maxLength: (v) => v === null || isNumber(v),
   captions: isBoolean,
   captionStyle: (v) => v === 'outline' || v === 'box' || v === 'highlight',

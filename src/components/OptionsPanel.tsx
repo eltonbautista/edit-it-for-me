@@ -205,6 +205,12 @@ export function OptionsPanel() {
       )}
 
       <label className="opt">
+        <span>Studio Sound</span>
+        <input type="checkbox" aria-describedby="studio-hint" checked={settings.studioSound} onChange={(e) => update({ studioSound: e.target.checked })} />
+      </label>
+      <p className="opt__hint" id="studio-hint">Cleans up voices. You hear it after rendering, not in the preview.</p>
+
+      <label className="opt">
         <span>Even out loudness</span>
         <input type="checkbox" checked={settings.normalize} onChange={(e) => update({ normalize: e.target.checked })} />
       </label>

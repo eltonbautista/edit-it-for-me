@@ -14,6 +14,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 
 import reel  # noqa: E402
 import speakers  # noqa: E402
+import studiosound  # noqa: E402
 import transcribe  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
@@ -474,6 +475,81 @@ def test_face_positions_are_kept_while_face_following_is_off(project):
     reel.run(project, {"beatSync": False}, say=lambda _: None)
     reel.run(project, {"beatSync": False, "reframe": False}, say=lambda _: None)
     assert len(list((project / ".reel-cache").glob("faces-*.json"))) == 2
+
+
+# ---------------------------------------------------------------- studio sound
+
+def quietened(raw, output):
+    """A stand-in for the cleaning that can be heard to have happened: it turns the clip down by 40 dB."""
+    (np.fromfile(raw, np.int16) // 100).tofile(output)
+
+
+@pytest.fixture
+def plain(project) -> Path:
+    """The project without music or evening out, so the reel's loudness is that of the clips' own sound."""
+    (project / "reel.settings.json").write_text(json.dumps({"normalize": False}))
+    return project
+
+
+def test_studio_sound_is_off_unless_asked_for(project, monkeypatch):
+    monkeypatch.setattr(studiosound, "clean", lambda raw, output: pytest.fail("cleaned"))
+    reel.run(project, {"beatSync": False}, say=lambda _: None)
+
+
+def test_studio_sound_cleans_each_clip_once_without_encoding_any_picture_again(plain, monkeypatch):
+    project = plain
+    monkeypatch.setattr(studiosound, "clean", quietened)
+    reel.run(project, {"beatSync": False}, say=lambda _: None)
+    cache = project / ".reel-cache"
+    before = {p.name: p.stat().st_mtime_ns for p in cache.glob("shot-*")}
+    loud = level(project / "reel.mp4", 0, 3)
+    log, say = messages()
+
+    reel.run(project, {"beatSync": False, "studioSound": True}, say=say)
+
+    assert level(project / "reel.mp4", 0, 3) < loud - 30
+    assert {p.name: p.stat().st_mtime_ns for p in cache.glob("shot-*")} == before
+    assert [m for m in log if m.startswith("Cleaning")] == ["Cleaning the sound of a.mp4 (1 of 2)",
+                                                            "Cleaning the sound of b.mp4 (2 of 2)"]
+    assert len(list(cache.glob("sound-*"))) == 4   # the clips' own sound is still needed, and kept
+
+    monkeypatch.setattr(studiosound, "clean", lambda raw, output: pytest.fail("cleaned again"))
+    log.clear()
+    reel.run(project, {"beatSync": False, "studioSound": True}, say=say)
+    assert not any(m.startswith("Cleaning") for m in log)
+    reel.run(project, {"beatSync": False}, say=say)
+    assert level(project / "reel.mp4", 0, 3) == pytest.approx(loud, abs=0.5)
+    assert len(list(cache.glob("sound-*"))) == 4   # switching it back on costs nothing
+
+    (project / "cuts.txt").write_text("a.mp4 0 3.3\n")
+    reel.run(project, {"beatSync": False, "studioSound": True}, say=say)
+    assert len(list(cache.glob("sound-*"))) == 2
+
+
+def test_a_clip_that_cannot_be_cleaned_keeps_its_own_sound_and_says_so(plain, monkeypatch):
+    project = plain
+    def clean(raw, output):
+        raise RuntimeError("noise\nit broke")
+
+    reel.run(project, {"beatSync": False}, say=lambda _: None)
+    loud = level(project / "reel.mp4", 0, 3)
+    monkeypatch.setattr(studiosound, "clean", clean)
+    log, say = messages()
+
+    reel.run(project, {"beatSync": False, "studioSound": True}, say=say)
+
+    assert level(project / "reel.mp4", 0, 3) == pytest.approx(loud, abs=0.5)
+    assert "Note: Studio Sound is not used for a.mp4: it broke" in log
+    assert log[-1].endswith("Studio Sound was not used for a.mp4, b.mp4: the terminal says why")
+
+
+def test_a_clip_with_no_sound_is_not_cleaned(tmp_path, monkeypatch):
+    ff("-f", "lavfi", "-i", "color=s=64x64:r=30:d=4", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(tmp_path / "mute.mp4"))
+    (tmp_path / "cuts.txt").write_text("mute.mp4 0 4\n")
+    monkeypatch.setattr(studiosound, "clean", lambda raw, output: pytest.fail("cleaned"))
+    log, say = messages()
+    reel.run(tmp_path, {"studioSound": True}, say=say)
+    assert not any("Studio" in m or m.startswith("Cleaning") for m in log)
 
 
 def test_a_clip_that_cannot_be_rendered_says_why(project, monkeypatch):

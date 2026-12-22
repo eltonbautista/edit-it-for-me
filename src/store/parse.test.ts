@@ -134,3 +134,14 @@ describe('parseSettings: caption look', () => {
     (text) => expect(() => parseSettings(text)).toThrow(/invalid value/),
   )
 })
+
+describe('parseSettings: Studio Sound', () => {
+  it('is off unless the file says otherwise', () => {
+    expect(parseSettings('{}').studioSound).toBe(false)
+    expect(parseSettings('{"studioSound":true}').studioSound).toBe(true)
+  })
+
+  it('refuses anything but true or false', () => {
+    expect(() => parseSettings('{"studioSound":"yes"}')).toThrow('"studioSound"')
+  })
+})

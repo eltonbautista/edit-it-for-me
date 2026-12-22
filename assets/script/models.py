@@ -24,6 +24,8 @@ MODELS: Dict[str, Tuple[str, Optional[str], str]] = {
                      "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079"),
     "embedding": ("speaker-recongition-models/wespeaker_en_voxceleb_CAM++.onnx",   # the misspelling is theirs
                   None, "00eddc01af58afef93d870df1138e41711619b4b7c1c505b48106ee003daa833"),
+    "denoiser": ("speech-enhancement-models/dpdfnet2_48khz_hr.onnx",
+                 None, "0b399f8a58dc4d70d8cd97541f5c39869406145193b957d00a03b66070944928"),
 }
 
 

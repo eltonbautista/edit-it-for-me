@@ -1,7 +1,8 @@
 """
 soundtrack.py - the clips' own sound for a reel, exact to the sample.
 
-Each clip is decoded once to raw samples and kept in the cache folder. The reel's sound is then those samples cut
+Each clip is decoded once to raw samples and kept in the cache folder, and with Studio Sound on a cleaned copy of
+them beside it (studiosound.py). The reel's sound is then one or the other cut
 to the same shots as the picture (render.py), so the two cannot drift, with a very short fade at every jump so
 that a cut never clicks.
 """
@@ -12,6 +13,7 @@ from typing import Mapping, Sequence
 import numpy as np
 
 import reel_maker
+import studiosound
 from render import Shot, cache_name, follows, from_zero, replacing
 
 RATE = 48000
@@ -20,8 +22,21 @@ FADE = RATE * 5 // 1000   # samples in 5 ms
 CHUNK = RATE * 10         # samples written at a time, so a long shot is never all in memory
 
 
-def clip_sound(src: Path, cache: Path) -> Path:
-    """The clip's sound as raw s16le stereo 48 kHz, timed from the clip's start; empty when the clip has none."""
+def clean_file(src: Path, cache: Path) -> Path:
+    """Where the clip's cleaned sound is kept."""
+    return cache / f"{cache_name('sound-clean', src, VERSION, studiosound.VERSION)}.pcm"
+
+
+def clip_sound(src: Path, cache: Path, clean: bool = False) -> Path:
+    """
+    The clip's sound as raw s16le stereo 48 kHz, timed from the clip's start; empty when the clip has none. With
+    `clean`, its voices cleaned up: raises RuntimeError when that can't be done.
+    """
+    if clean:
+        cleaned = clean_file(src, cache)
+        if not cleaned.exists():
+            studiosound.clean(clip_sound(src, cache), cleaned)
+        return cleaned
     cache.mkdir(parents=True, exist_ok=True)
     pcm = cache / f"{cache_name('sound', src, VERSION)}.pcm"
     if pcm.exists():

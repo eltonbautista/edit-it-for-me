@@ -83,6 +83,15 @@ describe('OptionsPanel', () => {
     expect(dispatch).toHaveBeenLastCalledWith(changed({ music: 'song.mp3', normalize: false }))
   })
 
+  it('turns Studio Sound on, and says it is heard after rendering', async () => {
+    const { dispatch } = show()
+    const box = screen.getByRole('checkbox', { name: 'Studio Sound' })
+    expect(box).not.toBeChecked()
+    expect(box).toHaveAccessibleDescription('Cleans up voices. You hear it after rendering, not in the preview.')
+    await userEvent.click(box)
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ studioSound: true }))
+  })
+
   it('turns captions and face-following on and off', async () => {
     const { dispatch } = show()
     await userEvent.click(screen.getByRole('checkbox', { name: 'Burn in captions' }))

@@ -42,6 +42,8 @@ export interface ReelSettings {
   musicVolume: number
   duck: boolean
   normalize: boolean
+  /** Clean up voices in the render. */
+  studioSound: boolean
   maxLength: number | null
   /** Burn captions, drawn from the transcripts, into the video. */
   captions: boolean
@@ -91,6 +93,7 @@ export const DEFAULT_SETTINGS: ReelSettings = {
   musicVolume: 0.5,
   duck: true,
   normalize: true,
+  studioSound: false,
   maxLength: null,
   captions: false,
   captionStyle: 'outline',

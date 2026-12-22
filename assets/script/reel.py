@@ -13,7 +13,8 @@ It reads everything from the folder, so there is nothing to type:
 
 Steps: make a first cut if there is none (every clip whole, or suggested highlights) -> snap cuts to the music's
 beat -> take out pauses -> transcribe the clips and tell the speakers apart (transcribe.py and speakers.py, once
-each) -> follow faces in landscape clips -> draw captions from the transcripts -> render (render.py, soundtrack.py)
+each) -> follow faces in landscape clips -> draw captions from the transcripts -> render (render.py, soundtrack.py,
+and studiosound.py when Studio Sound is on)
 -> mix music and narration -> reel.mp4, and the words as subtitle files in exports/. Your cuts.txt is never changed by the beat snapping: the snapped
 timings are used for the render only.
 .reel-cache/ keeps what has been encoded and decoded, so the next render only does what changed.
@@ -31,7 +32,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
-from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence
+from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_DIR = SCRIPT_DIR.parent.parent
@@ -159,6 +160,30 @@ def _every_clip(folder: Path, clips: Sequence[Path], say: Callable[[str], None])
         sys.exit(f"No video clips found in {folder}")
     return "\n".join(["# Every clip, whole: take out what you don't want."]
                      + [f"{clip.name} 0 end" for clip in usable]) + "\n"
+
+
+def _sounds(folder: Path, sources: Sequence[Path], cache: Path, studio: bool,
+            say: Callable[[str], None]) -> Tuple[Dict[Path, Path], List[str]]:
+    """
+    Each clip's sound for the reel, cleaned up when `studio` is on, and the names of the clips that could not be
+    cleaned, which keep their own sound.
+    """
+    m = _imports()
+    soundtrack, clip_name = m["soundtrack"], m["transcribe"].clip_name
+    sounds = {src: soundtrack.clip_sound(src, cache) for src in sources}
+    voiced = [src for src in sources if studio and sounds[src].stat().st_size]
+    todo = [src for src in voiced if not soundtrack.clean_file(src, cache).exists()]
+    failed = []
+    for src in voiced:
+        name = clip_name(folder, src)
+        if src in todo:
+            say(f"Cleaning the sound of {name} ({todo.index(src) + 1} of {len(todo)})")
+        try:
+            sounds[src] = soundtrack.clip_sound(src, cache, clean=True)
+        except (RuntimeError, OSError) as err:
+            say(f"Note: Studio Sound is not used for {name}: {str(err).strip().splitlines()[-1]}")
+            failed.append(name)
+    return sounds, failed
 
 
 def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str], None],
@@ -324,10 +349,14 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
                                                fmt, cache)
             say(f"Rendering {len(segments)} cuts...")
             video = render.render_picture(shots, fmt, s["fit"], cache, crops, say, [track] if track else [])
-            sounds = {src: soundtrack.clip_sound(src, cache) for src in {shot.src for shot in shots}}
+            sources = list(dict.fromkeys(shot.src for shot in shots))
+            sounds, uncleaned = _sounds(folder, sources, cache, s["studioSound"], say)
             sound = work / "sound.wav"
             soundtrack.assemble(shots, fmt.fps, sounds, sound)
-            used = {*sounds.values(), *(reframe.faces_file(cache, src, size) for src, size in sizes.items())}
+            # the clips' own and cleaned sound are both kept, so switching Studio Sound costs nothing the second time
+            used = {*(soundtrack.clip_sound(src, cache) for src in sources),
+                    *(soundtrack.clean_file(src, cache) for src in sources),
+                    *(reframe.faces_file(cache, src, size) for src, size in sizes.items())}
             if track:
                 used |= {png for _, _, png in track.items}
             stale = {*cache.glob("sound-*"), *cache.glob("faces-*.json"), *cache.glob("caption-*")}
@@ -372,6 +401,8 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
         shutil.rmtree(work, ignore_errors=True)
 
     missed = f". No transcript for {', '.join(unheard)}: the terminal says why" if unheard else ""
+    if uncleaned:
+        missed += f". Studio Sound was not used for {', '.join(uncleaned)}: the terminal says why"
     say(f"Done: {output} ({audiomix.duration(output):.1f} s) in {time.time() - started:.0f} s{missed}")
     return output
 
