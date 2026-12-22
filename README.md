@@ -36,13 +36,14 @@ The app can't run programs. That is on purpose, so it stays safe and simple. Ins
 - **Titles and lower thirds** tied to the words they sit on. See [Titles](#titles).
 - **B-roll and pictures** over chosen words, while the voice carries on. See [B-roll](#b-roll).
 - **Several cameras** on one interview: the render lines them up by their sound and shows whoever is talking. See [Cameras](#cameras).
+- **Background** blurred, or replaced with a colour or a picture, behind the people in your clips. See [Background](#background).
 - **Timeline** under the script or storyboard: every cut with its sound, a playhead, zoom, and edges you drag to trim.
 - **Safe sync with Claude.** Edits are saved to `cuts.txt` shortly after you make them. If Claude rewrites the file while you have unsaved edits, you choose which version to keep, so nothing is overwritten silently. If a line can't be parsed, the app goes read-only and leaves the file alone.
 - **Your file stays yours.** Lines, comments, spacing and line endings you didn't touch are written back exactly as they were.
 - **Preview** of the edit as you change it, played straight from your clips without rendering (with captions, in the reel's shape), of the latest `reel.mp4`, or of any source clip.
 - **Clean-up** of filler words, repeats, long pauses and retakes: tick what to take out and remove it in one step. See [Clean-up](#clean-up).
 - **Summary notes** on the selected cut: what was said and where the picture changes inside it.
-- **Options and command.** Fit, remove pauses, music (with ducking, beat sync, your own cut times and where the song starts), captions, face-following, narration voice, your own voiceover, loudness, length cap. Options are saved to `reel.settings.json` and read by `reel.py`, so the command you copy has none in it.
+- **Options and command.** Fit, remove pauses, music (with ducking, beat sync, your own cut times and where the song starts), captions, face-following, narration voice, your own voiceover, the background, loudness, length cap. Options are saved to `reel.settings.json` and read by `reel.py`, so the command you copy has none in it.
 - **Reference box.** Paste a link to an edit you like (or name a saved video) and see its pace, beat, sound and look, then have your cuts follow its rhythm.
 - **Editing plan** box that saves `plan.txt` for Claude to read.
 - **Recent folders**, remembered between visits.
@@ -56,7 +57,7 @@ What you need first:
 - Node.js 20.19+ or 22.12+ (what Vite requires)
 - A **Chromium-based browser** (Chrome, Edge, Brave, Arc). The app uses the File System Access API to read and write your folder; Firefox and Safari don't support it.
 - Python 3.9+ (as `python3`) and `ffmpeg` (with `ffprobe`) on your PATH, for the scripts
-- The `.venv` made by the commands below (numpy, OpenCV, Pillow, faster-whisper, sherpa-onnx, yt-dlp). Whisper downloads its model the first time captions or transcripts are used, and keeps it. So do the two models that tell speakers apart (see [Speakers](#speakers)) and, if you turn it on, the one for [Studio Sound](#studio-sound).
+- The `.venv` made by the commands below (numpy, OpenCV, Pillow, faster-whisper, sherpa-onnx, yt-dlp). Whisper downloads its model the first time captions or transcripts are used, and keeps it. So do the two models that tell speakers apart (see [Speakers](#speakers)) and, if you turn them on, the ones for [Studio Sound](#studio-sound) and [Background](#background).
 - macOS for narration (`say`); everything else is portable
 
 ```bash
@@ -147,6 +148,7 @@ If a link can't be downloaded (Instagram and TikTok sometimes refuse, or ask for
 | **Titles** | A name and job at the bottom left (lower third) or a headline near the top, on screen while the words it sits on play. See [Titles](#titles). | **Add title** in the script |
 | **B-roll** | A video or picture from your folder over chosen words, full frame or in a corner, while the voice carries on. See [B-roll](#b-roll). | **Add B-roll** in the script |
 | **Cameras** | Lines up several recordings of one conversation by their sound and switches the picture between them. See [Cameras](#cameras). | **Cameras** panel, and **Change camera** in the script |
+| **Background** | Cuts the people out of your footage and blurs what is behind them, or puts a colour or a picture there. See [Background](#background). | **Background** |
 | **Subtitle files** | `exports/reel.srt`, `reel.vtt` and `reel.txt` are written with every render, captions on or off. | automatic |
 | **Narration** | Speaks one line per cut from `narration.txt` with a computer voice (macOS `say`). | `narration.txt` and **Narration voice** |
 | **Recordings** | Uses your own recording for a cut (`@scene2.m4a` in `narration.txt`), or one recording over the whole reel. | **Voiceover file** |
@@ -252,6 +254,17 @@ Turn on **Studio Sound** for noisy recordings. In the render, a speech model on 
 - **The two sides are mixed into one**, so a stereo recording comes out the same in both ears, and so does a microphone recorded on one side only. Sides that would cancel each other out (one wired backwards) are not mixed: the louder one is used.
 - **It stays as loud as it was,** with **Even out loudness** on or off. The one exception is a recording that is already badly overdriven, which comes out a little quieter.
 - If it can't be done (no internet the first time, say), that clip keeps its own sound, the terminal says why, and the render carries on.
+
+### Background
+
+Set **Background** to **Blur it**, **A colour** or a picture from your folder (PNG, JPEG or WebP) to change what is behind the people in your clips. You see it after rendering: the preview shows your footage as it is.
+
+- It changes all your footage, every camera included, whether it fills the frame, half of it or a corner. B-roll and pictures you add are left as they are, and captions and titles stay on top.
+- A picture fills the frame and is cropped to its shape, the way up your camera held it. It stays still while **Keep faces in frame** follows a face. With **Blurred sides**, a colour or a picture fills the sides too.
+- **What is downloaded:** one model (PP-HumanSeg, Apache-2.0) from the [OpenCV Zoo](https://github.com/opencv/opencv_zoo/tree/main/models/human_segmentation_pphumanseg) on GitHub, about 6 MB, the first time it is needed. No account, nothing is sent about you or your videos, and it is checked against a fixed checksum. It is kept in `~/.cache/edit-it-for-me/`.
+- **How long it takes:** about 20 seconds more for each minute of 1080p footage on an Apple Silicon laptop, and about 200 MB more memory, the first time. What the model found is kept in `.reel-cache/` (about 750 MB per hour of footage), so changing the colour, the picture, captions or titles doesn't run it again, and a trimmed or extended cut only runs it on footage it hasn't seen.
+- **Edges can be rough,** around hair especially, with slivers of the old background beside them, and plain areas of clothing can let the background show through in places. The model is made for a person facing a camera from the waist or chest up. It can miss hands, things you hold, chairs and people far away, or take something else for part of a person. Fast movement can leave a faint trail.
+- If it finds nobody anywhere in a shot, that shot keeps its own background, and the terminal and the app say which.
 
 ### Clean-up
 
@@ -361,6 +374,8 @@ An edge is dimmed and can't be moved while its clip is missing, while the clip's
 | **Narration voice** | The macOS voice for `narration.txt`. Empty means the system voice. | `voice` (system) |
 | **Voiceover file** | A recording in the folder laid over the reel. Replaces `narration.txt`. | `voiceover` (none) |
 | **Voiceover starts at (s)** | Where in the reel the recording begins. Appears once a file is named. | `voiceoverStart` (0) |
+| **Background** | **Keep it**, **Blur it**, **A colour** or a picture from your folder, behind the people in your clips. Seen after rendering. See [Background](#background). | `background` (keep it) |
+| **Background colour** | The colour, when the background is one. | `background` (`#RRGGBB`) |
 | **Studio Sound** | Cleans up the voices in your clips. Heard after rendering. See [Studio Sound](#studio-sound). | `studioSound` (off) |
 | **Even out loudness** | Levels the volume between clips. | `normalize` (on) |
 | **Length cap** | Stop at 30, 60 or 90 seconds. | `maxLength` (no cap) |
@@ -374,7 +389,7 @@ Text and number boxes save when you click away (the Reference box also saves on 
 | Panel | What it does |
 | --- | --- |
 | **Clips** | Every video in the folder. Click one to preview the source clip. |
-| **Preview** | **Edit** plays your cuts without rendering, with B-roll, titles and captions where the render puts them. It is a quick likeness: faces are not followed, a blurred fit shows black bars, and music, narration, pause removal and the length cap are only in the render. **Render** plays the latest `reel.mp4`. **Source clip** has **Set In**, **Set Out** and **Add cut** to build cuts from the playhead. |
+| **Preview** | **Edit** plays your cuts without rendering, with B-roll, titles and captions where the render puts them. It is a quick likeness: faces are not followed, a blurred fit shows black bars, and the background, music, narration, pause removal and the length cap are only in the render. **Render** plays the latest `reel.mp4`. **Source clip** has **Set In**, **Set Out** and **Add cut** to build cuts from the playhead. |
 | **Clean-up** | Filler words, repeats, long pauses and retakes to remove. See [Clean-up](#clean-up). |
 | **Cameras** | Which clips recorded one conversation, the main one, who is on each and the layout. See [Cameras](#cameras). |
 | **Summary notes** | For the selected cut: what was said, and where the picture changes inside it (needs `summary.json`). |
@@ -399,7 +414,7 @@ The app and `reel.py` work with these files:
 | `exports/reel.srt`, `reel.vtt`, `reel.txt` | `reel.py` | Subtitles and the transcript of the reel as it now plays |
 | `transcripts/<clip>.json` | `reel.py`, once per clip | Each word, when it is said and who says it, for the script and the waveform. A clip in `sub/` has its file in `transcripts/sub/`. Your corrections are kept; it is only made again if the clip's size changes, or if it has no words and you then set another language. |
 | `status.json` | `reel.py` | What the render is doing now, or why it failed; shown in the app |
-| `.reel-cache/` | `reel.py` | Encoded shots, decoded and cleaned sound, face positions and how the cameras line up, so a re-render only does what changed. Safe to delete. |
+| `.reel-cache/` | `reel.py` | Encoded shots, decoded and cleaned sound, face positions, where the people are (for **Background**) and how the cameras line up, so a re-render only does what changed. Safe to delete. |
 | `.analysis-cache.json`, `.summary-cache.json` | the scripts | Hidden caches so a second run is fast |
 
 ### `cuts.txt` format
@@ -451,6 +466,7 @@ And there it flies.
 | The Reference box shows an error for a link | The site refused the download. Save the video into the folder and type its file name instead. |
 | The narration is rushed | The line is too long for its cut. Shorten it, or make the cut longer. |
 | The script has no speaker names | Only one voice was heard, **Speakers** is **Off**, or the terminal says why it failed. To try again, delete the clip's file in `transcripts/`. |
+| The **Background** didn't change, or cut off part of you | The preview never shows it: look at the **Render** tab. If the app says no person was found, the model couldn't pick you out: better light and a plainer background help. |
 | **Studio Sound** made no difference | The preview always plays the original: listen on the **Render** tab. If the terminal says it was not used for a clip, it says why. |
 | `couldn't line up ... were they recorded together?` | The cameras' sound doesn't match: check `angles` names recordings of the same conversation, and that neither recorder was paused part way. |
 | The picture never changes camera | Say **who is on** each camera in the **Cameras** panel: it flags a name the main camera's script no longer has. The terminal says when no word matches. |
@@ -481,7 +497,7 @@ src/store       ProjectStore interface, in-memory and File System Access stores,
 src/state       reducer and provider: sync, debounced saves, conflicts
 src/components  the Storyboard UI
 assets/script   reel.py (the one command), render.py and soundtrack.py (frame-exact picture and sound),
-                reel_maker.py (the standalone tool, unmodified), suggest.py, junk.py, beats.py, reframe.py, transcribe.py, speakers.py, studiosound.py, models.py, captions.py, layers.py, angles.py, exports.py, audiomix.py, narrate.py, style.py, summarize.py, settings.py
+                reel_maker.py (the standalone tool, unmodified), suggest.py, junk.py, beats.py, reframe.py, transcribe.py, speakers.py, studiosound.py, background.py, models.py, captions.py, layers.py, angles.py, exports.py, audiomix.py, narrate.py, style.py, summarize.py, settings.py
 docs/superpowers/  design spec and implementation plan
 ```
 

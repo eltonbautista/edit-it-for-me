@@ -13,20 +13,25 @@ import urllib.request
 from pathlib import Path
 from typing import Dict, Optional, Tuple
 
-BASE = "https://github.com/k2-fsa/sherpa-onnx/releases/download/"
+BASE = "https://github.com/"
+SHERPA = "k2-fsa/sherpa-onnx/releases/download/"
+# pinned to the commit that last changed the file
+ZOO = "opencv/opencv_zoo/raw/2027dd2f5a8a5746b5d4964900a0465afc6d3a53/models/"
 CACHE = Path.home() / ".cache" / "edit-it-for-me"
 LIMIT = 100_000_000   # bytes; several times the largest of them
 TRUSTED = ("https://",)   # how an address must begin, redirects included (the tests add their own server)
 
 # name -> where it is under BASE, the one file to take when that is an archive, and that file's SHA-256
 MODELS: Dict[str, Tuple[str, Optional[str], str]] = {
-    "segmentation": ("speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
+    "segmentation": (SHERPA + "speaker-segmentation-models/sherpa-onnx-pyannote-segmentation-3-0.tar.bz2",
                      "sherpa-onnx-pyannote-segmentation-3-0/model.onnx",
                      "220ad67ca923bef2fa91f2390c786097bf305bceb5e261d4af67b38e938e1079"),
-    "embedding": ("speaker-recongition-models/wespeaker_en_voxceleb_CAM++.onnx",   # the misspelling is theirs
+    "embedding": (SHERPA + "speaker-recongition-models/wespeaker_en_voxceleb_CAM++.onnx",   # the misspelling is theirs
                   None, "00eddc01af58afef93d870df1138e41711619b4b7c1c505b48106ee003daa833"),
-    "denoiser": ("speech-enhancement-models/dpdfnet2_48khz_hr.onnx",
+    "denoiser": (SHERPA + "speech-enhancement-models/dpdfnet2_48khz_hr.onnx",
                  None, "0b399f8a58dc4d70d8cd97541f5c39869406145193b957d00a03b66070944928"),
+    "background": (ZOO + "human_segmentation_pphumanseg/human_segmentation_pphumanseg_2023mar.onnx",   # Apache-2.0
+                   None, "552d8a984054e59b5d773d24b9b12022b22046ceb2bbc4c9aaeaceb36a9ddf24"),
 }
 
 

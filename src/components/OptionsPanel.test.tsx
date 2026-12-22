@@ -259,3 +259,62 @@ describe('OptionsPanel', () => {
     expect(dispatch).toHaveBeenLastCalledWith(changed({ voiceover: 'me.m4a', voiceoverStart: 2.5 }))
   })
 })
+
+describe('OptionsPanel: background', () => {
+  const box = () => screen.getByRole('combobox', { name: 'Background' })
+  const withMedia = (media: string[], background: string | null = null) =>
+    renderWithProject(<OptionsPanel />, loadedState(null, { media, settings: { ...DEFAULT_SETTINGS, background } }))
+
+  it('offers to keep, blur or colour it, and the pictures in the folder but not its videos', () => {
+    withMedia(['broll.mp4', 'room.png'])
+    expect([...box().querySelectorAll('option')].map((o) => o.textContent)).toEqual(['Keep it', 'Blur it', 'A colour', 'room.png'])
+    expect(box()).toHaveValue('')
+    expect(box()).toHaveAccessibleDescription(/after rendering.*hair/i)
+  })
+
+  it('turns on the blur, a colour or a picture, and off again', async () => {
+    const { dispatch } = withMedia(['room.png'])
+    await userEvent.selectOptions(box(), 'blur')
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ background: 'blur' }))
+    await userEvent.selectOptions(box(), 'A colour')
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ background: '#1f3a5f' }))
+    await userEvent.selectOptions(box(), 'room.png')
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ background: 'room.png' }))
+  })
+
+  it('shows the colour box only for a colour', () => {
+    withMedia([], 'blur')
+    expect(screen.queryByLabelText('Background colour')).not.toBeInTheDocument()
+  })
+
+  it('changes the colour', () => {
+    const { dispatch } = withMedia([], '#20C040')
+    expect(box()).toHaveValue('#20C040')
+    fireEvent.change(screen.getByLabelText('Background colour'), { target: { value: '#ff0000' } })
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ background: '#ff0000' }))
+  })
+
+  it('turns it off', async () => {
+    const { dispatch } = withMedia([], 'blur')
+    await userEvent.selectOptions(box(), '')
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ background: null }))
+  })
+
+  it('takes a picture whose name starts with # for a picture', () => {
+    withMedia(['#1 room.png'], '#1 room.png')
+    expect(box()).toHaveValue('#1 room.png')
+    expect(screen.queryByLabelText('Background colour')).not.toBeInTheDocument()
+  })
+
+  it('keeps showing a picture that is no longer in the folder', () => {
+    withMedia([], 'gone.png')
+    expect(box()).toHaveValue('gone.png')
+    expect(screen.getByRole('option', { name: 'gone.png (missing)' })).toBeInTheDocument()
+  })
+
+  it('says how to get a picture when the folder has none', () => {
+    withMedia(['broll.mp4'])
+    expect(box()).toHaveAccessibleDescription(/put it in the folder/)
+  })
+})
+

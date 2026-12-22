@@ -121,7 +121,7 @@ def test_past_the_end_of_the_picture_the_last_frame_is_held(tmp_path, suffix, co
 
 
 def test_a_shot_with_the_wrong_number_of_frames_is_never_joined(tmp_path, source, monkeypatch):
-    monkeypatch.setattr(render, "_filters", lambda *_: "trim=end_frame=3")
+    monkeypatch.setattr(render, "_shaped", lambda *_: "trim=end_frame=3")
     with pytest.raises(RuntimeError, match="3 frames where 15 were planned"):
         render_picture([Shot(source, 0, 15)], SMALL, "crop", tmp_path / "cache", say=lambda _: None)
     assert not (tmp_path / "cache" / "picture.mp4").exists()

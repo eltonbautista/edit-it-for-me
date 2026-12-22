@@ -12,6 +12,8 @@ import pytest
 SCRIPT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPT_DIR))
 
+import background  # noqa: E402
+import models  # noqa: E402
 import reel  # noqa: E402
 import speakers  # noqa: E402
 import studiosound  # noqa: E402
@@ -1024,3 +1026,83 @@ def test_a_first_cut_leaves_the_broll_out(tmp_path, first_cut):
     reel.run(tmp_path, {"beatSync": False, "reframe": False}, say=lambda _: None)
     cuts = (tmp_path / "cuts.txt").read_text()
     assert "talk.mp4" in cuts and "extra.mp4" not in cuts
+
+
+# ---------------------------------------------------------------- the background
+
+@pytest.fixture
+def cut_out(monkeypatch):
+    """A stand-in for the background model that takes the left half of every picture for a person."""
+    asked = []
+
+    def predict(rgb):
+        asked.append(1)
+        answer = np.zeros((192, 192), np.float32)
+        answer[:, :96] = 1
+        return answer
+
+    monkeypatch.setattr(models, "fetch", lambda name: Path("unused"))
+    monkeypatch.setattr(background, "_predict", predict)
+    return asked
+
+
+def pixel(path: Path, x: int, y: int) -> np.ndarray:
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-frames:v", "1", "-vf",
+                          f"scale=in_color_matrix=bt709,format=rgb24,crop=1:1:{x}:{y}", "-f", "rawvideo", "-"],
+                         capture_output=True, check=True).stdout
+    return np.frombuffer(raw, np.uint8).astype(int)
+
+
+QUICK = {"beatSync": False, "music": "", "resolution": 720, "reframe": False}
+
+
+def test_the_background_is_replaced_and_another_colour_does_not_run_the_model_again(project, cut_out):
+    log, say = messages()
+    reel.run(project, {**QUICK, "background": "#FF0000"}, say=say)
+    assert np.abs(pixel(project / "reel.mp4", 600, 600) - (255, 0, 0)).max() <= 6
+    asked = len(cut_out)
+    assert asked and any(m.startswith("Cutting out the background: ") for m in log), log
+
+    reel.run(project, {**QUICK, "background": "#0000FF"}, say=say)
+    assert np.abs(pixel(project / "reel.mp4", 600, 600) - (0, 0, 255)).max() <= 6
+    assert len(cut_out) == asked
+
+
+def test_turning_the_background_off_reuses_the_shots_and_keeps_the_mattes(project, cut_out):
+    cache = project / ".reel-cache"
+    reel.run(project, QUICK, say=lambda m: None)
+    plain = {p.name for p in cache.glob("shot-*")}
+    reel.run(project, {**QUICK, "background": "blur"}, say=lambda m: None)
+    mattes = {p.name for p in cache.glob("matte-*")}
+    assert mattes and not plain & {p.name for p in cache.glob("shot-*")}
+
+    reel.run(project, QUICK, say=lambda m: None)
+
+    assert {p.name for p in cache.glob("shot-*")} == plain
+    assert {p.name for p in cache.glob("matte-*")} == mattes   # so turning it on again costs no model
+    (project / "cuts.txt").write_text("b.mp4 1 4.2\n")
+    reel.run(project, QUICK, say=lambda m: None)
+    assert 0 < len(list(cache.glob("matte-*"))) < len(mattes)   # a.mp4's are no longer used
+
+
+def test_the_background_stretches_with_no_person_are_named_when_done(project, cut_out, monkeypatch):
+    monkeypatch.setattr(background, "_predict", lambda rgb: np.zeros((192, 192), np.float32))
+    log, say = messages()
+    reel.run(project, {**QUICK, "background": "#FF0000"}, say=say)
+    assert "No person found in a.mp4" in log[-1] and log[-1].startswith("Done: ")
+
+
+@pytest.mark.parametrize("name, why", [("room.png", "room.png is not there"), ("../room.png", "outside the project")])
+def test_a_missing_background_picture_stops_before_anything_slow(project, cut_out, name, why):
+    with pytest.raises(SystemExit, match=why):
+        reel.run(project, {**QUICK, "background": name}, say=lambda m: None,
+                 transcriber=lambda wav: pytest.fail("transcribed"))
+    assert not (project / "reel.mp4").exists() and not (project / "transcripts").exists() and not cut_out
+
+
+def test_a_model_that_cannot_be_downloaded_stops_before_anything_slow(project, tmp_path, monkeypatch):
+    monkeypatch.setattr(models, "CACHE", tmp_path / "no-models")
+    with pytest.raises(SystemExit, match="background can't be changed: could not download"):
+        reel.run(project, {**QUICK, "background": "blur"}, say=lambda m: None,
+                 transcriber=lambda wav: pytest.fail("transcribed"))
+    assert not (project / "reel.mp4").exists() and json.loads((project / "status.json").read_text())["state"] == "failed"

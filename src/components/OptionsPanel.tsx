@@ -1,5 +1,7 @@
 import { useState } from 'react'
+import { nameOf } from '../core/clipName'
 import { formatCutTimes, parseCutTimes } from '../core/cutTimes'
+import { isPicture } from '../core/layers'
 import type { ReelSettings } from '../core/types'
 import { useProject } from '../state/useProject'
 
@@ -70,11 +72,17 @@ const languageProblem = (text: string) =>
 
 const CAPS = ['none', '30', '60', '90']
 const SPEAKERS = [1, 2, 3, 4, 5, 6]
+/** What "A colour" starts as; the colour box beside it changes it. */
+const COLOUR = '#1f3a5f'
 
 export function OptionsPanel() {
   const { state, dispatch } = useProject()
   const { settings } = state
   const update = (patch: Partial<ReelSettings>) => dispatch({ type: 'setSettings', settings: { ...settings, ...patch } })
+  const { background } = settings
+  const colour = background !== null && /^#[0-9a-f]{6}$/i.test(background) ? background : null
+  const pictures = state.media.filter(isPicture)
+  const gone = background !== null && background !== 'blur' && colour === null && !pictures.includes(nameOf(background))
 
   return (
     <section className="opts">
@@ -203,6 +211,39 @@ export function OptionsPanel() {
       {settings.voiceover && (
         <NumberBox key={`vostart-${settings.voiceoverStart}`} label="Voiceover starts at (s)" value={settings.voiceoverStart} step={0.5} onCommit={(typed) => Math.max(0, typed) !== settings.voiceoverStart && update({ voiceoverStart: Math.max(0, typed) })} />
       )}
+
+      <label className="opt">
+        <span>Background</span>
+        <select
+          aria-label="Background"
+          aria-describedby="background-hint"
+          value={background ?? ''}
+          onChange={(e) => update({ background: e.target.value || null })}
+        >
+          <option value="">Keep it</option>
+          <option value="blur">Blur it</option>
+          <option value={colour ?? COLOUR}>A colour</option>
+          {(pictures.length > 0 || gone) && (
+            <optgroup label="A picture">
+              {gone && <option value={background}>{background} (missing)</option>}
+              {pictures.map((file) => (
+                <option key={file} value={background !== null && nameOf(background) === file ? background : file}>{file}</option>
+              ))}
+            </optgroup>
+          )}
+        </select>
+      </label>
+      {colour && (
+        <label className="opt">
+          <span>Background colour</span>
+          <input type="color" aria-label="Background colour" value={colour.toLowerCase()} onChange={(e) => update({ background: e.target.value })} />
+        </label>
+      )}
+      <p className="opt__hint" id="background-hint">
+        Cuts the people out of your footage. You see it after rendering, not in the preview, and edges around hair can be
+        rough. Slow the first time: about 20 seconds more for each minute of 1080p footage.
+        {pictures.length === 0 && ' To use a picture of your own, put it in the folder.'}
+      </p>
 
       <label className="opt">
         <span>Studio Sound</span>

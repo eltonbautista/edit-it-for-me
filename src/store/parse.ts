@@ -44,6 +44,11 @@ function isAngles(v: unknown): boolean {
   return ok && new Set((v as { file: string }[]).map((a) => nameOf(a.file))).size === v.length
 }
 
+/** _background in assets/script/settings.py. */
+const isBackground = (v: unknown) =>
+  v === null || v === 'blur' ||
+  (hasText(v, 500) && !/\0|\p{Surrogate}/u.test(v as string) && /^#[0-9a-f]{6}$|.\.(png|jpe?g|webp)$/i.test(v as string))
+
 const VALIDATORS: Record<keyof ReelSettings, (value: unknown) => boolean> = {
   fit: (v) => v === 'crop' || v === 'blur',
   removeSilence: isBoolean,
@@ -76,6 +81,7 @@ const VALIDATORS: Record<keyof ReelSettings, (value: unknown) => boolean> = {
   speakers: (v) => v === null || (Number.isInteger(v) && (v as number) >= 1),
   angles: isAngles,
   angleLayout: (v) => v === 'auto' || v === 'speaker' || v === 'split' || v === 'corner',
+  background: isBackground,
 }
 
 /**

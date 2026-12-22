@@ -61,7 +61,7 @@ def _imports():
     """The heavy modules, imported only when a reel is made (so the re-exec above can happen first)."""
     sys.path.insert(0, str(SCRIPT_DIR))
     try:
-        import angles, audiomix, beats, captions, exports, layers, media, narrate, reframe, render, settings, soundtrack, style, suggest, transcribe  # noqa: F401
+        import angles, audiomix, background, beats, captions, exports, layers, media, models, narrate, reframe, render, settings, soundtrack, style, suggest, transcribe  # noqa: F401
         import reel_maker, summarize  # noqa: F401
     except ImportError as err:
         sys.exit(f"Missing {err.name}. One-time setup: python3 -m venv .venv && .venv/bin/pip install -r assets/script/requirements.txt")
@@ -245,7 +245,7 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
     audiomix, beats, captions, narrate, reframe = m["audiomix"], m["beats"], m["captions"], m["narrate"], m["reframe"]
     style, render, soundtrack, transcribe, exports = m["style"], m["render"], m["soundtrack"], m["transcribe"], m["exports"]
     settings, suggest, reel_maker, summarize = m["settings"], m["suggest"], m["reel_maker"], m["summarize"]
-    layers, angles = m["layers"], m["angles"]
+    layers, angles, background, models = m["layers"], m["angles"], m["background"], m["models"]
     started = time.time()
     for name in (render.CACHE, WORK, transcribe.FOLDER, exports.FOLDER):
         settings.own_folder(folder, name)
@@ -262,6 +262,12 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
     clips = [] if cuts_file.exists() else suggest.footage(folder, not_footage)
     _check_names(folder, s, clips)
     layers.check_media(folder, overlays)
+    look = background.check(folder, s["background"])
+    if look:
+        try:
+            models.fetch("background")
+        except RuntimeError as err:
+            sys.exit(f"The background can't be changed: {err}")
     if any(layer["kind"] not in ("title", "media", "angle") for layer in overlays):
         say(f"Note: {layers.FILE} has layers of a kind this version does not draw; they are left out")
 
@@ -428,8 +434,11 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
             tracks = titles + ([track] if track else [])
             avoid = layers.keep_off(placed, fmt, captions_at)
             crops = _faces(pictured, fmt, sizes, avoid, cache, say) if s["reframe"] else {}
+            # everything on screen that comes from the footage: its whole shot, or each panel of it
+            parts = [(part.src, part.start, shot.frames) for shot in pictured for part in (shot.panels or (shot,))]
+            behind, unfound = background.backdrop(look, parts, fmt.fps, cache, say) if look else (None, [])
             say(f"Rendering {len(segments)} cuts...")
-            video = render.render_picture(pictured, fmt, s["fit"], cache, crops, say, tracks, inserts, avoid)
+            video = render.render_picture(pictured, fmt, s["fit"], cache, crops, say, tracks, inserts, avoid, behind)
             sources = list(dict.fromkeys(shot.src for shot in shots))
             sounds, uncleaned = _sounds(folder, sources, cache, s["studioSound"], say)
             sound = work / "sound.wav"
@@ -439,7 +448,9 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
                     *(soundtrack.clean_file(src, cache) for src in sources),
                     *(reframe.faces_file(cache, src, size) for src, size in sizes.items())}
             used |= {png for each in tracks for _, _, png in each.items}
-            stale = {*cache.glob("sound-*"), *cache.glob("faces-*.json"), *cache.glob("caption-*"), *cache.glob("title-*")}
+            used |= background.kept(parts, fmt.fps, cache)   # with the background off too, so turning it on costs less
+            stale = {*cache.glob("sound-*"), *cache.glob("faces-*.json"), *cache.glob("caption-*"), *cache.glob("title-*"),
+                     *cache.glob("matte-*")}
             for unused in stale - used:   # decoded sound is 690 MB an hour
                 unused.unlink()
         except RuntimeError as err:
@@ -483,6 +494,8 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
     missed = f". No transcript for {', '.join(unheard)}: the terminal says why" if unheard else ""
     if uncleaned:
         missed += f". Studio Sound was not used for {', '.join(uncleaned)}: the terminal says why"
+    if unfound:
+        missed += f". No person found in {', '.join(unfound)}: the background is left as it is there"
     say(f"Done: {output} ({audiomix.duration(output):.1f} s) in {time.time() - started:.0f} s{missed}")
     return output
 
@@ -499,7 +512,7 @@ def snapshot(folder: Path) -> Dict[str, Optional[int]]:
         loaded = _imports()["settings"].load(folder)
     except SystemExit:
         loaded = {}   # a settings file being edited right now may be half-written: the next look will see it whole
-    names += [loaded[key] for key in ("music", "voiceover") if loaded.get(key)]
+    names += [loaded[key] for key in ("music", "voiceover", "background") if loaded.get(key)]
     names += [angle["file"] for angle in loaded.get("angles", [])]
     try:
         names += _imports()["layers"].media_names(_imports()["layers"].load(folder))

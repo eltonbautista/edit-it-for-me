@@ -67,7 +67,10 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
   /** The clips in the folder, and those the cuts name in its subfolders. */
   const listClips = useCallback((from: ProjectStore) => from.listClips(latest.current.doc.cuts.map((cut) => cut.file)), [])
   /** What can be B-roll in the folder, and what the layers name in its subfolders. */
-  const listMedia = useCallback((from: ProjectStore) => from.listMedia(mediaNames(latest.current.layers)), [])
+  const listMedia = useCallback((from: ProjectStore) => {
+    const { layers, settings } = latest.current
+    return from.listMedia([...mediaNames(layers), ...(settings.background ? [settings.background] : [])])
+  }, [])
 
   // Load the folder, then watch it. The cleanup is Vue's onUnmounted: it runs when `store` changes or we unmount.
   useEffect(() => {
@@ -175,10 +178,10 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
   // A clip or B-roll in a subfolder is only looked for by name, so it is looked for when another one is named.
   const nested = useMemo(
     () =>
-      [...new Set([...state.doc.cuts.map((cut) => nameOf(cut.file)), ...mediaNames(state.layers)].filter((name) => name.includes('/')))]
+      [...new Set([...state.doc.cuts.map((cut) => nameOf(cut.file)), ...mediaNames(state.layers), nameOf(state.settings.background ?? '')].filter((name) => name.includes('/')))]
         .sort()
         .join('\n'),
-    [state.doc.cuts, state.layers],
+    [state.doc.cuts, state.layers, state.settings.background],
   )
   useEffect(() => {
     if (!store || !nested || state.phase !== 'ready') return

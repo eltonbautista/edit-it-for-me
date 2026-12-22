@@ -180,3 +180,13 @@ describe('parseSettings: cameras', () => {
     expect(() => parseSettings('{"angleLayout":"grid"}')).toThrow('"angleLayout"')
   })
 })
+
+describe('parseSettings: background', () => {
+  it.each([null, 'blur', '#20c040', 'room.jpg', 'sets/The Room.PNG'])('reads %s', (background) => {
+    expect(parseSettings(JSON.stringify({ background })).background).toBe(background)
+  })
+
+  it.each(['', '#123', 'red', 'movie.mp4', 'a\u0000.png', '.png', 5, true])('refuses %s', (background) => {
+    expect(() => parseSettings(JSON.stringify({ background }))).toThrow(/"background"/)
+  })
+})

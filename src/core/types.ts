@@ -88,6 +88,11 @@ export interface ReelSettings {
   angles: CameraAngle[]
   /** How the cameras share the frame: the one of whoever talks, both, a small second one, or a mix ("auto"). */
   angleLayout: 'auto' | 'speaker' | 'split' | 'corner'
+  /**
+   * What goes behind the people in the footage: null keeps it, "blur", a "#RRGGBB" colour, or a picture in the folder.
+   * Only the render shows it.
+   */
+  background: string | null
 }
 
 export interface CameraAngle {
@@ -130,6 +135,7 @@ export const DEFAULT_SETTINGS: ReelSettings = {
   speakers: null,
   angles: [],
   angleLayout: 'auto',
+  background: null,
 }
 
 /** status.json, written by reel.py: what the render is doing now. */

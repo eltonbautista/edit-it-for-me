@@ -43,6 +43,7 @@ DEFAULTS: Dict[str, Any] = {
     "speakers": None,
     "angles": [],
     "angleLayout": "auto",
+    "background": None,
 }
 
 MAX_ANGLES = 4   # cameras on one conversation
@@ -66,6 +67,15 @@ def _angles(v: Any) -> bool:
         if speaker is not None and not isinstance(speaker, str):
             return False
     return len({posixpath.normpath(a["file"]) for a in v}) == len(v)
+
+
+def _background(v: Any) -> bool:
+    """None, "blur", a "#RRGGBB" colour, or the name of a picture in the folder."""
+    if v is None or v == "blur":
+        return True
+    if not isinstance(v, str) or len(v) > 500 or "\0" in v or any("\ud800" <= ch <= "\udfff" for ch in v):
+        return False
+    return re.fullmatch(r"#[0-9A-Fa-f]{6}|.+\.(?i:png|jpe?g|webp)", v) is not None
 
 
 VALID = {
@@ -100,9 +110,11 @@ VALID = {
     "speakers": lambda v: v is None or type(v) is int and v >= 1,
     "angles": _angles,
     "angleLayout": lambda v: v in ("auto", "speaker", "split", "corner"),
+    "background": _background,
 }
 
-HINTS = {"language": ': write a short code such as "en" or "fr", or leave it empty',
+HINTS = {"background": ': write "blur", a colour such as "#20C040", a picture in the folder, or null',
+         "language": ': write a short code such as "en" or "fr", or leave it empty',
          "angles": f': write up to {MAX_ANGLES} cameras as {{"file": "b.mp4", "speaker": "Speaker 2"}}, each file once'}
 
 
