@@ -930,6 +930,45 @@ describe('ScriptView: titles', () => {
     expect(script().querySelector('img')).toBeNull()
   })
 
+  it('asks before another chip or Add button drops what was typed', async () => {
+    const other = { ...lopez, id: 'u', start: 3, end: 3.8, text: 'Day two' }
+    const ask = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const { user } = setup(CUTS, { layers: [lopez, other] })
+    await user.click(chip())
+    await user.type(field('Title'), ' PhD')
+    await user.click(screen.getByRole('button', { name: /^Title Day two/ }))
+    expect(field('Title')).toHaveValue('Maria Lopez PhD')
+    await drag(user, 'six', 'seven')
+    await user.click(add())
+    expect(field('Title')).toHaveValue('Maria Lopez PhD')
+    await user.click(screen.getByRole('button', { name: 'Add B-roll' }))
+    expect(field('Title')).toHaveValue('Maria Lopez PhD')
+    expect(ask).toHaveBeenCalledTimes(3)
+    expect(state.layers).toEqual([lopez, other])
+
+    ask.mockReturnValue(true)
+    await user.click(screen.getByRole('button', { name: /^Title Day two/ }))
+    expect(field('Title')).toHaveValue('Day two')
+    expect(state.layers).toEqual([lopez, other]) // nothing typed was saved
+    ask.mockRestore()
+  })
+
+  it('does not ask when nothing was typed, and its own chip leaves the box as it is', async () => {
+    const ask = vi.spyOn(window, 'confirm')
+    const { user } = setup(CUTS, { layers: [lopez] })
+    await user.click(chip())
+    await drag(user, 'six', 'seven')
+    await user.click(add())
+    expect(field('Title')).toHaveValue('')
+    await user.click(screen.getByRole('button', { name: 'Cancel' }))
+    await user.click(chip())
+    await user.type(field('Title'), ' PhD')
+    await user.click(chip())
+    expect(field('Title')).toHaveValue('Maria Lopez PhD')
+    expect(ask).not.toHaveBeenCalled()
+    ask.mockRestore()
+  })
+
   it('takes no changes while layers.json can not be read', async () => {
     const { user } = setup(CUTS, { layers: [lopez], layersError: 'layers.json is not valid JSON' })
     await drag(user, 'two', 'three')

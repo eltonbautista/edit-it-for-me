@@ -1,7 +1,8 @@
 import { useEffect } from 'react'
 import { act, render, screen } from '@testing-library/react'
 import { FakeDirectoryHandle, asHandle } from '../test/fakeFs'
-import type { Layer } from '../core/types'
+import type { Layer, TitleLayer } from '../core/types'
+import { useKeptLayer } from '../hooks/useKeptLayer'
 import { MemoryStore } from '../store/MemoryStore'
 import { ProjectProvider } from './ProjectProvider'
 import { useProject } from './useProject'
@@ -660,6 +661,25 @@ describe('ProjectProvider: transcripts', () => {
       return first
     }
     const openSecond = () => act(async () => { await api.reopenRecent(recent(new FakeDirectoryHandle('second'))) })
+
+    it.each([true, false])('asks before dropping what is typed in a title box (open anyway: %s)', async (leave) => {
+      const layer: TitleLayer = { id: 't', file: 'a.mp4', start: 0, end: 1, kind: 'title', text: '', subtitle: null, style: 'headline' }
+      /** An open title box with something typed, as the script keeps it. */
+      function Box() {
+        const kept = useKeptLayer()
+        useEffect(() => kept.keep({ layer, draft: { ...layer, text: 'typed' }, isNew: true }), [kept])
+        return null
+      }
+      const view = render(<ProjectProvider><Probe /></ProjectProvider>)
+      await act(async () => { await api.reopenRecent(recent(new FakeDirectoryHandle('first'))) })
+      await vi.waitFor(() => expect(api.state.storeName).toBe('first'))
+      view.rerender(<ProjectProvider><Probe /><Box /></ProjectProvider>)
+      const confirm = vi.spyOn(window, 'confirm').mockReturnValue(leave)
+      await openSecond()
+      expect(confirm).toHaveBeenCalledWith('The title you are adding is not saved. Leave it and lose what you typed?')
+      await vi.waitFor(() => expect(api.state.storeName).toBe(leave ? 'second' : 'first'))
+      confirm.mockRestore()
+    })
     const onFirst = async (first: FakeDirectoryHandle) =>
       (await (await (await first.getDirectoryHandle('transcripts')).getFileHandle('a.mp4.json')).getFile()).text()
 

@@ -227,7 +227,7 @@ If two or more cameras (or a camera and a phone) recorded the same conversation,
 | `auto` (default) | The speaker's camera; both at once while the talk goes quickly back and forth (4 turns within 8 seconds); a 2.5 second look at the listener once someone has talked for 15 seconds. |
 | `speaker` | The speaker's camera. |
 | `split` | The first two cameras, side by side in a wide or square reel, one above the other in a tall one. |
-| `corner` | The main camera, with the second one small at the bottom right. It moves up to clear captions and lower thirds, and makes way for corner B-roll. |
+| `corner` | The main camera, with the second one small at the bottom right: square in a tall reel (9:16 and 4:5), in the frame's shape otherwise. It moves up where it would cover captions or a lower third, and makes way for corner B-roll. |
 
 Changes happen between words, and no picture is shorter than 1.5 seconds except where a camera wasn't recording. Each camera is cropped or fitted like your clips (the **Fit** and **Keep faces in frame** options) for the space it fills. Only the picture changes: the sound, length, captions, titles and B-roll are the same as without cameras, and full-frame B-roll covers them. The preview shows the main camera only; the others appear in the render.
 

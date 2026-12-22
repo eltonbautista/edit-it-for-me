@@ -10,6 +10,7 @@ import {
 } from '../core/script'
 import type { ScriptWord, Transcripts } from '../core/script'
 import type { Cut, MediaLayer, TitleLayer } from '../core/types'
+import { mayDrop } from '../hooks/useKeptLayer'
 import type { KeptLayer, Writing } from '../hooks/useKeptLayer'
 import { useWordSelection, wordAt } from '../hooks/useWordSelection'
 import { useProject } from '../state/useProject'
@@ -176,6 +177,7 @@ export function ScriptView({ onSeek, currentKey, clipboardRef, keptLayer }: Scri
   /** What had the focus when the box opened, to give it back. */
   const opener = useRef<HTMLElement | null>(null)
   const openBox = (layer: TitleLayer | MediaLayer, isNew: boolean) => {
+    if (writing?.layer.id === layer.id || !mayDrop(keptLayer.read())) return // one box, and nothing typed is dropped unasked
     opener.current = document.activeElement as HTMLElement | null
     setWriting({ layer, draft: layer, isNew })
   }

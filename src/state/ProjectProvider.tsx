@@ -5,6 +5,7 @@ import { serializeCuts } from '../core/cutsFile'
 import { mediaNames } from '../core/layers'
 import { DEFAULT_SETTINGS } from '../core/types'
 import type { ReelSettings } from '../core/types'
+import { mayDropBoxes } from '../hooks/useKeptLayer'
 import { FsAccessStore, grantPermission, openProjectFolder, reopen } from '../store/FsAccessStore'
 import { WriteConflictError } from '../store/ProjectStore'
 import type { ChangeKind, ProjectStore } from '../store/ProjectStore'
@@ -372,7 +373,7 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
 
   const switchTo = useCallback(
     async (next: ProjectStore) => {
-      if ((await flushCuts()) && (await flushLayers()) && (await flushTranscripts())) setOpened(next)
+      if (mayDropBoxes() && (await flushCuts()) && (await flushLayers()) && (await flushTranscripts())) setOpened(next)
     },
     [flushCuts, flushLayers, flushTranscripts],
   )

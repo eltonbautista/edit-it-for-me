@@ -13,8 +13,10 @@ SCRIPT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPT_DIR))
 
 import angles  # noqa: E402
+import layers  # noqa: E402
+import reframe  # noqa: E402
 from angles import Angle, direct, offset  # noqa: E402
-from render import Format, Panel, Shot, corner_box, render_picture  # noqa: E402
+from render import Format, Panel, Shot, corner_box, panel_box, render_picture  # noqa: E402
 
 needs_ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
 
@@ -348,7 +350,7 @@ def test_the_panels_sit_where_the_layout_says(tmp_path, fit, fmt):
         else ((fmt.height // 4, middle_x), (3 * fmt.height // 4, middle_x))
     assert [named(split[y, x]) for y, x in ends] == ["r", "b"]
     corner = first("corner")
-    x, y, width, height = corner_box(fmt, fmt.width, fmt.height)
+    x, y, width, height = corner_box(fmt, fmt.width, min(fmt.width, fmt.height))
     assert named(corner[y + height // 2, x + width // 2]) == "b" and named(corner[y - 4, x + width // 2]) == "r"
     assert named(corner[middle_y // 2, middle_x]) == "r"
 
@@ -367,10 +369,40 @@ def test_the_corner_camera_keeps_off_text_and_gives_way_to_corner_broll(tmp_path
     frames = colours(render_picture(shots, fmt, "crop", tmp_path / "cache", say=lambda _: None,
                                     inserts=[Insert(5, 10, broll, 0, "corner", avoid)], avoid=avoid), fmt)
 
-    x, y, width, height = corner_box(fmt, fmt.width, fmt.height, avoid)
+    x, y, width, height = corner_box(fmt, fmt.width, fmt.width, avoid)
     assert y + height <= 500
-    centre = [named(frame[y + height // 2, x + 4]) for frame in frames]
-    assert "".join(centre) == "b" * 5 + "rrrrrrrrrr" + "b" * 5   # hidden while the B-roll is up, which is narrower
+    top = [named(frame[y + 4, x + 4]) for frame in frames]
+    assert "".join(top) == "b" * 5 + "rrrrrrrrrr" + "b" * 5   # hidden while the B-roll is up, which is shorter
+
+
+@pytest.mark.parametrize("fmt, box, below", [
+    (Format(1080, 1920, 30), (712, 1552, 324, 324), True),    # 9:16: square, under the captions
+    (Format(1080, 1350, 30), (712, 530, 324, 324), False),    # 4:5: no room under them, so above
+    (Format(1920, 1080, 30), None, False),                    # wide and square keep the frame's own shape
+    (Format(1080, 1080, 30), None, False),
+])
+def test_the_small_camera_is_square_in_a_tall_reel_and_under_the_captions_where_it_fits(fmt, box, below):
+    avoid = layers.keep_off([], fmt, "bottom")
+
+    got = panel_box(fmt, angles.SMALL, avoid)
+
+    assert got == (box or corner_box(fmt, fmt.width, fmt.height, avoid))
+    top, bottom = avoid[0]
+    assert got[1] >= bottom if below else got[1] + got[3] <= top
+    assert panel_box(fmt, angles.SMALL)[2:] == got[2:]
+
+
+def test_faces_are_followed_for_the_square_it_fills(monkeypatch):
+    import reel
+
+    reel._imports()
+    asked = []
+    monkeypatch.setattr(reframe, "crop_filter", lambda src, start, end, size, aspect, **_: asked.append(aspect))
+    shots = direct([Shot(A, 0, 90)], [], cameras(), "corner", FPS)
+
+    reel._faces(shots, Format(720, 1280, 30), {A: (1920, 1080), B: (1920, 1080)}, (), Path("/p"), print)
+
+    assert asked == [720 / 1280, 1]
 
 
 # ---------------------------------------------------------------- measuring the files

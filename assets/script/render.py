@@ -118,10 +118,13 @@ def corner_box(fmt: Format, width: float, height: float,
 
 def panel_box(fmt: Format, rect: Tuple[float, float, float, float],
               avoid: Sequence[Tuple[int, int]] = ()) -> Tuple[int, int, int, int]:
-    """(x, y, width, height) of a panel. A corner one is placed and kept clear of text like corner B-roll."""
+    """
+    (x, y, width, height) of a panel. A corner one is placed and kept clear of text like corner B-roll. It has the
+    frame's shape, but is square in a tall reel: a tall one can't fit under the captions, and would go up over the face.
+    """
     x, y, across, down = rect
     if across < 1 and down < 1 and x and y:
-        return corner_box(fmt, fmt.width, fmt.height, avoid)
+        return corner_box(fmt, fmt.width, min(fmt.width, fmt.height), avoid)
     left, top = round_half_up(x * fmt.width / 2) * 2, round_half_up(y * fmt.height / 2) * 2
     return (left, top, round_half_up((x + across) * fmt.width / 2) * 2 - left,
             round_half_up((y + down) * fmt.height / 2) * 2 - top)
