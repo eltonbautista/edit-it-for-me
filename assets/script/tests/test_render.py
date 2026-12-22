@@ -1,0 +1,186 @@
+import shutil
+import subprocess
+import sys
+import wave
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+SCRIPT_DIR = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SCRIPT_DIR))
+
+import render  # noqa: E402
+import soundtrack  # noqa: E402
+from render import Format, Shot, make_shots, output_format, render_picture  # noqa: E402
+
+pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
+
+SMALL = Format(180, 320, 30)
+
+
+def ff(*args):
+    subprocess.run(["ffmpeg", "-y", "-v", "error", *args], check=True, capture_output=True)
+
+
+def clip(path: Path, seconds: float = 4, sound: bool = True, extra=()) -> Path:
+    args = ["-f", "lavfi", "-i", f"testsrc2=s=640x360:r=30:d={seconds}"]
+    if sound:
+        args += ["-f", "lavfi", "-i", f"sine=frequency=200:duration={seconds}"]
+    ff(*args, *extra, "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(path))
+    return path
+
+
+def frame_times(path: Path):
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "packet=pts_time",
+                          "-of", "csv=p=0", str(path)], check=True, capture_output=True, text=True).stdout
+    return sorted(float(line.strip(",")) for line in out.split())
+
+
+def grey_frames(path: Path, width: int, height: int) -> np.ndarray:
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+                         check=True, capture_output=True).stdout
+    return np.frombuffer(raw, np.uint8).reshape(-1, height, width)
+
+
+def assert_exact(picture: Path, shots):
+    times = frame_times(picture)
+    assert len(times) == sum(shot.frames for shot in shots)
+    assert max(np.diff(times)) < 0.034   # one frame at 30 fps: no gaps
+
+
+def shot_files(cache: Path):
+    return {p.name: p.stat().st_mtime_ns for p in cache.glob("shot-*")}
+
+
+@pytest.fixture(scope="module")
+def source(tmp_path_factory) -> Path:
+    return clip(tmp_path_factory.mktemp("source") / "a.mp4")
+
+
+@pytest.mark.parametrize("aspect, resolution, size", [
+    ("9:16", 1080, (1080, 1920)), ("16:9", 2160, (3840, 2160)), ("1:1", 720, (720, 720)), ("4:5", 1080, (1080, 1350)),
+])
+def test_formats(aspect, resolution, size):
+    assert output_format(aspect, resolution, 30) == Format(*size, 30)
+
+
+def test_continuous_pieces_become_one_shot():
+    a, b = Path("a.mp4"), Path("b.mp4")
+    assert make_shots([(a, 1, 1.017), (a, 2.017, 1)], 30) == [Shot(a, 30, 61)]
+    assert make_shots([(a, 1, 1), (b, 2, 1), (a, 2, 0.001)], 30) == [Shot(a, 30, 30), Shot(b, 60, 30), Shot(a, 60, 1)]
+
+
+def test_eighty_small_cuts_have_exactly_the_planned_frames_and_no_gaps(tmp_path):
+    source = clip(tmp_path / "long.mp4", seconds=30)
+    shots = make_shots([(source, 0.1 + i * 0.36, 0.11 + (i % 7) * 0.031) for i in range(80)], 30)
+    assert len(shots) == 80
+
+    picture = render_picture(shots, SMALL, "crop", tmp_path / "cache", say=lambda _: None)
+    sound = tmp_path / "sound.wav"
+    soundtrack.assemble(shots, 30, {source: soundtrack.clip_sound(source, tmp_path / "cache")}, sound)
+
+    assert_exact(picture, shots)
+    with wave.open(str(sound)) as w:
+        assert abs(w.getnframes() - sum(shot.frames for shot in shots) * 1600) <= 1
+
+
+def test_a_shot_shows_the_frames_it_asked_for(tmp_path):
+    # each frame is a flat grey that says which frame it is (the greys repeat every 23 frames)
+    source = tmp_path / "count.mp4"
+    ff("-f", "lavfi", "-i", "color=s=180x320:r=30:d=3", "-vf", "format=gray,geq=lum='16+10*mod(N,23)'",
+       "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv420p", str(source))
+    original = grey_frames(source, 180, 320).mean(axis=(1, 2))
+
+    picture = render_picture([Shot(source, 61, 5), Shot(source, 7, 3)], SMALL, "crop", tmp_path / "cache", say=lambda _: None)
+
+    shown = grey_frames(picture, 180, 320).mean(axis=(1, 2))
+    assert [int(np.abs(original[:23] - grey).argmin()) for grey in shown] == [n % 23 for n in (61, 62, 63, 64, 65, 7, 8, 9)]
+
+
+def test_blur_keeps_the_whole_picture_and_a_crop_chooses_part_of_it(tmp_path):
+    source = tmp_path / "halves.mp4"   # left half black, right half white
+    ff("-f", "lavfi", "-i", "color=black:s=640x360:r=30:d=1", "-vf", "drawbox=x=320:w=320:h=360:color=white:t=fill",
+       "-c:v", "libx264", "-preset", "ultrafast", "-pix_fmt", "yuv420p", str(source))
+    shot = Shot(source, 0, 2)
+
+    def first_frame(fit, crops):
+        picture = render_picture([shot], SMALL, fit, tmp_path / "cache", crops=crops, say=lambda _: None)
+        return grey_frames(picture, 180, 320)[0]
+
+    right = first_frame("crop", {shot: "202:360:x=438:y=0"})
+    assert right.mean() > 200
+
+    whole = first_frame("blur", {})
+    middle = whole[160]
+    assert middle[10] < 50 and middle[-10] > 200   # both edges of the source are still there
+
+
+def test_a_variable_frame_rate_clip_keeps_exact_length(tmp_path):
+    source = clip(tmp_path / "vfr.mp4", seconds=6, extra=["-vf", "select='lt(n,60)+not(mod(n,7))+gt(n,120)*mod(n,3)'",
+                                                          "-fps_mode", "vfr"])
+    assert len({round(gap, 3) for gap in np.diff(frame_times(source))}) > 2   # the clip really is uneven
+    shots = make_shots([(source, 0.5, 1.234), (source, 2.4, 0.777), (source, 4.1, 1.5)], 30)
+
+    picture = render_picture(shots, SMALL, "crop", tmp_path / "cache", say=lambda _: None)
+
+    assert_exact(picture, shots)
+
+
+def test_a_name_with_spaces_apostrophe_hash_and_accent_renders(tmp_path):
+    folder = tmp_path / "Elton's #1 café?"
+    folder.mkdir()
+    source = clip(folder / "it's #1 café.mp4")
+    shots = make_shots([(source, 0.5, 1), (source, 2, 1)], 30)
+
+    picture = render_picture(shots, SMALL, "crop", folder / ".reel-cache", say=lambda _: None)
+
+    assert_exact(picture, shots)
+    assert soundtrack.clip_sound(source, folder / ".reel-cache").stat().st_size > 0
+
+
+def test_a_second_render_encodes_only_what_changed(tmp_path, source):
+    cache = tmp_path / "cache"
+    shots = make_shots([(source, 0, 0.5), (source, 1, 0.5), (source, 2, 0.5)], 30)
+    render_picture(shots, SMALL, "crop", cache, say=lambda _: None)
+    before = shot_files(cache)
+    assert len(before) == 3
+
+    changed = shots[:2] + [Shot(source, 75, 15)]
+    said = []
+    picture = render_picture(changed, SMALL, "crop", cache, say=said.append)
+
+    after = shot_files(cache)
+    assert len(after) == 3 and len(said) == 1
+    assert len([name for name in after if before.get(name) == after[name]]) == 2
+    assert len(set(before) - set(after)) == 1
+    assert_exact(picture, changed)
+
+
+def test_a_clip_that_was_replaced_is_encoded_again(tmp_path):
+    source = clip(tmp_path / "a.mp4", seconds=1)
+    shots = [Shot(source, 0, 15)]
+    render_picture(shots, SMALL, "crop", tmp_path / "cache", say=lambda _: None)
+    before = set(shot_files(tmp_path / "cache"))
+
+    clip(source, seconds=2)
+    render_picture(shots, SMALL, "crop", tmp_path / "cache", say=lambda _: None)
+
+    assert set(shot_files(tmp_path / "cache")).isdisjoint(before)
+
+
+def test_a_failed_encode_leaves_nothing_a_later_render_would_reuse(tmp_path, source):
+    cache = tmp_path / "cache"
+    shot = Shot(source, 0, 15)
+    with pytest.raises(RuntimeError):
+        render_picture([shot], SMALL, "crop", cache, crops={shot: "9999:9999"}, say=lambda _: None)
+    assert [p.name for p in cache.glob("shot-*.mp4") if ".part" not in p.name] == []
+
+
+def test_the_picture_is_silent_and_bt709(tmp_path, source):
+    picture = render_picture([Shot(source, 0, 15)], output_format("16:9", 720, 25), "crop", tmp_path / "cache",
+                             say=lambda _: None)
+    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries",
+                          "stream=codec_type,width,height,r_frame_rate,color_space", "-of", "csv=p=0", str(picture)],
+                         check=True, capture_output=True, text=True).stdout.split()
+    assert out == ["video,1280,720,bt709,25/1"]
