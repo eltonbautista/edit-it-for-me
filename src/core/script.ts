@@ -50,6 +50,8 @@ interface Timeline {
   mids: number[]
   /** Where each is in transcript.words. */
   index: number[]
+  /** Where each word of transcript.words is here. */
+  at: number[]
 }
 
 /** Sorted once per list of words: a correction makes a new list, so an entry never goes stale. */
@@ -66,7 +68,9 @@ function timelines(transcripts: Transcripts): (file: string) => Timeline | null 
       const order = words
         .map((word, index) => ({ word, index, mid: (word.start + word.end) / 2 }))
         .sort((a, b) => a.mid - b.mid)
-      timeline = { words: order.map((o) => o.word), mids: order.map((o) => o.mid), index: order.map((o) => o.index) }
+      const at: number[] = []
+      order.forEach((o, i) => (at[o.index] = i))
+      timeline = { words: order.map((o) => o.word), mids: order.map((o) => o.mid), index: order.map((o) => o.index), at }
       sorted.set(words, timeline)
     }
     return timeline
@@ -193,6 +197,21 @@ export function scriptWords(cuts: Cut[], transcripts: Transcripts): ScriptWord[]
     }
   })
   return result
+}
+
+/**
+ * For two words of one clip that are next to each other in the script: the words of its transcript between them, which
+ * are not in the edit there, or null when the second is not further on in the clip.
+ */
+export function wordsBetween(transcripts: Transcripts): (a: ScriptWord, b: ScriptWord) => Word[] | null {
+  const timelineOf = timelines(transcripts)
+  return (a, b) => {
+    const timeline = timelineOf(a.file)
+    if (!timeline) return null
+    const from = timeline.at[a.index]
+    const to = timeline.at[b.index]
+    return to > from ? timeline.words.slice(from + 1, to) : null
+  }
 }
 
 /** The script in readable blocks: a new one for another speaker or clip, after a pause, or when one is long. */

@@ -8,7 +8,7 @@
 import { clipName } from './clipName'
 import { newId } from './id'
 import { lookup } from './lookup'
-import { edgeBetween, scriptWords, SENTENCE_END } from './script'
+import { edgeBetween, scriptWords, SENTENCE_END, wordsBetween } from './script'
 import type { ScriptWord, Transcripts } from './script'
 import { MIN_CUT_SECONDS } from './types'
 import type { Cut, Word } from './types'
@@ -174,36 +174,41 @@ export function findPauses(words: ScriptWord[], longest: number, keep = 0.25): S
   return found
 }
 
-/**
- * The silence heard between two words that play one after the other, as the edit is now, or null when the second does
- * not carry on from the first: it is of another clip, or from further back.
- */
-function pauseBetween(a: ScriptWord, b: ScriptWord, cuts: Cut[]): number | null {
+/** Whether every cut after that of `a`, up to that of `b`, is of the same clip and further on in it. */
+function runsOn(a: ScriptWord, b: ScriptWord, cuts: Cut[]): boolean {
   const clip = clipName(a.file)
-  if (clip !== clipName(b.file) || b.word.start + b.word.end < a.word.start + a.word.end) return null
-  if (a.cutIndex === b.cutIndex) return b.word.start - a.word.end
-  // without the cuts, the time between words of two of them is not a pause anyone hears
-  if (cuts.length === 0) return 0
-  let pause = 0
   for (let i = a.cutIndex + 1; i <= b.cutIndex; i++) {
+    // a cut without words counts too: a cutaway is not part of a take
     const [before, cut] = [cuts[i - 1], cuts[i]]
-    if (clipName(cut.file) !== clip || before.end === null || cut.start < before.end - EPS) return null
-    if (i - 1 === a.cutIndex) pause += Math.max(0, before.end - a.word.end)
-    pause += Math.max(0, i === b.cutIndex ? b.word.start - cut.start : (cut.end ?? cut.start) - cut.start)
+    if (clipName(cut.file) !== clip || before.end === null || cut.start < before.end - EPS) return false
   }
-  return pause
+  return true
 }
 
-/** The words as sentences: each ends at its punctuation, a long pause, or where another clip or speaker comes in. */
-function sentences(words: ScriptWord[], cuts: Cut[]): ScriptWord[][] {
+/**
+ * The words as sentences: each ends at its punctuation, at a long silence in the recording, or where another speaker,
+ * clip or earlier part of the clip comes in. It goes by the recording, not by the edit, so that removing pauses or
+ * fillers does not change what is found. Words cut out from between two count as speech, and still end a sentence with
+ * their punctuation or another voice.
+ */
+function sentences(words: ScriptWord[], transcripts: Transcripts, cuts: Cut[]): ScriptWord[][] {
+  const between = wordsBetween(transcripts)
+  const carriesOn = (a: ScriptWord, b: ScriptWord) => {
+    const { speaker } = a.word
+    if (SENTENCE_END.test(a.word.text) || b.word.speaker !== speaker || !runsOn(a, b, cuts)) return false
+    const cutOut = between(a, b)
+    if (!cutOut || cutOut.some((word) => SENTENCE_END.test(word.text) || word.speaker !== speaker)) return false
+    let quietFrom = a.word.end
+    return [...cutOut, b.word].every((word) => {
+      const silence = word.start - quietFrom
+      quietFrom = Math.max(quietFrom, word.end)
+      return silence <= LONG_PAUSE + EPS
+    })
+  }
   const result: ScriptWord[][] = []
   words.forEach((word, i) => {
-    const before = words[i - 1]
-    const pause = before && !SENTENCE_END.test(before.word.text) && before.word.speaker === word.word.speaker
-      ? pauseBetween(before, word, cuts)
-      : null
-    if (pause === null || pause > LONG_PAUSE + EPS) result.push([word])
-    else result[result.length - 1].push(word)
+    if (i > 0 && carriesOn(words[i - 1], word)) result[result.length - 1].push(word)
+    else result.push([word])
   })
   return result
 }
@@ -254,18 +259,18 @@ function takeOf(words: ScriptWord[], cuts: Cut[], runs: Map<number, ScriptWord[]
   return {
     text: words.map((w) => w.word.text).join(' '),
     cutIndex: first.cutIndex,
-    from: Math.max(cuts[first.cutIndex]?.start ?? 0, Math.min(first.word.start, Math.max(previous, first.word.start - TAKE_AIR))),
+    from: Math.max(cuts[first.cutIndex].start, Math.min(first.word.start, Math.max(previous, first.word.start - TAKE_AIR))),
     lastCutIndex: last.cutIndex,
-    to: Math.min(cuts[last.cutIndex]?.end ?? Infinity, Math.max(last.word.end, Math.min(following, last.word.end + TAKE_AIR))),
+    to: Math.min(cuts[last.cutIndex].end ?? Infinity, Math.max(last.word.end, Math.min(following, last.word.end + TAKE_AIR))),
   }
 }
 
 /**
  * Sentences said again soon after by the same speaker in the same clip: every try but the last is offered, against the
- * one that stays. `cuts` are the ones the words are in; they tell how long a pause between two cuts now is.
+ * one that stays. `words` are the script of `cuts`.
  */
-export function findRetakes(words: ScriptWord[], cuts: Cut[] = []): Suggestion[] {
-  const lines: Line[] = sentences(words, cuts).map((sentence) => ({
+export function findRetakes(words: ScriptWord[], transcripts: Transcripts, cuts: Cut[]): Suggestion[] {
+  const lines: Line[] = sentences(words, transcripts, cuts).map((sentence) => ({
     words: sentence,
     said: sentence.map((w) => plain(w.word.text)).filter(Boolean),
     clip: clipName(sentence[0].file),
@@ -357,7 +362,7 @@ export function findCleanups(cuts: Cut[], transcripts: Transcripts, durations: D
     const [head, ...more] = spans
     return { ...s, ...head, more }
   }
-  return [...findFillers(words), ...findPauses(words, LONG_PAUSE), ...findRetakes(words, cuts)]
+  return [...findFillers(words), ...findPauses(words, LONG_PAUSE), ...findRetakes(words, transcripts, cuts)]
     .map(toEdges)
     .sort((a, b) => a.cutIndex - b.cutIndex || a.from - b.from)
 }
