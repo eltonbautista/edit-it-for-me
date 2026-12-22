@@ -23,8 +23,7 @@
 - TypeScript: no enums, namespaces or parameter properties; `import type` for types. No new runtime npm dependency.
 - Follow the style around you: short docstrings that say why, plain-word messages, behaviour-named tests. No speculative options, no dead code; delete what a change makes unused.
 - Tests first: write the listed tests, see them fail, implement, see them pass.
-- Before each commit all of this passes. Run the four as parallel tool calls: `npm test`; `npm run build`; `npm run lint`; `.venv/bin/python -m pytest assets/script/tests -q -n 4`. While working, run only the test file you are changing. Any check script you write should finish in about a minute.
-- From Task 9 on, `npm run e2e` must also pass before each commit. Run it on its own, not with the four: it builds too.
+- Before each commit all of this passes, with 2 test workers and one check at a time, never in parallel (Elton's laptop overheats): `npm test -- --maxWorkers=2`; `npm run build`; `npm run lint`; `.venv/bin/python -m pytest assets/script/tests -q -n 2`; and from Task 9 on `npm run e2e`. While working, run only the test file you are changing, and don't run renders, browsers or measuring scripts side by side. Any check script you write should finish in about a minute.
 
 ## Review Focus
 
