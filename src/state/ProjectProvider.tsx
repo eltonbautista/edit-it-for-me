@@ -48,6 +48,8 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
   const settingsPending = useRef(false)
   /** Text of the cuts.txt write in flight: seeing it on disk before the write answers is our own echo, not a change. */
   const writing = useRef<string | null>(null)
+  /** The same for the layers being written, as JSON. */
+  const writingLayers = useRef<string | null>(null)
   // The latest store and state, for async work that finishes later (a write, a folder switch).
   const currentStore = useRef(store)
   const latest = useRef(state)
@@ -98,6 +100,10 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
         const file = await store.readCuts()
         if (file && file.text === writing.current) return // our own write, seen before the store answered
         dispatchLive({ type: 'externalCuts', text: file?.text ?? '', modified: file?.modified ?? null })
+      } else if (kind === 'layers') {
+        const { value, error } = await attempt(store.readLayers())
+        if (value && JSON.stringify(value.layers) === writingLayers.current) return
+        dispatchLive(error ? { type: 'externalLayers', error } : { type: 'externalLayers', read: value })
       } else if (kind === 'summary') {
         const summary = await attempt(store.readSummary())
         dispatchLive({ type: 'refreshed', summary: summary.value, summaryError: summary.error, clips: await listClips(store) })
@@ -118,8 +124,8 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
     }
 
     baseDispatch({ type: 'loading' })
-    Promise.all([store.readCuts(), attempt(store.readSettings()), attempt(store.readSummary()), store.listClips(), store.getRenderUrl(), store.readStatus()])
-      .then(([cuts, settings, summary, clips, render, status]) => {
+    Promise.all([store.readCuts(), attempt(store.readSettings()), attempt(store.readSummary()), store.listClips(), store.getRenderUrl(), store.readStatus(), attempt(store.readLayers())])
+      .then(([cuts, settings, summary, clips, render, status, layers]) => {
         if (cancelled) {
           if (render) URL.revokeObjectURL(render.url)
           return
@@ -136,10 +142,13 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
           status,
           settingsError: settings.error,
           summaryError: summary.error,
+          layers: layers.value,
+          layersError: layers.error,
         })
         // Tell the watcher which cuts.txt we read, so a rewrite that landed right after that read is reported.
         // status "null" makes the first poll read status.json again, in case the render finished since we read it.
-        stopWatching = store.watch((kind) => void onChange(kind).catch(console.error), undefined, { cuts: cuts?.modified ?? null, status: null })
+        const known = { cuts: cuts?.modified ?? null, status: null, ...(!layers.error && { layers: layers.value?.modified ?? null }) }
+        stopWatching = store.watch((kind) => void onChange(kind).catch(console.error), undefined, known)
         clipsTimer = setInterval(refreshClips, CLIPS_CHECK_MS)
         window.addEventListener('focus', refreshClips)
         if (store instanceof FsAccessStore) void saveRecent(store.handle).catch(console.error)
@@ -229,8 +238,36 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
     return () => clearTimeout(timer)
   }, [store, state.dirty, state.doc, state.readOnly, state.conflict, state.saveError, state.lastModified])
 
-  // While cuts.txt has anything unsaved, closing the tab asks first. (A settings notice does not hold anything back.)
-  const unsaved = state.dirty || state.saveError?.what === 'cuts'
+  // layers.json is saved the same way. One that can't be read is never written over.
+  useEffect(() => {
+    if (!store || !state.layersDirty || state.layersError || state.layersConflict || state.layersSaveError) return
+    const layers = state.layers
+    const expected = state.layersModified
+    const timer = setTimeout(() => {
+      const text = JSON.stringify(layers)
+      writingLayers.current = text
+      store
+        .writeLayers(layers, expected)
+        .then((modified) => {
+          if (currentStore.current === store) baseDispatch({ type: 'layersSaved', layers, modified })
+        })
+        .catch(async (error: unknown) => {
+          if (currentStore.current !== store) return
+          if (!(error instanceof WriteConflictError)) return baseDispatch({ type: 'saveFailed', what: 'layers', message: messageOf(error) })
+          const { value, error: unread } = await attempt(store.readLayers())
+          if (currentStore.current !== store) return
+          baseDispatch(unread ? { type: 'externalLayers', error: unread } : { type: 'externalLayers', read: value })
+        })
+        .finally(() => {
+          if (writingLayers.current === text) writingLayers.current = null
+        })
+    }, WRITE_DELAY_MS)
+    return () => clearTimeout(timer)
+  }, [store, state.layersDirty, state.layers, state.layersError, state.layersConflict, state.layersSaveError, state.layersModified])
+
+  // While cuts.txt or layers.json has anything unsaved, closing the tab asks first. (A settings notice does not hold
+  // anything back.)
+  const unsaved = state.dirty || state.saveError?.what === 'cuts' || state.layersDirty || state.layersSaveError !== null
   useEffect(() => {
     if (!unsaved) return
     const warn = (event: BeforeUnloadEvent) => event.preventDefault()
@@ -302,6 +339,22 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
     }
   }, [])
 
+  /** The same for layers.json. */
+  const flushLayers = useCallback(async (): Promise<boolean> => {
+    const current = currentStore.current
+    const now = latest.current
+    if (!current || !now.layersDirty) return true
+    if (now.layersConflict || now.layersError) {
+      return window.confirm('Your titles have unsaved changes that can\'t be written to layers.json. Open the other folder and lose them?')
+    }
+    try {
+      await current.writeLayers(now.layers, now.layersModified)
+      return true
+    } catch (error) {
+      return window.confirm(`Your last titles in ${current.name} could not be saved (${messageOf(error)}). Open the other folder anyway and lose them?`)
+    }
+  }, [])
+
   /** The same for transcript corrections. */
   const flushTranscripts = useCallback(async (): Promise<boolean> => {
     const left = (await transcriptSync.current?.flush()) ?? []
@@ -312,9 +365,9 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
 
   const switchTo = useCallback(
     async (next: ProjectStore) => {
-      if ((await flushCuts()) && (await flushTranscripts())) setOpened(next)
+      if ((await flushCuts()) && (await flushLayers()) && (await flushTranscripts())) setOpened(next)
     },
-    [flushCuts, flushTranscripts],
+    [flushCuts, flushLayers, flushTranscripts],
   )
 
   const openFolder = useCallback(async () => {

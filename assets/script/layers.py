@@ -1,0 +1,254 @@
+"""
+layers.py - what is laid over the reel, from layers.json: titles and lower thirds.
+
+A layer sits on a moment of a clip, not of the reel, so it follows that footage when the edit moves it and goes when
+it is cut out. The app (or Claude) writes the file; it is only read here. It draws with Pillow, like the captions,
+and render.py lays the images over the shots they fall in. src/core/layers.ts places them the same way for the app's
+preview: change them together.
+"""
+import hashlib
+import json
+import os
+import posixpath
+from dataclasses import dataclass
+from pathlib import Path
+from typing import List, Optional, Sequence, Tuple
+
+from PIL import Image, ImageDraw
+
+import captions
+import settings
+from render import Format, Shot, Track, replacing, round_half_up
+
+FILE = "layers.json"
+MAX_BYTES = 1_000_000
+MAX_LAYERS = 500
+MAX_TEXT = 100        # characters in a title, and in its second line
+MIN_SECONDS = 0.1     # less than this left of a layer at the edge of a cut is not shown
+STYLES = ("headline", "lower-third")
+
+# For each style, the size of each line as a share of the frame's short side and how many characters one holds.
+LOOKS = {"headline": ((0.07, 20), (0.04, 32)), "lower-third": ((0.052, 26), (0.036, 36))}
+PAD_X = 0.025         # beside the text, and above and below it in the lower third's box: shares of the short side
+PAD_Y = {"headline": 0.008, "lower-third": 0.015}
+RULE = 0.012          # the accent: how wide the lower third's bar is, how tall the headline's rule
+RULE_WIDTH = 0.2      # how long the headline's rule is
+GAP = 0.01            # between a title and the captions it moves out of the way of
+LINE = 1.25
+LOOK = 1              # raise when titles are drawn differently, so cached images are drawn again
+
+
+@dataclass(frozen=True)
+class Placed:
+    layer: dict
+    start: int      # reel frames
+    frames: int
+
+
+# ---------------------------------------------------------------- reading
+
+def _text(value: object, longest: int) -> bool:
+    return isinstance(value, str) and 0 < len(value) <= longest
+
+
+def _problem(layer: object) -> Optional[str]:
+    """What is wrong with a layer, or None. parseLayers in src/store/parse.ts refuses the same ones."""
+    if not isinstance(layer, dict):
+        return "it is not an object"
+    if not _text(layer.get("id"), 100):
+        return '"id" must be some text'
+    name = layer.get("file")
+    plain = posixpath.normpath(name) if _text(name, 500) and "\0" not in name else "."
+    if plain in (".", "..") or plain.startswith(("/", "../")):
+        return '"file" must name a clip in the project folder'
+    start, end = layer.get("start"), layer.get("end")
+    if not (settings.is_number(start) and settings.is_number(end) and 0 <= start < end):
+        return '"start" and "end" must be seconds in the clip, the end after the start'
+    if not _text(layer.get("kind"), 40):
+        return '"kind" must say what it is'
+    if layer["kind"] == "title":
+        text, subtitle = layer.get("text"), layer.get("subtitle")
+        if not (_text(text, MAX_TEXT) and text.strip()):
+            return f'"text" must be 1 to {MAX_TEXT} characters'
+        if subtitle is not None and not (isinstance(subtitle, str) and len(subtitle) <= MAX_TEXT):
+            return f'"subtitle" must be at most {MAX_TEXT} characters, or null'
+        if layer.get("style") not in STYLES:
+            return f'"style" must be one of {", ".join(STYLES)}'
+    return None
+
+
+def load(folder: Path) -> List[dict]:
+    """The layers of the project, none when there is no layers.json. Stops, saying why, when it is not valid."""
+    path = folder / FILE
+    if not path.exists():
+        return []
+    if path.stat().st_size > MAX_BYTES:
+        raise SystemExit(f"{FILE} is too big to be a list of layers")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (ValueError, RecursionError):
+        raise SystemExit(f"{FILE} is not valid JSON")
+    found = data.get("layers") if isinstance(data, dict) and data.get("version") == 1 else None
+    if not isinstance(found, list) or len(found) > MAX_LAYERS:
+        raise SystemExit(f'{FILE} must hold "version": 1 and a list of at most {MAX_LAYERS} "layers"')
+    ids = set()
+    for n, layer in enumerate(found, 1):
+        problem = _problem(layer)
+        if problem is None and layer["id"] in ids:
+            problem = '"id" is used twice'
+        if problem:
+            raise SystemExit(f"{FILE}: layer {n}: {problem}")
+        ids.add(layer["id"])
+        settings.inside(folder, layer["file"], f"{FILE}, layer {n}")
+    return found
+
+
+# ---------------------------------------------------------------- where they land
+
+def place(layers: Sequence[dict], shots: Sequence[Shot], fps: int) -> List[Placed]:
+    """
+    Where each layer shows on the reel. The shots' `src` names each clip as layers do, from the project folder. A
+    moment with a word or a pause taken out of it is still one stretch of the reel; footage that is there twice gives
+    two.
+    """
+    out: List[Placed] = []
+    for layer in layers:
+        name = os.path.normpath(layer["file"])
+        first = round_half_up(layer["start"] * fps)
+        last = max(first + 1, round_half_up(layer["end"] * fps))
+        stretches: List[List[int]] = []   # [first reel frame, the one after, the clip frame it has reached]
+        at = 0
+        for shot in shots:
+            begin, end = max(first, shot.start), min(last, shot.start + shot.frames)
+            if begin < end and os.path.normpath(str(shot.src)) == name:
+                reel = at + begin - shot.start
+                before = stretches[-1] if stretches else None
+                if before and before[1] == reel and before[2] <= begin:
+                    before[1:] = [reel + end - begin, end]
+                else:
+                    stretches.append([reel, reel + end - begin, end])
+            at += shot.frames
+        enough = min(round_half_up(MIN_SECONDS * fps), last - first)
+        out += [Placed(layer, start, stop - start) for start, stop, _ in stretches if stop - start >= enough]
+    return out
+
+
+def in_turn(placed: Sequence[Placed]) -> List[Tuple[int, int, Placed]]:
+    """
+    (first frame, frames, title) for titles that share a place on screen, so never two at once: the latest to start
+    is shown, and when it ends the one before comes back.
+    """
+    edges = sorted({edge for p in placed for edge in (p.start, p.start + p.frames)})
+    out: List[Tuple[int, int, Placed]] = []
+    for start, end in zip(edges, edges[1:]):
+        on = [p for p in placed if p.start <= start < p.start + p.frames]
+        if not on:
+            continue
+        top = sorted(on, key=lambda p: p.start)[-1]   # sorted keeps the file's order for those that start together
+        if out and out[-1][2] is top and out[-1][0] + out[-1][1] == start:
+            out[-1] = (out[-1][0], end - out[-1][0], top)
+        else:
+            out.append((start, end - start, top))
+    return out
+
+
+# ---------------------------------------------------------------- drawing
+
+def wrap(text: str, chars: int) -> List[str]:
+    """At most two lines of about `chars`, longer when the text needs it, rather than one very long one."""
+    return captions.wrap(text, max(chars, (len(text) + 1) // 2))
+
+
+def _lines(layer: dict) -> List[Tuple[str, int]]:
+    """The lines of a title, each with 0 for the title or 1 for the second line."""
+    out: List[Tuple[str, int]] = []
+    for level, key in enumerate(("text", "subtitle")):
+        text = captions.printable(layer.get(key) or "")
+        if text:
+            out += [(line, level) for line in wrap(text, LOOKS[layer["style"]][level][1])]
+    return out
+
+
+def _draw(lines: Sequence[Tuple[str, int]], style: str, color: str, short_side: int, width: int,
+          height: int) -> Image.Image:
+    """A transparent image of one title, shrunk until it fits. It sits at the bottom left, or the top middle."""
+    wide = captions.needs_wide("".join(line for line, _ in lines))
+    third = style == "lower-third"
+    pad_x, pad_y, rule = (round(short_side * share) for share in (PAD_X, PAD_Y[style], RULE))
+    room = width - 2 * pad_x - (rule if third else 0)
+    sizes = [round(short_side * size) for size, _ in LOOKS[style]]
+    while True:
+        fonts = [captions.find_font(size, wide) for size in sizes]
+        widest = max(fonts[level].getlength(line) for line, level in lines)
+        if widest <= room or max(sizes) <= 1:
+            break
+        factor = room / widest
+        sizes = [max(1, min(size - 1, int(size * factor))) for size in sizes]
+
+    img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
+    draw = ImageDraw.Draw(img)
+    text_height = sum(round(sizes[level] * LINE) for _, level in lines)
+    y = height - text_height - pad_y if third else pad_y
+    if third:
+        right = rule + 2 * pad_x + round(widest)
+        draw.rectangle([0, y - pad_y, right - 1, height - 1], fill=(0, 0, 0, 170))
+        draw.rectangle([0, y - pad_y, rule - 1, height - 1], fill=color)
+    for line, level in lines:
+        font = fonts[level]
+        if third:
+            draw.text((rule + pad_x, y), line, font=font, fill="white")
+        else:
+            draw.text(((width - font.getlength(line)) / 2, y), line, font=font, fill="white",
+                      stroke_width=max(2, sizes[level] // 9), stroke_fill=(0, 0, 0, 255))
+        y += round(sizes[level] * LINE)
+    if not third:
+        half = round(short_side * RULE_WIDTH) // 2
+        draw.rectangle([width // 2 - half, y + rule, width // 2 + half, y + 2 * rule - 1], fill=color)
+    return img
+
+
+def _height(style: str, short_side: int) -> int:
+    """Room for the tallest title of a style: two lines of each size. The images of a track must all be one size."""
+    text = sum(2 * round(round(short_side * size) * LINE) for size, _ in LOOKS[style])
+    pad = round(short_side * PAD_Y[style])
+    rule = 2 * round(short_side * RULE) if style == "headline" else 0
+    return text + 2 * pad + rule
+
+
+def title_tracks(placed: Sequence[Placed], fmt: Format, color: str, folder: Path,
+                 captions_at: Optional[str] = None) -> List[Track]:
+    """
+    The titles as images in `folder`, a track for each style. A headline goes near the top and a lower third near the
+    bottom; where the captions are (`captions_at`, their position), the title that wants the same place moves next
+    to them, so neither ever covers the other. An image is named by what it shows.
+    """
+    short_side = min(fmt.width, fmt.height)
+    tracks: List[Track] = []
+    for style in STYLES:
+        mine = [p for p in placed if p.layer["kind"] == "title" and p.layer["style"] == style and _lines(p.layer)]
+        if not mine:
+            continue
+        folder.mkdir(parents=True, exist_ok=True)
+        width, caption_height, x, caption_y = captions.band(fmt, captions_at or "bottom")
+        height = _height(style, short_side)
+        top_edge, bottom_edge = captions.edges(fmt)
+        gap = round(short_side * GAP)
+        if style == "headline":
+            y = fmt.height * top_edge
+            if captions_at == "top":
+                y = caption_y + caption_height + gap
+        else:
+            y = fmt.height * (1 - bottom_edge) - height
+            if captions_at == "bottom":
+                y = caption_y - gap - height
+        items = []
+        for start, frames, p in in_turn(mine):
+            lines = _lines(p.layer)
+            made_of = (LOOK, lines, style, color, short_side, width, height)
+            png = folder / f"title-{hashlib.sha1(repr(made_of).encode('utf-8')).hexdigest()}.png"
+            if not png.exists():
+                with replacing(png) as part:
+                    _draw(lines, style, color, short_side, width, height).save(part)
+            items.append((start, frames, png))
+        tracks.append(Track(x, int(y) // 2 * 2, tuple(items)))
+    return tracks

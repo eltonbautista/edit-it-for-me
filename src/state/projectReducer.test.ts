@@ -1,5 +1,5 @@
 import { DEFAULT_SETTINGS } from '../core/types'
-import type { Cut, Transcript } from '../core/types'
+import type { Cut, Layer, TitleLayer, Transcript } from '../core/types'
 import { initialState, projectReducer } from './projectReducer'
 import type { EditOp, ProjectAction, ProjectState } from './projectReducer'
 
@@ -491,4 +491,86 @@ it('keeps transcripts of clips named like object keys as ordinary entries', () =
   expect(Object.getPrototypeOf(added.transcripts)).toBe(Object.prototype)
   const gone = projectReducer(added, { type: 'refreshed', transcripts: { ['__proto__']: null } })
   expect(Object.keys(gone.transcripts)).toEqual([])
+})
+
+describe('layers', () => {
+  const title = (id: string, text = id): TitleLayer => ({ id, file: 'a.mp4', start: 0, end: 1, kind: 'title', text, subtitle: null, style: 'headline' })
+  const withLayers = () =>
+    projectReducer(initialState, {
+      type: 'loaded', storeName: 'trip', cuts: { text: two, modified: 100 }, settings: null, summary: null, clips: [],
+      renderUrl: null, layers: { layers: [title('t')], modified: 50 },
+    })
+  const add: ProjectAction = { type: 'setLayers', layers: [title('t'), title('u')] }
+  const removeCut: ProjectAction = { type: 'edit', edit: { op: 'remove', index: 0 } }
+  const outside = (layers: Layer[] | null, modified = 70): ProjectAction =>
+    ({ type: 'externalLayers', read: layers && { layers, modified } })
+  const all = (state: ProjectState, ...actions: ProjectAction[]) => actions.reduce(projectReducer, state)
+  const ids = (state: ProjectState) => state.layers.map((layer) => layer.id)
+
+  it('undoes and redoes layers and cuts in the order they were made', () => {
+    let state = all(withLayers(), add, removeCut, { type: 'setLayers', layers: [] })
+    state = all(state, { type: 'undo' })
+    expect([ids(state), state.doc.cuts.length]).toEqual([['t', 'u'], 1])
+    state = all(state, { type: 'undo' })
+    expect([ids(state), state.doc.cuts.length]).toEqual([['t', 'u'], 2])
+    state = all(state, { type: 'undo' })
+    expect([ids(state), state.doc.cuts.length]).toEqual([['t'], 2])
+    state = all(state, { type: 'redo' }, { type: 'redo' }, { type: 'redo' })
+    expect([ids(state), state.doc.cuts.length]).toEqual([[], 1])
+  })
+
+  it('writes only the file that changed', () => {
+    expect(all(withLayers(), add)).toMatchObject({ layersDirty: true, dirty: false })
+    expect(all(withLayers(), removeCut, { type: 'undo' })).toMatchObject({ layersDirty: false, dirty: true })
+  })
+
+  it('is saved, unless another change was made meanwhile', () => {
+    const added = all(withLayers(), add)
+    expect(all(added, { type: 'layersSaved', layers: added.layers, modified: 60 })).toMatchObject({ layersDirty: false, layersModified: 60 })
+    const again = all(added, { type: 'setLayers', layers: [] }, { type: 'layersSaved', layers: added.layers, modified: 60 })
+    expect(again).toMatchObject({ layersDirty: true, layersModified: 60 })
+  })
+
+  it('keeps a failed save until a retry or another change', () => {
+    const failed = all(withLayers(), add, { type: 'saveFailed', what: 'layers', message: 'disk full' })
+    expect(failed).toMatchObject({ layersSaveError: 'disk full', saveError: null })
+    expect(all(failed, { type: 'retrySave' }).layersSaveError).toBeNull()
+    expect(all(failed, { type: 'setLayers', layers: [] }).layersSaveError).toBeNull()
+  })
+
+  it('loads a change made outside when nothing is unsaved, and undo can not bring the old list back', () => {
+    const state = all(withLayers(), add, { type: 'layersSaved', layers: add.layers, modified: 60 }, outside([title('z')]))
+    expect(ids(state)).toEqual(['z'])
+    expect(state).toMatchObject({ layersModified: 70, layersDirty: false, past: [] })
+  })
+
+  it('asks when the file changed under unsaved changes, and takes the chosen one', () => {
+    const state = all(withLayers(), add, outside([title('z')]))
+    expect(ids(state)).toEqual(['t', 'u'])
+    expect(state.layersConflict).toMatchObject({ modified: 70 })
+    expect(all(state, { type: 'setLayers', layers: [] })).toBe(state)
+    expect(all(state, { type: 'undo' })).toBe(state)
+    expect(all(state, { type: 'resolveLayersConflict', choice: 'keep' })).toMatchObject({ layersModified: 70, layersDirty: true, layersConflict: null })
+    const reloaded = all(state, { type: 'resolveLayersConflict', choice: 'reload' })
+    expect(ids(reloaded)).toEqual(['z'])
+    expect(reloaded).toMatchObject({ layersDirty: false, layersConflict: null, past: [] })
+  })
+
+  it('keeps the layers on screen when the file is deleted, and asks', () => {
+    const state = all(withLayers(), outside(null))
+    expect(ids(state)).toEqual(['t'])
+    expect(state.layersConflict).toMatchObject({ modified: null, clean: true })
+    expect(all(state, outside([title('z')], 90)).layers.map((l) => l.id)).toEqual(['z'])
+    expect(all(state, { type: 'resolveLayersConflict', choice: 'keep' })).toMatchObject({ layersModified: null, layersDirty: true })
+    expect(all(state, { type: 'resolveLayersConflict', choice: 'reload' }).layers).toEqual([])
+  })
+
+  it('never changes a file it can not read, but still edits the cuts', () => {
+    const state = all(withLayers(), { type: 'externalLayers', error: 'layers.json is not valid JSON' })
+    expect(ids(state)).toEqual(['t'])
+    expect(all(state, add)).toBe(state)
+    const cut = all(state, removeCut, { type: 'undo' })
+    expect(cut.doc.cuts).toHaveLength(2)
+    expect(all(state, outside([title('t')], 50)).layersError).toBeNull()
+  })
 })

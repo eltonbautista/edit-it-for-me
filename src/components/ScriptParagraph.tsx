@@ -12,11 +12,19 @@ export interface Gap {
   side?: 'before' | 'after'
 }
 
+/** A title, marked before the paragraph's word number `at`. */
+export interface Chip {
+  at: number
+  id: string
+  label: string
+}
+
 export interface ParagraphProps {
   id: string
   speaker: string | null
   words: ScriptWord[]
   gaps: Gap[]
+  chips: Chip[]
   /** The selected words, as [selFrom, selTo) within this paragraph; equal when none are. */
   selFrom: number
   selTo: number
@@ -34,7 +42,7 @@ export interface ParagraphProps {
   onDone(refocus: boolean): void
 }
 
-function Paragraph({ id, speaker, words, gaps, selFrom, selTo, caret, blocked, editAt, naming, draft, onDraft, onDone }: ParagraphProps) {
+function Paragraph({ id, speaker, words, gaps, chips, selFrom, selTo, caret, blocked, editAt, naming, draft, onDraft, onDone }: ParagraphProps) {
   // The restore button carries its cut in data-restore; the script handles the click, so no callbacks come down.
   const restoreButtons = (at: number) =>
     gaps
@@ -49,6 +57,16 @@ function Paragraph({ id, speaker, words, gaps, selFrom, selTo, caret, blocked, e
           </Fragment>
         )
       })
+
+  // Like a restore button, a chip says which title it is, and the script handles the click.
+  const chipButtons = (at: number) =>
+    chips
+      .filter((chip) => chip.at === at)
+      .map(({ id: layer, label }) => (
+        <button key={layer} type="button" className="chip" data-layer={layer} aria-label={`Title ${label}. Edit or remove`} title="Edit or remove this title">
+          {label}
+        </button>
+      ))
 
   return (
     <div className="para">
@@ -71,6 +89,7 @@ function Paragraph({ id, speaker, words, gaps, selFrom, selTo, caret, blocked, e
           return (
             <Fragment key={i}>
               {restoreButtons(i)}
+              {chipButtons(i)}
               <span className={classes.join(' ')} data-w="" data-first={i === 0 ? '' : undefined}>
                 {i === editAt ? <WordEditor clip={clipName(file) as string} index={index} draft={draft} onDraft={onDraft} onDone={onDone} /> : word.text}{' '}
               </span>
@@ -91,6 +110,7 @@ function same(a: ParagraphProps, b: ParagraphProps): boolean {
   return (
     a.speaker === b.speaker && a.editAt === b.editAt && a.draft === b.draft && a.naming === b.naming && a.selFrom === b.selFrom && a.selTo === b.selTo && a.caret === b.caret && a.blocked === b.blocked &&
     a.words.length === b.words.length && a.words.every((w, i) => w.word === b.words[i].word) &&
+    a.chips.length === b.chips.length && a.chips.every((c, i) => c.at === b.chips[i].at && c.id === b.chips[i].id && c.label === b.chips[i].label) &&
     a.gaps.length === b.gaps.length && a.gaps.every((g, i) => g.at === b.gaps[i].at && g.cutId === b.gaps[i].cutId && g.side === b.gaps[i].side && g.count === b.gaps[i].count)
   )
 }

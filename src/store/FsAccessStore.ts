@@ -1,7 +1,7 @@
-import type { ReelSettings, RenderStatus, Summary, Transcript } from '../core/types'
-import { parseSettings, parseStatus, parseStyle, parseSummary } from './parse'
+import type { Layer, ReelSettings, RenderStatus, Summary, Transcript } from '../core/types'
+import { parseLayers, parseSettings, parseStatus, parseStyle, parseSummary } from './parse'
 import { WATCHED_FILES, WriteConflictError, isClipName } from './ProjectStore'
-import type { ChangeKind, FileRead, ProjectStore, StyleReading } from './ProjectStore'
+import type { ChangeKind, FileRead, LayersRead, ProjectStore, StyleReading } from './ProjectStore'
 import { TranscriptFiles } from './TranscriptFiles'
 import { clipName } from '../core/clipName'
 
@@ -27,6 +27,8 @@ export class FsAccessStore implements ProjectStore {
   private readonly watchers = new Set<Seen>()
   /** The files that were there when last looked for. */
   private readonly there = new Set<string>()
+  /** What layers.json held besides its list when last read. */
+  private layersRest: Record<string, unknown> = {}
   private readonly transcripts = new TranscriptFiles({
     open: (path) => this.openNested(path),
     write: async (path, text) => {
@@ -48,11 +50,30 @@ export class FsAccessStore implements ProjectStore {
   }
 
   async writeCuts(text: string, expectedModified?: number | null): Promise<number> {
-    if (expectedModified !== undefined) {
-      const current = (await this.getFile(WATCHED_FILES.cuts))?.lastModified ?? null
-      if (current !== null && current !== expectedModified) throw new WriteConflictError()
-    }
+    await this.expect(WATCHED_FILES.cuts, expectedModified)
     return this.writeOwn(WATCHED_FILES.cuts, text)
+  }
+
+  async readLayers(): Promise<LayersRead | null> {
+    const file = await this.readFile(WATCHED_FILES.layers)
+    if (!file) return null
+    const { layers, rest } = parseLayers(file.text)
+    this.layersRest = rest
+    return { layers, modified: file.modified }
+  }
+
+  async writeLayers(layers: Layer[], expectedModified?: number | null): Promise<number> {
+    const text = JSON.stringify({ ...this.layersRest, version: 1, layers }, null, 2) + '\n'
+    parseLayers(text)
+    await this.expect(WATCHED_FILES.layers, expectedModified)
+    return this.writeOwn(WATCHED_FILES.layers, text)
+  }
+
+  /** Refuses to go on when the file is there and is not the version the caller last saw. */
+  private async expect(name: string, modified: number | null | undefined): Promise<void> {
+    if (modified === undefined) return
+    const current = (await this.getFile(name))?.lastModified ?? null
+    if (current !== null && current !== modified) throw new WriteConflictError(name)
   }
 
   async readSummary(): Promise<Summary | null> {

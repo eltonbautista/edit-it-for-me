@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useEffect, useReducer, useRef } from 'react'
-import type { Cut, Transcript, Word } from '../core/types'
+import type { Cut, TitleLayer, Transcript, Word } from '../core/types'
 import { projectReducer } from '../state/projectReducer'
 import type { ProjectAction, ProjectState } from '../state/projectReducer'
 import { ProjectContext } from '../state/useProject'
@@ -808,5 +808,131 @@ describe('ScriptView', () => {
   it('says so when there are no cuts', () => {
     setup('')
     expect(screen.getByText(/No cuts yet/)).toBeInTheDocument()
+  })
+})
+
+describe('ScriptView: titles', () => {
+  const lopez: TitleLayer = { id: 't', file: 'a.mp4', start: 1, end: 2.8, kind: 'title', text: 'Maria Lopez', subtitle: 'Researcher', style: 'lower-third' }
+  const add = () => screen.getByRole('button', { name: 'Add title' })
+  const chip = () => screen.getByRole('button', { name: /^Title Maria Lopez/ })
+  const chips = () => [...script().querySelectorAll('[data-layer]')]
+  const field = (name: string) => screen.getByRole('textbox', { name })
+  const save = () => screen.getByRole('button', { name: 'Save title' })
+
+  it('adds one over the words selected', async () => {
+    const { user } = setup()
+    expect(add()).toBeDisabled()
+    await drag(user, 'two', 'three')
+    await user.click(add())
+    expect(field('Title')).toHaveFocus()
+    expect(screen.getByRole('form', { name: 'Add title' })).toHaveTextContent('two three')
+    await user.type(field('Title'), 'Maria Lopez')
+    await user.type(field('Second line'), 'Researcher')
+    await user.click(save())
+    expect(state.layers).toEqual([{ ...lopez, id: expect.any(String) }])
+    expect(chip().nextElementSibling).toBe(word('two'))
+    expect(screen.queryByRole('form')).toBeNull()
+    expect(shown()).toBe('one two three four five. six seven eight')
+  })
+
+  it('can be a headline with one line', async () => {
+    const { user } = setup()
+    await drag(user, 'six', 'seven')
+    await user.click(add())
+    await user.type(field('Title'), '  Day   two  ')
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Style' }), 'headline')
+    await user.keyboard('{Enter}')
+    await user.click(save())
+    expect(state.layers[0]).toMatchObject({ file: 'b.mp4', start: 0, end: 1.8, text: 'Day two', subtitle: null, style: 'headline' })
+  })
+
+  it('takes no empty title', async () => {
+    const { user } = setup()
+    await drag(user, 'two', 'three')
+    await user.click(add())
+    await user.click(save())
+    expect(field('Title')).toHaveAttribute('aria-invalid', 'true')
+    expect(state.layers).toEqual([])
+  })
+
+  it('edits one from its chip, keeping what it does not know, and undo takes it back', async () => {
+    const known = { ...lopez, note: 'from Claude' }
+    const { user } = setup(CUTS, { layers: [known] })
+    await user.click(chip())
+    expect(screen.getByRole('form', { name: 'Edit title' })).toBeInTheDocument()
+    expect(field('Title')).toHaveValue('Maria Lopez')
+    await user.clear(field('Title'))
+    await user.type(field('Title'), 'M. Lopez{Enter}')
+    expect(state.layers).toEqual([{ ...known, text: 'M. Lopez' }])
+    dispatch({ type: 'undo' })
+    expect(state.layers).toEqual([known])
+  })
+
+  it('removes one, and undo brings it back', async () => {
+    const { user } = setup(CUTS, { layers: [lopez] })
+    await user.click(chip())
+    await user.click(screen.getByRole('button', { name: 'Remove title' }))
+    expect(state.layers).toEqual([])
+    expect(chips()).toEqual([])
+    dispatch({ type: 'undo' })
+    expect(chips()).toHaveLength(1)
+  })
+
+  it('works by keyboard: Enter on the chip, Escape back to it', async () => {
+    const { user } = setup(CUTS, { layers: [lopez] })
+    chip().focus()
+    await user.keyboard('{Enter}')
+    expect(field('Title')).toHaveFocus()
+    await user.keyboard('x{Escape}')
+    expect(screen.queryByRole('form')).toBeNull()
+    expect(chip()).toHaveFocus()
+    expect(state.layers).toEqual([lopez])
+  })
+
+  it('lists a title whose words are gone, to be removed, and shows it again when they come back', async () => {
+    const { user } = setup(CUTS, { layers: [lopez] })
+    await drag(user, 'two', 'three')
+    await user.keyboard('{Delete}')
+    expect(chips()).toEqual([])
+    const list = screen.getByRole('list', { name: 'Titles not in the script' })
+    expect(list).toHaveTextContent('Maria Lopez')
+    expect(list).toHaveTextContent('not in the edit')
+    dispatch({ type: 'undo' })
+    expect(chips()).toHaveLength(1)
+    expect(screen.queryByRole('list', { name: 'Titles not in the script' })).toBeNull()
+    await drag(user, 'two', 'three')
+    await user.keyboard('{Delete}')
+    await user.click(screen.getByRole('button', { name: 'Remove Maria Lopez' }))
+    expect(state.layers).toEqual([])
+  })
+
+  it('keeps one chip over a removed word, and two when the footage is there twice', async () => {
+    setup('a.mp4 0 1.9\na.mp4 2.9 5\na.mp4 0 5\n', { layers: [{ ...lopez, end: 3.8 }] })
+    expect(chips()).toHaveLength(2)
+  })
+
+  it('shows none for a layer of another kind, and keeps it', async () => {
+    const other = { id: 'b', file: 'a.mp4', start: 0, end: 5, kind: 'broll' }
+    const { user } = setup(CUTS, { layers: [other] })
+    expect(chips()).toEqual([])
+    expect(screen.queryByRole('list', { name: 'Titles not in the script' })).toBeNull()
+    await drag(user, 'two', 'three')
+    await user.click(add())
+    await user.type(field('Title'), 'Hi{Enter}')
+    expect(state.layers[0]).toBe(other)
+  })
+
+  it('shows its text only as text', () => {
+    setup(CUTS, { layers: [{ ...lopez, text: '<img src=x>' }] })
+    expect(screen.getByRole('button', { name: /^Title <img src=x>/ })).toHaveTextContent('<img src=x>')
+    expect(script().querySelector('img')).toBeNull()
+  })
+
+  it('takes no changes while layers.json can not be read', async () => {
+    const { user } = setup(CUTS, { layers: [lopez], layersError: 'layers.json is not valid JSON' })
+    await drag(user, 'two', 'three')
+    expect(add()).toBeDisabled()
+    await user.click(chip())
+    expect(save()).toBeDisabled()
   })
 })

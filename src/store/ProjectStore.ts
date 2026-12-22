@@ -1,11 +1,12 @@
-import type { ReelSettings, RenderStatus, StyleProfile, Summary, Transcript } from '../core/types'
+import type { Layer, ReelSettings, RenderStatus, StyleProfile, Summary, Transcript } from '../core/types'
 
-/** What changed on disk. Maps to cuts.txt, summary.json, reel.settings.json, reel.mp4 and status.json. */
-export type ChangeKind = 'cuts' | 'summary' | 'settings' | 'render' | 'status'
+/** What changed on disk. Maps to cuts.txt, layers.json, summary.json, reel.settings.json, reel.mp4 and status.json. */
+export type ChangeKind = 'cuts' | 'layers' | 'summary' | 'settings' | 'render' | 'status'
 
 /** File name behind each kind of change. */
 export const WATCHED_FILES: Record<ChangeKind, string> = {
   cuts: 'cuts.txt',
+  layers: 'layers.json',
   summary: 'summary.json',
   settings: 'reel.settings.json',
   render: 'reel.mp4',
@@ -30,6 +31,11 @@ export interface StyleReading {
   sheetUrl: string | null
 }
 
+export interface LayersRead {
+  layers: Layer[]
+  modified: number
+}
+
 export interface FileRead {
   text: string
   /** lastModified in ms. Changes whenever the file is written, by anyone. */
@@ -51,6 +57,14 @@ export interface ProjectStore {
    * refused with a WriteConflictError when the file on disk is a different version, so it never overwrites silently.
    */
   writeCuts(text: string, expectedModified?: number | null): Promise<number>
+  /** null when there is no layers.json. Rejects with an Error saying what is wrong when it is not valid. */
+  readLayers(): Promise<LayersRead | null>
+  /**
+   * Creates or overwrites layers.json and returns the new `modified`. Refused like writeCuts when the file is not the
+   * `expectedModified` one. Anything else the file held when last read is written back with it. Rejects layers that
+   * would not be read back.
+   */
+  writeLayers(layers: Layer[], expectedModified?: number | null): Promise<number>
   /** null when summary.json does not exist. Rejects with an Error when it exists but is not valid. */
   readSummary(): Promise<Summary | null>
   /** null when reel.settings.json does not exist; otherwise the file merged over DEFAULT_SETTINGS. Rejects when invalid. */

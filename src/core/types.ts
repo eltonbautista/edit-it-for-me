@@ -156,6 +156,30 @@ export interface Transcript {
   peaks: number[]
 }
 
+/**
+ * One thing laid over the reel (layers.json). It sits on a moment of a clip, `start` to `end` seconds into `file`, so
+ * it follows that footage around the edit. A layer read from the file keeps any fields it has beyond these.
+ */
+export interface LayerBase {
+  id: string
+  file: string
+  start: number
+  end: number
+  kind: string
+}
+
+/** A title or lower third. */
+export interface TitleLayer extends LayerBase {
+  kind: 'title'
+  text: string
+  /** The second line; a file may leave it out. */
+  subtitle: string | null
+  style: 'lower-third' | 'headline'
+}
+
+/** A title, or a layer of a kind this version does not draw, which is kept as it is. */
+export type Layer = TitleLayer | LayerBase
+
 /** summary.json, written by summarize.py */
 export interface Summary {
   version: 1

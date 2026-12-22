@@ -53,12 +53,14 @@ export function editTime(cuts: Cut[], durations: Durations, cutIndex: number, ti
   return cut ? offset + Math.min(Math.max(time - cut.start, 0), lengthOf(cut, durations)) : offset
 }
 
+/** One line, without control characters and half characters, as captions.printable gives it. */
+export const printable = (text: string) => text.split(/\s+/).join(' ').replace(/[\p{Cc}\p{Cs}]/gu, '').trim()
+
 /** The words the edit says, in order. The rules are reel_words in captions.py, so preview and render agree. */
 export function editWords(words: ScriptWord[], cuts: Cut[], durations: Durations): TimedWord[] {
   const offsets = cutStarts(cuts, durations)
   const timed = words.flatMap(({ key, cutIndex, word }) => {
-    // one line, without control characters and half characters
-    const text = word.text.split(/\s+/).join(' ').replace(/[\p{Cc}\p{Cs}]/gu, '').trim()
+    const text = printable(word.text)
     if (!text) return []
     const cut = cuts[cutIndex]
     const at = (time: number) => offsets[cutIndex] + Math.min(Math.max(time - cut.start, 0), lengthOf(cut, durations))

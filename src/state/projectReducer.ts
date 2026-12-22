@@ -2,8 +2,14 @@ import { duplicateCut, moveCut, removeCut, splitCut, trimCut } from '../core/cut
 import { parseCuts, serializeCuts } from '../core/cutsFile'
 import { durationOf, nameOf } from '../core/clipName'
 import { DEFAULT_SETTINGS } from '../core/types'
-import type { Cut, CutsDoc, ParseError, ReelSettings, RenderStatus, Summary, Transcript } from '../core/types'
-import type { FileRead } from '../store/ProjectStore'
+import type { Cut, CutsDoc, Layer, ParseError, ReelSettings, RenderStatus, Summary, Transcript } from '../core/types'
+import type { FileRead, LayersRead } from '../store/ProjectStore'
+
+/** One state of the edit that undo can go back to. */
+export interface Step {
+  cuts: Cut[]
+  layers: Layer[]
+}
 
 export interface ProjectState {
   phase: 'welcome' | 'loading' | 'ready'
@@ -23,9 +29,20 @@ export interface ProjectState {
    */
   conflict: { diskText: string; diskModified: number | null; clean?: true } | null
   dirty: boolean
-  /** Earlier cut lists for undo, oldest first, and the undone ones for redo, next last. */
-  past: Cut[][]
-  future: Cut[][]
+  /** layers.json: titles and whatever else is laid over the reel. */
+  layers: Layer[]
+  /** As lastModified, for layers.json. */
+  layersModified: number | null
+  layersDirty: boolean
+  /** Why layers.json can't be read. While set, layers are not changed, so the file is never overwritten. */
+  layersError: string | null
+  /** As conflict, for layers.json. */
+  layersConflict: { layers: Layer[]; modified: number | null; clean?: true } | null
+  /** Apart from saveError, so that a failure of each file is retried only by its own button. */
+  layersSaveError: string | null
+  /** Earlier states for undo, oldest first, and the undone ones for redo, next last. */
+  past: Step[]
+  future: Step[]
   /** How many cut lists read from disk have replaced the shown one: after one, an id may name other footage. */
   reloads: number
   /** By clipName. Holds the user's corrections, including any not on disk yet. */
@@ -70,7 +87,16 @@ export type ProjectAction =
       status?: RenderStatus | null
       settingsError?: string | null
       summaryError?: string | null
+      layers?: LayersRead | null
+      layersError?: string | null
     }
+  /** layers.json as someone else left it (null: deleted), or why it can't be read. */
+  | { type: 'externalLayers'; read: LayersRead | null }
+  | { type: 'externalLayers'; error: string }
+  /** Adds, changes or removes layers. */
+  | { type: 'setLayers'; layers: Layer[] }
+  | { type: 'layersSaved'; layers: Layer[]; modified: number }
+  | { type: 'resolveLayersConflict'; choice: 'reload' | 'keep' }
   /** cuts.txt as someone else left it; modified null (and text '') means it was deleted, which keeps the edit shown. */
   | { type: 'externalCuts'; text: string; modified: number | null }
   /**
@@ -88,7 +114,7 @@ export type ProjectAction =
   | { type: 'durationFound'; file: string; duration: number }
   | { type: 'previewFailed'; file: string }
   /** `retry`: the transcripts named can be written again (cuts.txt always can). */
-  | { type: 'saveFailed'; what: 'cuts' | 'settings' | 'transcript'; message: string; retry?: true }
+  | { type: 'saveFailed'; what: 'cuts' | 'layers' | 'settings' | 'transcript'; message: string; retry?: true }
   | { type: 'retrySave' }
   | { type: 'clearSettingsError' }
   | { type: 'openFailed'; message: string }
@@ -125,6 +151,12 @@ export const initialState: ProjectState = {
   clips: [],
   conflict: null,
   dirty: false,
+  layers: [],
+  layersModified: null,
+  layersDirty: false,
+  layersError: null,
+  layersConflict: null,
+  layersSaveError: null,
   past: [],
   future: [],
   reloads: 0,
@@ -221,6 +253,41 @@ function withCuts(state: ProjectState, cuts: Cut[]): ProjectState {
   return { ...state, doc: { ...state.doc, cuts }, dirty: true, conflict, selectedId, saveError: clearedBy(state, 'cuts') }
 }
 
+/** Puts other layers in place of the shown ones, to be saved like any edit. */
+function withLayers(state: ProjectState, layers: Layer[]): ProjectState {
+  return { ...state, layers, layersDirty: true, layersSaveError: null }
+}
+
+/** The step before this change, added to the history. */
+const remember = (state: ProjectState): Step[] => [...state.past, { cuts: state.doc.cuts, layers: state.layers }].slice(-HISTORY_STEPS)
+
+/** The edit as an earlier or undone step had it; null when that would change a file that can't be written now. */
+function goTo(state: ProjectState, step: Step | undefined): ProjectState | null {
+  if (!step || state.readOnly || state.conflict) return null
+  const layersChange = step.layers !== state.layers
+  if (layersChange && (state.layersError || state.layersConflict)) return null
+  const next = step.cuts === state.doc.cuts ? state : withCuts(state, step.cuts)
+  return layersChange ? withLayers(next, step.layers) : next
+}
+
+/** layers.json as read from disk, against what is shown. */
+function externalLayers(state: ProjectState, read: LayersRead | null): ProjectState {
+  const base = { ...state, layersError: null }
+  const modified = read?.modified ?? null
+  const unsaved = state.layersDirty && !state.layersConflict?.clean
+  // our own write coming back, or the file we knew returning after it had gone
+  if (modified === state.layersModified) return state.layersConflict?.clean ? { ...base, layersConflict: null, layersDirty: false } : base
+  if (!read) {
+    if (state.layers.length === 0) return { ...base, layersModified: null, layersDirty: false, layersConflict: null }
+    return { ...base, layersDirty: true, layersConflict: { layers: [], modified: null, ...(!unsaved && { clean: true as const }) } }
+  }
+  const same = JSON.stringify(read.layers) === JSON.stringify(state.layers)
+  if (unsaved && !same) return { ...base, layersConflict: { layers: read.layers, modified: read.modified } }
+  // Someone else's layers are now shown, and undo must not bring back the ones from before them.
+  const taken = same ? {} : { layers: read.layers, past: [], future: [] }
+  return { ...base, ...taken, layersModified: read.modified, layersDirty: false, layersConflict: null }
+}
+
 /** A new change to one file takes down its own failure notice, not one about another file. */
 function clearedBy(state: ProjectState, what: NonNullable<ProjectState['saveError']>['what']): ProjectState['saveError'] {
   return state.saveError?.what === what ? null : state.saveError
@@ -249,7 +316,27 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
         status: action.status ?? null,
         settingsError: action.settingsError ?? null,
         summaryError: action.summaryError ?? null,
+        layers: action.layers?.layers ?? [],
+        layersModified: action.layers?.modified ?? null,
+        layersError: action.layersError ?? null,
       }
+
+    case 'externalLayers':
+      return 'error' in action ? { ...state, layersError: action.error } : externalLayers(state, action.read)
+
+    case 'setLayers':
+      if (state.readOnly || state.conflict || state.layersError || state.layersConflict) return state
+      return { ...withLayers(state, action.layers), past: remember(state), future: [] }
+
+    case 'layersSaved':
+      return { ...state, layersModified: action.modified, layersDirty: state.layers !== action.layers, layersSaveError: null }
+
+    case 'resolveLayersConflict': {
+      if (!state.layersConflict) return state
+      const { layers, modified } = state.layersConflict
+      if (action.choice === 'keep') return { ...state, layersConflict: null, layersModified: modified }
+      return { ...state, layers, layersModified: modified, layersDirty: false, layersConflict: null, past: [], future: [] }
+    }
 
     case 'externalCuts': {
       const unsaved = state.dirty && !state.conflict?.clean
@@ -290,20 +377,20 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
       if (sameCuts(cuts, state.doc.cuts)) return state // e.g. a row dropped where it was: no undo step, no write
       const next = withCuts(state, cuts)
       if (action.edit.op === 'add') next.selectedId = action.edit.cut.id
-      const past = action.again && state.past.length > 0 ? state.past : [...state.past, state.doc.cuts].slice(-HISTORY_STEPS)
+      const past = action.again && state.past.length > 0 ? state.past : remember(state)
       return { ...next, past, future: [] }
     }
 
     case 'undo': {
-      const cuts = state.past.at(-1)
-      if (!cuts || state.readOnly || state.conflict) return state
-      return { ...withCuts(state, cuts), past: state.past.slice(0, -1), future: [...state.future, state.doc.cuts] }
+      const next = goTo(state, state.past.at(-1))
+      if (!next) return state
+      return { ...next, past: state.past.slice(0, -1), future: [...state.future, { cuts: state.doc.cuts, layers: state.layers }] }
     }
 
     case 'redo': {
-      const cuts = state.future.at(-1)
-      if (!cuts || state.readOnly || state.conflict) return state
-      return { ...withCuts(state, cuts), past: [...state.past, state.doc.cuts], future: state.future.slice(0, -1) }
+      const next = goTo(state, state.future.at(-1))
+      if (!next) return state
+      return { ...next, past: remember(state), future: state.future.slice(0, -1) }
     }
 
     case 'setTranscript':
@@ -333,10 +420,11 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
       return { ...state, durations: { ...state.durations, [nameOf(action.file)]: action.duration } }
 
     case 'saveFailed':
+      if (action.what === 'layers') return { ...state, layersSaveError: action.message }
       return { ...state, saveError: { what: action.what, message: action.message, ...(action.retry && { retry: action.retry }) } }
 
     case 'retrySave':
-      return { ...state, saveError: null }
+      return { ...state, saveError: null, layersSaveError: null }
 
     case 'openFailed':
       return { ...state, openError: action.message, phase: state.phase === 'loading' ? 'welcome' : state.phase }

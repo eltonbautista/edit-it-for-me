@@ -1,5 +1,7 @@
+import { clipName } from '../core/clipName'
+import { TITLE_CHARS } from '../core/layers'
 import { DEFAULT_SETTINGS } from '../core/types'
-import type { ReelSettings, RenderStatus, StyleBreakdown, StyleProfile, Summary, Transcript, Word } from '../core/types'
+import type { Layer, ReelSettings, RenderStatus, StyleBreakdown, StyleProfile, Summary, Transcript, Word } from '../core/types'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -152,4 +154,51 @@ export function parseTranscript(text: string): Transcript | null {
     isTextOrNull(data.language) && Array.isArray(data.words) && data.words.every(isWord) &&
     Array.isArray(data.peaks) && data.peaks.every(isUsableNumber)
   return ok ? (data as unknown as Transcript) : null
+}
+
+const MAX_LAYERS_CHARS = 1_000_000
+const MAX_LAYERS = 500
+
+/** Characters as Python counts them, so an emoji is one. */
+const hasText = (v: unknown, longest: number) => typeof v === 'string' && v !== '' && [...v].length <= longest
+const isTime = (v: unknown): v is number => typeof v === 'number' && Math.abs(v) < 1e12
+
+/** What is wrong with a layer, or null. _problem in assets/script/layers.py refuses the same ones. */
+function layerProblem(layer: unknown): string | null {
+  if (!isRecord(layer)) return 'it is not an object'
+  const { id, file, start, end, kind } = layer
+  if (!hasText(id, 100)) return '"id" must be some text'
+  if (!hasText(file, 500) || (file as string).includes('\0') || clipName(file as string) === null) {
+    return '"file" must name a clip in the project folder'
+  }
+  if (!isTime(start) || !isTime(end) || start < 0 || end <= start) {
+    return '"start" and "end" must be seconds in the clip, the end after the start'
+  }
+  if (!hasText(kind, 40)) return '"kind" must say what it is'
+  if (kind !== 'title') return null
+  const { text, subtitle, style } = layer
+  if (!hasText(text, TITLE_CHARS) || (text as string).trim() === '') return `"text" must be 1 to ${TITLE_CHARS} characters`
+  if (subtitle !== undefined && subtitle !== null && !(typeof subtitle === 'string' && [...subtitle].length <= TITLE_CHARS)) {
+    return `"subtitle" must be at most ${TITLE_CHARS} characters, or null`
+  }
+  return style === 'headline' || style === 'lower-third' ? null : '"style" must be one of headline, lower-third'
+}
+
+/**
+ * Reads layers.json: the layers as they are, unknown fields and kinds included, and whatever else the file holds
+ * (`rest`), to be written back. Throws an Error saying what is wrong.
+ */
+export function parseLayers(text: string): { layers: Layer[]; rest: Record<string, unknown> } {
+  if (text.length > MAX_LAYERS_CHARS) throw new Error('layers.json is too big to be a list of layers')
+  const data = parseJson(text, 'layers.json')
+  if (!isRecord(data) || data.version !== 1 || !Array.isArray(data.layers) || data.layers.length > MAX_LAYERS) {
+    throw new Error(`layers.json must hold "version": 1 and a list of at most ${MAX_LAYERS} "layers"`)
+  }
+  const ids = new Set<unknown>()
+  data.layers.forEach((layer: unknown, i) => {
+    const problem = layerProblem(layer) ?? (ids.has((layer as Layer).id) ? '"id" is used twice' : null)
+    if (problem) throw new Error(`layers.json: layer ${i + 1}: ${problem}`)
+    ids.add((layer as Layer).id)
+  })
+  return { layers: data.layers as Layer[], rest: data }
 }

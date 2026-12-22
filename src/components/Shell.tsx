@@ -59,7 +59,7 @@ function Project() {
     setPreviewClip(file)
     setPreviewView('source')
   }
-  const cutsUnsaved = state.saveError?.what === 'cuts'
+  const notSaved = state.saveError?.what === 'cuts' || state.layersSaveError !== null || state.conflict !== null || state.layersConflict !== null
   const clipboardRef = useRef<Cut[]>([])
   const [chosen, setChosen] = useState<Tab | null>(null)
   // Until the person picks one: the script as soon as there is something to read in it.
@@ -76,8 +76,8 @@ function Project() {
     <div className="project">
       <header className="main__head">
         <h1>{state.storeName}</h1>
-        <span className={`main__status${state.dirty || cutsUnsaved ? ' main__status--dirty' : ''}`}>
-          {cutsUnsaved || state.conflict ? 'Not saved' : state.dirty ? 'Saving…' : 'Saved'}
+        <span className={`main__status${state.dirty || state.layersDirty || notSaved ? ' main__status--dirty' : ''}`}>
+          {notSaved ? 'Not saved' : state.dirty || state.layersDirty ? 'Saving…' : 'Saved'}
         </span>
       </header>
       <div className="project__board">

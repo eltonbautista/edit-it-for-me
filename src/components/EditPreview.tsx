@@ -4,6 +4,7 @@ import { editTime } from '../core/playback'
 import type { CutPlayerApi } from '../hooks/useCutPlayer'
 import { useProject } from '../state/useProject'
 import { CaptionOverlay } from './CaptionOverlay'
+import { TitleOverlay } from './TitleOverlay'
 import { mmss } from './mmss'
 
 /** Space plays or pauses, except where it types, ticks or presses something. */
@@ -55,6 +56,7 @@ export function EditPreview({ player }: { player: CutPlayerApi }) {
       <div className="prev__frame" style={{ aspectRatio: `${across} / ${down}`, width: `min(100%, ${Math.round((360 * across) / down)}px)` }}
         onClick={player.toggle}>
         <video ref={player.videoRef} playsInline preload="auto" style={{ objectFit: settings.fit === 'blur' ? 'contain' : 'cover' }} />
+        <TitleOverlay onTick={player.onTick} />
         {settings.captions && <CaptionOverlay onTick={player.onTick} />}
       </div>
       <Transport player={player} />

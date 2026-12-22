@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
-import type { KeyboardEvent, RefObject } from 'react'
+import type { KeyboardEvent, ReactNode, RefObject } from 'react'
 import { findWords } from '../core/script'
 import type { ScriptWord } from '../core/script'
 
@@ -7,13 +7,15 @@ interface ScriptSearchProps {
   words: ScriptWord[]
   /** The script's element: its data-w elements are the words, in the order of `words`. */
   root: RefObject<HTMLElement | null>
+  /** Kept in the same bar, so it stays in reach down a long script. */
+  children?: ReactNode
 }
 
 /**
  * Finds words and phrases in the script. Matches are marked on the elements themselves, so typing here re-renders
  * nothing but this box.
  */
-export function ScriptSearch({ words, root }: ScriptSearchProps) {
+export function ScriptSearch({ words, root, children }: ScriptSearchProps) {
   const [query, setQuery] = useState('')
   // the match moved to, by its first word, so an edit elsewhere doesn't move on to another one
   const [at, setAt] = useState<{ index: number; key: string | null }>({ index: 0, key: null })
@@ -67,6 +69,7 @@ export function ScriptSearch({ words, root }: ScriptSearchProps) {
       <span className="search__count" role="status">{query && count}</span>
       <button type="button" className="btn" aria-label="Previous match" disabled={matches.length === 0} onClick={() => go(-1)}>↑</button>
       <button type="button" className="btn" aria-label="Next match" disabled={matches.length === 0} onClick={() => go(1)}>↓</button>
+      {children}
     </div>
   )
 }

@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { act, render, screen } from '@testing-library/react'
 import { FakeDirectoryHandle, asHandle } from '../test/fakeFs'
+import type { Layer } from '../core/types'
 import { MemoryStore } from '../store/MemoryStore'
 import { ProjectProvider } from './ProjectProvider'
 import { useProject } from './useProject'
@@ -723,5 +724,88 @@ describe('ProjectProvider: undo and redo keys', () => {
     press(box, 'z', { metaKey: true })
     expect(api.state.doc.cuts).toHaveLength(2)
     box.remove()
+  })
+})
+
+describe('ProjectProvider: layers', () => {
+  const title = (id: string): Layer => ({ id, file: 'a.mp4', start: 0, end: 1, kind: 'title', text: id, subtitle: null, style: 'headline' })
+  const file = (...ids: string[]) => JSON.stringify({ version: 1, layers: ids.map(title) })
+  const ids = () => api.state.layers.map((layer) => layer.id)
+  const tick = (store: MemoryStore) => act(async () => { store.tick(); await vi.advanceTimersByTimeAsync(0) })
+  const set = (...wanted: string[]) => act(() => api.dispatch({ type: 'setLayers', layers: wanted.map(title) }))
+  const onDisk = async (store: MemoryStore) => (await store.readLayers())?.layers.map((layer) => layer.id)
+  const closes = () => {
+    const event = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(event)
+    return !event.defaultPrevented
+  }
+
+  it('loads them, and writes a change after the pause, asking before the tab closes until then', async () => {
+    const { store, writeCuts } = await mount({ 'cuts.txt': 'a.mp4 1 2\n', 'layers.json': file('t') })
+    expect(ids()).toEqual(['t'])
+    set('t', 'u')
+    expect(closes()).toBe(false)
+    await settle(400)
+    expect(await onDisk(store)).toEqual(['t', 'u'])
+    expect(closes()).toBe(true)
+    expect(writeCuts).not.toHaveBeenCalled()
+  })
+
+  it('writes no file when there are no layers', async () => {
+    const { store } = await mount({ 'cuts.txt': 'a.mp4 1 2\n' })
+    await settle(1000)
+    expect(await store.readLayers()).toBeNull()
+  })
+
+  it('shows a change made outside', async () => {
+    const { store } = await mount({})
+    store.externalWrite('layers.json', file('z'))
+    await tick(store)
+    expect(ids()).toEqual(['z'])
+  })
+
+  it('does not write over a change made just before the save', async () => {
+    const { store } = await mount({ 'layers.json': file('t') })
+    set('mine')
+    store.externalWrite('layers.json', file('theirs'))
+    await settle(400)
+    expect(await onDisk(store)).toEqual(['theirs'])
+    expect(api.state.layersConflict?.layers.map((l) => l.id)).toEqual(['theirs'])
+    expect(ids()).toEqual(['mine'])
+  })
+
+  it('says why an invalid file is not used, and leaves it alone', async () => {
+    const { store } = await mount({ 'layers.json': '{"version":1,' })
+    expect(api.state.layersError).toMatch(/layers\.json/)
+    set('mine')
+    await settle(1000)
+    expect(api.state.layers).toEqual([])
+    store.externalWrite('layers.json', file('fixed'))
+    await tick(store)
+    expect(api.state.layersError).toBeNull()
+    expect(ids()).toEqual(['fixed'])
+  })
+
+  it('keeps a change it could not save, and writes it on Retry', async () => {
+    const { store } = await mount({})
+    vi.spyOn(store, 'writeLayers').mockRejectedValueOnce(new Error('disk full'))
+    set('mine')
+    await settle(400)
+    expect(api.state.layersSaveError).toBe('disk full')
+    expect(closes()).toBe(false)
+    act(() => api.dispatch({ type: 'retrySave' }))
+    await settle(400)
+    expect(await onDisk(store)).toEqual(['mine'])
+  })
+
+  it('writes what is waiting before another folder is opened', async () => {
+    render(<ProjectProvider><Probe /></ProjectProvider>)
+    const first = new FakeDirectoryHandle('first', { 'layers.json': file('t') })
+    const recent = (dir: FakeDirectoryHandle) => ({ name: dir.name, handle: asHandle(dir), openedAt: 1 })
+    await act(async () => { await api.reopenRecent(recent(first)) })
+    await screen.findByText('ready')
+    act(() => api.dispatch({ type: 'setLayers', layers: [title('u')] }))
+    await act(async () => { await api.reopenRecent(recent(new FakeDirectoryHandle('second'))) })
+    expect(first.entryOf('layers.json')?.text).toContain('"u"')
   })
 })

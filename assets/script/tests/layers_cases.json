@@ -1,0 +1,49 @@
+{
+  "about": "Where layers land on the reel. Read by test_layers.py and by src/core/layers.test.ts, so the preview and the render can't drift apart. Shots are [clip, first frame of the clip, frames], layers [id, clip, start, end] in seconds, placed [id, first reel frame, frames]; all at 30 fps.",
+  "place": [
+    { "name": "a moment inside one shot", "shots": [["a.mp4", 0, 90]], "layers": [["t", "a.mp4", 1, 2]], "placed": [["t", 30, 30]] },
+    { "name": "footage cut from before it moves it earlier", "shots": [["a.mp4", 30, 60]], "layers": [["t", "a.mp4", 1.5, 2]], "placed": [["t", 15, 15]] },
+    { "name": "it follows its footage when that is moved", "shots": [["b.mp4", 0, 30], ["a.mp4", 0, 60]], "layers": [["t", "a.mp4", 0.5, 1]], "placed": [["t", 45, 15]] },
+    { "name": "a removed word inside it leaves one title across the join", "shots": [["a.mp4", 0, 45], ["a.mp4", 60, 60]], "layers": [["t", "a.mp4", 1, 3]], "placed": [["t", 30, 45]] },
+    { "name": "shots that carry straight on are one title", "shots": [["a.mp4", 0, 45], ["a.mp4", 45, 45]], "layers": [["t", "a.mp4", 1, 2]], "placed": [["t", 30, 30]] },
+    { "name": "footage that is there twice shows it twice", "shots": [["a.mp4", 0, 60], ["a.mp4", 0, 60]], "layers": [["t", "a.mp4", 0.5, 1.5]], "placed": [["t", 15, 30], ["t", 75, 30]] },
+    { "name": "other footage put into the middle of it parts it", "shots": [["a.mp4", 0, 45], ["b.mp4", 0, 30], ["a.mp4", 60, 30]], "layers": [["t", "a.mp4", 1, 3]], "placed": [["t", 30, 15], ["t", 75, 30]] },
+    { "name": "halves played the other way round are two", "shots": [["a.mp4", 60, 30], ["a.mp4", 30, 30]], "layers": [["t", "a.mp4", 1, 3]], "placed": [["t", 0, 30], ["t", 30, 30]] },
+    { "name": "a moment that has been removed is nowhere", "shots": [["a.mp4", 0, 30], ["a.mp4", 90, 30]], "layers": [["t", "a.mp4", 1.2, 2.8]], "placed": [] },
+    { "name": "a sliver under 0.1 s left at an edge is not shown", "shots": [["a.mp4", 0, 32]], "layers": [["t", "a.mp4", 1, 2]], "placed": [] },
+    { "name": "a layer that is itself shorter than that still shows", "shots": [["a.mp4", 0, 90]], "layers": [["t", "a.mp4", 1.0, 1.05]], "placed": [["t", 30, 2]] },
+    { "name": "one clip written two ways", "shots": [["sub/a.mp4", 0, 90]], "layers": [["t", "./sub//a.mp4", 1, 2]], "placed": [["t", 30, 30]] },
+    { "name": "layers are placed one by one", "shots": [["a.mp4", 0, 90]], "layers": [["t", "a.mp4", 1, 2], ["u", "b.mp4", 0, 1], ["v", "a.mp4", 0, 0.5]], "placed": [["t", 30, 30], ["v", 0, 15]] }
+  ],
+  "onScreen": {
+    "about": "Placed titles are [id, style, first frame, frames], in the order of layers.json. Of one style the latest to start is shown, and the one before it comes back.",
+    "placed": [["a", "lower-third", 0, 100], ["b", "lower-third", 20, 30], ["h", "headline", 10, 30], ["c", "lower-third", 20, 10]],
+    "at": [[0, ["a"]], [10, ["h", "a"]], [20, ["h", "c"]], [30, ["h", "b"]], [40, ["b"]], [50, ["a"]], [99, ["a"]], [100, []]]
+  },
+  "wrap": [
+    { "text": "Maria Lopez", "chars": 26, "lines": ["Maria Lopez"] },
+    { "text": "Head of research at the Institute for Coastal Studies", "chars": 36, "lines": ["Head of research at the", "Institute for Coastal Studies"] },
+    { "text": "What we learned after three years of measuring the tides at Kampot harbour", "chars": 20, "lines": ["What we learned after three years of", "measuring the tides at Kampot harbour"] }
+  ],
+  "valid": [
+    { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "title", "text": "Hello", "subtitle": null, "style": "headline" },
+    { "id": "2", "file": "sub/a.mp4", "start": 0.5, "end": 9, "kind": "title", "text": "Hello", "style": "lower-third", "note": "kept" },
+    { "id": "3", "file": "a.mp4", "start": 0, "end": 1, "kind": "broll", "source": "b.mp4" }
+  ],
+  "invalid": [
+    { "why": "not an object", "layer": "title" },
+    { "why": "no id", "layer": { "file": "a.mp4", "start": 0, "end": 1, "kind": "broll" } },
+    { "why": "a file outside the folder", "layer": { "id": "1", "file": "../a.mp4", "start": 0, "end": 1, "kind": "broll" } },
+    { "why": "a full path", "layer": { "id": "1", "file": "/tmp/a.mp4", "start": 0, "end": 1, "kind": "broll" } },
+    { "why": "no file", "layer": { "id": "1", "file": "", "start": 0, "end": 1, "kind": "broll" } },
+    { "why": "a time before the clip", "layer": { "id": "1", "file": "a.mp4", "start": -1, "end": 1, "kind": "broll" } },
+    { "why": "an end before the start", "layer": { "id": "1", "file": "a.mp4", "start": 2, "end": 1, "kind": "broll" } },
+    { "why": "a time that is text", "layer": { "id": "1", "file": "a.mp4", "start": "0", "end": 1, "kind": "broll" } },
+    { "why": "a time too big to work with", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1e13, "kind": "broll" } },
+    { "why": "no kind", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1 } },
+    { "why": "a title with no text", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "title", "text": "  ", "style": "headline" } },
+    { "why": "text that is too long", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "title", "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "style": "headline" } },
+    { "why": "a second line that is not text", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "title", "text": "a", "subtitle": 2, "style": "headline" } },
+    { "why": "a style there is none of", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "title", "text": "a", "style": "banner" } }
+  ]
+}

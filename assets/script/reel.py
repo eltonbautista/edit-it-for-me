@@ -4,16 +4,18 @@ reel.py - one command from a folder of clips to a finished reel.
 
   python3 reel.py FOLDER            render once
   python3 reel.py FOLDER --watch    leave it running: it re-renders whenever cuts.txt, reel.settings.json,
-                                    narration.txt, a transcript or the clips change (the app shows each new reel.mp4)
+                                    narration.txt, layers.json, a transcript or the clips change (the app shows each
+                                    new reel.mp4)
 
 It reads everything from the folder, so there is nothing to type:
   reel.settings.json   the options set in the app (fit, music, captions, beat sync, reframe, ...)
   cuts.txt             which parts of which clips (made for you from the footage if it is missing)
   narration.txt        optional voiceover, one line per cut, spoken with macOS `say`
+  layers.json          titles and lower thirds, each on a moment of a clip (layers.py; added in the app)
 
 Steps: make a first cut if there is none (every clip whole, or suggested highlights) -> snap cuts to the music's
 beat -> take out pauses -> transcribe the clips and tell the speakers apart (transcribe.py and speakers.py, once
-each) -> follow faces in landscape clips -> draw captions from the transcripts -> render (render.py, soundtrack.py,
+each) -> follow faces in landscape clips -> draw captions from the transcripts and the titles -> render (render.py, soundtrack.py,
 and studiosound.py when Studio Sound is on)
 -> mix music and narration -> reel.mp4, and the words as subtitle files in exports/. Your cuts.txt is never changed by the beat snapping: the snapped
 timings are used for the render only.
@@ -40,7 +42,7 @@ WORK = ".reel-work"
 OUTPUT = "reel.mp4"
 STATUS = "status.json"   # not in WATCHED: every render writes it, so --watch would set itself off
 HEARTBEAT = 60.0         # seconds; the app takes a "working" older than ten minutes for a command that has gone
-WATCHED = ("cuts.txt", "reel.settings.json", "narration.txt")   # plus the music and voiceover files named in the settings
+WATCHED = ("cuts.txt", "reel.settings.json", "narration.txt", "layers.json")   # plus the music and voiceover files named in the settings
 
 
 def _use_project_python() -> None:
@@ -55,7 +57,7 @@ def _imports():
     """The heavy modules, imported only when a reel is made (so the re-exec above can happen first)."""
     sys.path.insert(0, str(SCRIPT_DIR))
     try:
-        import audiomix, beats, captions, exports, media, narrate, reframe, render, settings, soundtrack, style, suggest, transcribe  # noqa: F401
+        import audiomix, beats, captions, exports, layers, media, narrate, reframe, render, settings, soundtrack, style, suggest, transcribe  # noqa: F401
         import reel_maker, summarize  # noqa: F401
     except ImportError as err:
         sys.exit(f"Missing {err.name}. One-time setup: python3 -m venv .venv && .venv/bin/pip install -r assets/script/requirements.txt")
@@ -193,6 +195,7 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
     audiomix, beats, captions, narrate, reframe = m["audiomix"], m["beats"], m["captions"], m["narrate"], m["reframe"]
     style, render, soundtrack, transcribe, exports = m["style"], m["render"], m["soundtrack"], m["transcribe"], m["exports"]
     settings, suggest, reel_maker, summarize = m["settings"], m["suggest"], m["reel_maker"], m["summarize"]
+    layers = m["layers"]
     started = time.time()
     for name in (render.CACHE, WORK, transcribe.FOLDER, exports.FOLDER):
         settings.own_folder(folder, name)
@@ -205,6 +208,9 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
     not_footage = [os.path.normpath(name) for name in (reference, s["music"], s["voiceover"]) if name]
     clips = [] if cuts_file.exists() else suggest.footage(folder, not_footage)
     _check_names(folder, s, clips)
+    overlays = layers.load(folder)   # now, so that a bad file stops the render before the slow work
+    if any(layer["kind"] != "title" for layer in overlays):
+        say(f"Note: {layers.FILE} has layers of a kind this version does not draw; they are left out")
 
     # 0. the reference: a video whose edit yours should resemble
     profile = None
@@ -347,8 +353,12 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
                 say(f"Drawing {len(cues)} caption(s)" if cues else "No speech in the transcripts, so no captions")
                 track = captions.caption_track(cues, words, s["captionStyle"], s["captionPosition"], s["captionColor"],
                                                fmt, cache)
+            named = [replace(shot, src=Path(transcribe.clip_name(folder, shot.src))) for shot in shots]
+            titles = layers.title_tracks(layers.place(overlays, named, fmt.fps), fmt, s["captionColor"], cache,
+                                         s["captionPosition"] if s["captions"] else None)
+            tracks = titles + ([track] if track else [])
             say(f"Rendering {len(segments)} cuts...")
-            video = render.render_picture(shots, fmt, s["fit"], cache, crops, say, [track] if track else [])
+            video = render.render_picture(shots, fmt, s["fit"], cache, crops, say, tracks)
             sources = list(dict.fromkeys(shot.src for shot in shots))
             sounds, uncleaned = _sounds(folder, sources, cache, s["studioSound"], say)
             sound = work / "sound.wav"
@@ -357,9 +367,8 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
             used = {*(soundtrack.clip_sound(src, cache) for src in sources),
                     *(soundtrack.clean_file(src, cache) for src in sources),
                     *(reframe.faces_file(cache, src, size) for src, size in sizes.items())}
-            if track:
-                used |= {png for _, _, png in track.items}
-            stale = {*cache.glob("sound-*"), *cache.glob("faces-*.json"), *cache.glob("caption-*")}
+            used |= {png for each in tracks for _, _, png in each.items}
+            stale = {*cache.glob("sound-*"), *cache.glob("faces-*.json"), *cache.glob("caption-*"), *cache.glob("title-*")}
             for unused in stale - used:   # decoded sound is 690 MB an hour
                 unused.unlink()
         except RuntimeError as err:
@@ -466,7 +475,7 @@ def watch(folder: Path, render: Callable[[], Any], interval: float = 1.0, settle
         now = snapshot(folder)
         seen.update(made)
         if now == seen:   # nothing changed while it rendered: wait for something to
-            say("Waiting for changes to cuts.txt, the settings, narration.txt, the music, the transcripts or the clips "
+            say("Waiting for changes to cuts.txt, the settings, narration.txt, the titles, the music, the transcripts or the clips "
                 "(Ctrl+C to stop)")
             while now == seen:
                 sleep(interval)

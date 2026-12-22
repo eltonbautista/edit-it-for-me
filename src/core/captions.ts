@@ -40,10 +40,10 @@ export function groupWords(words: TimedWord[]): Caption[] {
   return captions
 }
 
-/** Splits a caption's words into two lines of similar length when one line would be too long. */
-export function wrap(words: string[]): string[][] {
+/** Splits a caption's or a title's words into two lines of similar length when one line would be too long. */
+export function wrap(words: string[], maxChars = MAX_CHARS): string[][] {
   const total = length(words.join(' '))
-  if (total <= MAX_CHARS || words.length < 2) return [words]
+  if (total <= maxChars || words.length < 2) return [words]
   let split = 0
   let bestGap = total
   let first = -1 // the length of the first line
@@ -51,7 +51,7 @@ export function wrap(words: string[]): string[][] {
     first += length(words[i - 1]) + 1
     const second = total - first - 1
     const gap = Math.abs(first - second)
-    if (Math.max(first, second) <= MAX_CHARS * 1.25 && gap < bestGap) {
+    if (Math.max(first, second) <= maxChars * 1.25 && gap < bestGap) {
       split = i
       bestGap = gap
     }

@@ -2,7 +2,7 @@ import { act, fireEvent, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { CutPlayerApi } from '../hooks/useCutPlayer'
 import { DEFAULT_SETTINGS } from '../core/types'
-import type { ReelSettings, Transcript } from '../core/types'
+import type { Layer, ReelSettings, TitleLayer, Transcript } from '../core/types'
 import { loadedState, renderWithProject } from '../test/renderWithProject'
 import { EditPreview } from './EditPreview'
 
@@ -11,7 +11,7 @@ const transcript: Transcript = {
   words: ['We', 'slip', 'into', 'the', 'dark', 'tunnel.'].map((text, i) => ({ text, start: i * 0.3, end: i * 0.3 + 0.25, speaker: null })),
 }
 
-function show(settings: Partial<ReelSettings> = {}, cuts = 'a.mp4 0 4\n', skipped: string[] = []) {
+function show(settings: Partial<ReelSettings> = {}, cuts = 'a.mp4 0 4\n', skipped: string[] = [], layers: Layer[] = []) {
   const listeners = new Set<(at: number) => void>()
   const player: CutPlayerApi = {
     videoRef: () => {}, playing: false, skipped, toggle: vi.fn(), seek: vi.fn(), playAround: vi.fn(), playTake: vi.fn(),
@@ -21,7 +21,7 @@ function show(settings: Partial<ReelSettings> = {}, cuts = 'a.mp4 0 4\n', skippe
       return () => void listeners.delete(listener)
     },
   }
-  const state = loadedState(cuts, { transcripts: { 'a.mp4': transcript }, settings: { ...DEFAULT_SETTINGS, ...settings } })
+  const state = loadedState(cuts, { transcripts: { 'a.mp4': transcript }, settings: { ...DEFAULT_SETTINGS, ...settings }, layers })
   const result = renderWithProject(
     <>
       <textarea aria-label="Plan" />
@@ -109,5 +109,30 @@ describe('EditPreview', () => {
   it('has no total to scrub until every clip is measured', () => {
     show({}, 'a.mp4 0 end\n')
     expect(screen.getByRole('slider', { name: 'Position in the edit' })).toBeDisabled()
+  })
+})
+
+describe('EditPreview: titles', () => {
+  const title: TitleLayer = { id: 't', file: 'a.mp4', start: 1, end: 2, kind: 'title', text: 'Maria Lopez', subtitle: 'Head of research at the Institute for Coastal Studies', style: 'lower-third' }
+  const titles = (container: HTMLElement) => [...container.querySelectorAll('.title')]
+
+  it('shows a title over its stretch of the edit, wrapped as the render wraps it', () => {
+    const { container, tick } = show({}, 'a.mp4 0.5 4\n', [], [title])
+    expect(titles(container)).toEqual([])
+    tick(0.6)
+    expect(titles(container)).toHaveLength(1)
+    expect([...container.querySelectorAll('.title__box > div')].map((line) => line.textContent))
+      .toEqual(['Maria Lopez', 'Head of research at the', 'Institute for Coastal Studies'])
+    expect(titles(container)[0]).toHaveClass('title--lower-third')
+    tick(1.6)
+    expect(titles(container)).toEqual([])
+  })
+
+  it('makes room for the captions where they want the same place', () => {
+    const both = [title, { ...title, id: 'h', style: 'headline' as const }]
+    const { container, tick } = show({ captions: true, captionPosition: 'top' }, 'a.mp4 0 4\n', [], both)
+    tick(1.2)
+    expect(container.querySelector('.title--headline')).toHaveClass('title--moved')
+    expect(container.querySelector('.title--lower-third')).not.toHaveClass('title--moved')
   })
 })

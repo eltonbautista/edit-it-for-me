@@ -124,6 +124,21 @@ input[aria-invalid='true'] { border-color: var(--warn-ink); outline: 2px solid v
 .para__gap { border: 1px dashed var(--t3); border-radius: 6px; background: var(--bg); padding: 0 6px; font: 600 12px/1.6 var(--font-ui); color: var(--t2); vertical-align: 1px; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
+/* titles: a chip before the word each starts at, and the box one is written in */
+.chip { max-width: 18ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: -3px; margin-right: 4px; border: 1px solid var(--ac); border-radius: 6px; background: var(--acs); padding: 0 6px; font: 600 12px/1.6 var(--font-ui); color: var(--tx); }
+.chip::before { content: 'T  '; font-weight: 800; }
+.layer-edit { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; border: 1px solid var(--ink); border-radius: 14px; background: var(--pn); padding: 10px 14px; font: 13px var(--font-ui); }
+.layer-edit__on { flex-basis: 100%; margin: 0; color: var(--t2); }
+.layer-edit__on strong { color: var(--tx); }
+.layer-edit label { display: flex; flex-direction: column; gap: 2px; font-weight: 600; color: var(--t2); flex: 1; min-width: 12ch; }
+.layer-edit input, .layer-edit select { border: 1px solid var(--ln); border-radius: 8px; padding: 6px 10px; font: 14px var(--font-ui); color: var(--tx); background: var(--pn); }
+.layer-edit__actions { display: flex; flex-wrap: wrap; gap: 6px; }
+.script__unmarked { list-style: none; margin: 0; padding: 8px 12px; border: 1px dashed var(--t3); border-radius: 9px; font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
+.script__unmarked li { display: flex; gap: 8px; align-items: center; }
+.script__unmarked span { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--t2); }
+.script__unmarked strong { color: var(--tx); }
+.script__unmarked .btn { padding: 4px 10px; font-size: 12px; }
+
 /* timeline: the edit as a strip, kept at the foot of the window under the script or storyboard */
 .timeline { position: sticky; bottom: 0; z-index: 3; margin-top: auto; padding: 6px 24px 10px; background: var(--bg); border-top: 1px solid var(--ln); font: 12px var(--font-ui); color: var(--t2); }
 /* two lines tall always, so the strip does not grow when the time shows and the help wraps */
@@ -256,3 +271,24 @@ input[aria-invalid='true'] { border-color: var(--warn-ink); outline: 2px solid v
 .ref__bars { display: flex; align-items: flex-end; gap: 2px; height: 40px; }
 .ref__bar { flex: 1; min-width: 2px; background: var(--ac); border-radius: 2px 2px 0 0; }
 .ref__sheet { width: 100%; border-radius: 8px; display: block; }
+
+/* titles over the edit preview, to the measures of layers.py: sizes follow the frame's short side */
+.title { position: absolute; left: 5%; right: 5%; display: flex; pointer-events: none; font: bold 5.2cqmin / 1.25 Arial, Helvetica, sans-serif;
+  color: #fff; white-space: nowrap; -webkit-font-smoothing: antialiased; }
+.title span { display: inline-block; }
+.title--lower-third { bottom: 8%; justify-content: flex-start; }
+.title--headline { top: 8%; justify-content: center; text-align: center; }
+.title--lower-third.title--tall { bottom: 20%; }
+.title--headline.title--tall { top: 12%; }
+/* past the captions: their edge, their height (19.84) and a gap */
+.title--lower-third.title--moved { bottom: calc(8% + 20.84cqmin); }
+.title--lower-third.title--moved.title--tall { bottom: calc(20% + 20.84cqmin); }
+.title--headline.title--moved { top: calc(8% + 20.84cqmin); }
+.title--headline.title--moved.title--tall { top: calc(12% + 20.84cqmin); }
+.title--lower-third .title__box { background: rgb(0 0 0 / 0.67); border-left: 1.2cqmin solid; padding: 1.5cqmin 2.5cqmin; }
+.title--lower-third .title__line0 { font-size: calc(5.2cqmin * var(--shrink, 1)); }
+.title--lower-third .title__line1 { font-size: calc(3.6cqmin * var(--shrink, 1)); }
+.title--headline .title__box { padding: 0.8cqmin 2.5cqmin; -webkit-text-stroke: 0.22em #000; paint-order: stroke fill; }
+.title--headline .title__line0 { font-size: calc(7cqmin * var(--shrink, 1)); }
+.title--headline .title__line1 { font-size: calc(4cqmin * var(--shrink, 1)); }
+.title__rule { display: block; width: 20cqmin; height: 1.2cqmin; margin: 1.2cqmin auto 0; }

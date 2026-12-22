@@ -220,6 +220,11 @@ def make_transcriber(model_name: str = "small", language: Optional[str] = None,
 
 # ---------------------------------------------------------------- the words of the reel
 
+def printable(text: str) -> str:
+    """One line, without the control characters and half characters a subtitle file or font can't take."""
+    return "".join(c for c in " ".join(text.split()) if unicodedata.category(c) not in ("Cc", "Cs"))
+
+
 def reel_words(shots: Sequence[Shot], transcripts: Mapping[str, dict], fps: int) -> List[Word]:
     """
     The words the reel says, in its order and timed from its start. `transcripts` is keyed by str(shot.src). A word
@@ -233,8 +238,7 @@ def reel_words(shots: Sequence[Shot], transcripts: Mapping[str, dict], fps: int)
         for word in transcripts.get(str(shot.src), {}).get("words", []):
             if not start <= (word["start"] + word["end"]) / 2 < end:
                 continue
-            # one line, without the control characters and half characters a subtitle file or font can't take
-            text = "".join(c for c in " ".join(word["text"].split()) if unicodedata.category(c) not in ("Cc", "Cs"))
+            text = printable(word["text"])
             if text:
                 heard.append(Word(at + max(word["start"], start) - start, at + min(word["end"], end) - start, text))
         words += sorted(heard, key=lambda w: w.start)
@@ -253,6 +257,11 @@ def find_font(size: int, wide: bool = False) -> ImageFont.FreeTypeFont:
             except OSError:
                 continue
     return ImageFont.load_default(size)
+
+
+def needs_wide(text: str) -> bool:
+    """Whether the text has letters that the usual bold fonts lack."""
+    return any(c.isalpha() and _script(c) not in ARIAL_SCRIPTS for c in text)
 
 
 def _shown(group: Sequence[Word]) -> List[Tuple[str, int]]:
@@ -281,7 +290,7 @@ def _draw(pieces: Sequence[Tuple[str, int]], lit: Optional[int], style: str, col
         lines.append(rest[:len(line.split())])
         del rest[:len(line.split())]
     joined = [" ".join(piece for piece, _ in line) for line in lines]
-    wide = any(c.isalpha() and _script(c) not in ARIAL_SCRIPTS for c in text)
+    wide = needs_wide(text)
 
     size = max(24, round(short_side * 0.062))
     pad = height // 10   # room for the outline or the box round the text
@@ -318,6 +327,22 @@ def _draw(pieces: Sequence[Tuple[str, int]], lit: Optional[int], style: str, col
     return img
 
 
+def edges(fmt: Format) -> Tuple[float, float]:
+    """How far from the top and the bottom text keeps, as shares of the height: phone apps cover the edges."""
+    return (0.12, 0.2) if fmt.height > fmt.width else (0.08, 0.08)
+
+
+def band(fmt: Format, position: str) -> Tuple[int, int, int, int]:
+    """(width, height, x, y) of the strip of the frame that captions are drawn in."""
+    margin = round(fmt.width * 0.05 / 2) * 2
+    short_side = min(fmt.width, fmt.height)
+    height = round(max(24, short_side * 0.062) * 1.6) * 2   # two lines and their padding, whatever the caption says
+    edge_top, edge_bottom = edges(fmt)
+    y = {"top": fmt.height * edge_top, "middle": (fmt.height - height) / 2,
+         "bottom": fmt.height * (1 - edge_bottom) - height}[position]
+    return fmt.width - 2 * margin, height, margin, round(y / 2) * 2
+
+
 def caption_track(captions: Sequence[Caption], words: Sequence[Word], style: str, position: str, color: str,
                   fmt: Format, folder: Path) -> Optional[Track]:
     """
@@ -328,12 +353,8 @@ def caption_track(captions: Sequence[Caption], words: Sequence[Word], style: str
     if not captions:
         return None
     folder.mkdir(parents=True, exist_ok=True)
-    width = fmt.width - 2 * (round(fmt.width * 0.05 / 2) * 2)
     short_side = min(fmt.width, fmt.height)
-    height = round(max(24, short_side * 0.062) * 1.6) * 2   # two lines and their padding, whatever the caption says
-    edge_top, edge_bottom = (0.12, 0.2) if fmt.height > fmt.width else (0.08, 0.08)   # phone apps cover the edges
-    y = {"top": fmt.height * edge_top, "middle": (fmt.height - height) / 2,
-         "bottom": fmt.height * (1 - edge_bottom) - height}[position]
+    width, height, x, y = band(fmt, position)
 
     remaining = iter(words)
     timed: List[Tuple[float, float, List[Tuple[str, int]], Optional[int]]] = []
@@ -362,7 +383,7 @@ def caption_track(captions: Sequence[Caption], words: Sequence[Word], style: str
             with replacing(png) as part:
                 _draw(pieces, lit, style, color, position, short_side, width, height).save(part)
         items.append((first, stop - first, png))
-    return Track((fmt.width - width) // 2, round(y / 2) * 2, tuple(items))
+    return Track(x, y, tuple(items))
 
 
 def main(argv: Optional[Sequence[str]] = None) -> None:

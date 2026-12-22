@@ -33,6 +33,7 @@ The app can't run programs. That is on purpose, so it stays safe and simple. Ins
 ## What the app does
 
 - **Storyboard shot list** of every cut: edit In/Out times, drag to reorder, split, duplicate, delete, add a cut from the preview's playhead. Warnings for missing clips, cuts past a clip's end, and a running length against an optional cap (30, 60, 90 s).
+- **Titles and lower thirds** tied to the words they sit on. See [Titles](#titles).
 - **Timeline** under the script or storyboard: every cut with its sound, a playhead, zoom, and edges you drag to trim.
 - **Safe sync with Claude.** Edits are saved to `cuts.txt` shortly after you make them. If Claude rewrites the file while you have unsaved edits, you choose which version to keep, so nothing is overwritten silently. If a line can't be parsed, the app goes read-only and leaves the file alone.
 - **Your file stays yours.** Lines, comments, spacing and line endings you didn't touch are written back exactly as they were.
@@ -141,6 +142,7 @@ If a link can't be downloaded (Instagram and TikTok sometimes refuse, or ask for
 | **Your own cut times** | Puts cuts at exact moments of the song that you choose. Overrides beat sync. | **Cut at song times** |
 | **Auto-reframe** | Crops a landscape clip to vertical around the faces in it, panning smoothly. Clips with no face keep the usual middle crop. | **Keep faces in frame** |
 | **Captions** | Drawn from the transcripts, so a word you cut is gone and a word you corrected reads right. White outline, a dark box, or each word highlighted as it is said; at the bottom, middle or top. | **Burn in captions** |
+| **Titles** | A name and job at the bottom left (lower third) or a headline near the top, on screen while the words it sits on play. See [Titles](#titles). | **Add title** in the script |
 | **Subtitle files** | `exports/reel.srt`, `reel.vtt` and `reel.txt` are written with every render, captions on or off. | automatic |
 | **Narration** | Speaks one line per cut from `narration.txt` with a computer voice (macOS `say`). | `narration.txt` and **Narration voice** |
 | **Recordings** | Uses your own recording for a cut (`@scene2.m4a` in `narration.txt`), or one recording over the whole reel. | **Voiceover file** |
@@ -149,7 +151,7 @@ If a link can't be downloaded (Instagram and TikTok sometimes refuse, or ask for
 
 ### In detail
 
-`reel.py` reads everything from the project folder (`reel.settings.json`, `cuts.txt`, `narration.txt`), so there are no flags to remember:
+`reel.py` reads everything from the project folder (`reel.settings.json`, `cuts.txt`, `narration.txt`, `layers.json`), so there are no flags to remember:
 
 - **First cut** when there is no `cuts.txt`: every clip whole, or with `firstCut` set to `highlights` (or a reference to match the pacing of), suggested cuts: scene changes (ffmpeg), minus **junk** (very dark, blurry or shaky stretches), trimmed to the talking in quiet clips, at most 6 s of each shot's sharpest moment. Delete the ones you don't want.
 - **Beat sync:** finds the song's beat and moves every cut's end to the nearest beat, in whole frames so it never drifts. Your `cuts.txt` isn't changed; the snapped timings are used for the render only. "Music starts at" picks where in the song to begin (it starts on the first beat after that), so there is no need to trim the song by hand.
@@ -175,6 +177,15 @@ When `reel.py` transcribes a clip, it also works out who is talking and names th
 - **It only applies to new transcripts.** An existing one is never rewritten, as it may hold your corrections. To run it again, delete that file in `transcripts/` (your corrections to it go too).
 - **Each clip is listened to on its own**, so `Speaker 1` in one clip need not be `Speaker 1` in another. That is why a new name applies to this clip only. **Rename in every clip** renames that name in all of them (check they are the same person first), and **Only this paragraph** changes just that one.
 - If it can't be done (no internet the first time, say), the transcript is made without names, the terminal says why, and the render carries on.
+
+### Titles
+
+Select words in the script and press **Add title**. Write the title, a second line if you want one, and pick **Lower third** or **Headline**. A small chip before the first word shows it is there: click it to change or remove it. Adding, changing and removing undo like any edit.
+
+- A title sits on that moment of the clip, not on a time in the reel: move the words and it moves with them, delete them and it goes. Taking a word or a pause out of the middle leaves one title, and footage that plays twice shows it twice.
+- One whose words are all cut is listed above the script, not shown. Undo or restore the words and it is back.
+- The highlight colour of the captions is its accent. With captions on, the title that wants the same place (a lower third over bottom captions, a headline over top ones) moves next to them, so neither covers the other. Two titles of the same style at once: the later one shows, then the earlier one again.
+- A title goes on one stretch of footage. If you select words that were moved together from different places, it covers the first stretch, and the box says which words.
 
 ### Studio Sound
 
@@ -228,7 +239,7 @@ Whatever the voice, it is levelled to sit above the music, and the music dips un
 
 | Field | What it does |
 | --- | --- |
-| **Keep rendering while I edit** | Copy this command and run it once in a terminal. It renders now and again every time you change the cuts, the options, `narration.txt`, a recording, the reference, a transcript or the clips. |
+| **Keep rendering while I edit** | Copy this command and run it once in a terminal. It renders now and again every time you change the cuts, the options, `narration.txt`, the titles, a recording, the reference, a transcript or the clips. |
 | **Render once** | Copy this command to render a single time and stop. |
 | **Folder path (optional)** | The command finds your folder by name under your home folder. If you have several folders with the same name, paste the full path of the one you want here (`/Users/you/...`). A path with spaces is quoted for you. |
 | **Script path** | Where `reel.py` lives. It is filled in for you; change it only if you moved the repo. |
@@ -306,7 +317,7 @@ Text and number boxes save when you click away (the Reference box also saves on 
 | Panel | What it does |
 | --- | --- |
 | **Clips** | Every video in the folder. Click one to preview the source clip. |
-| **Preview** | **Edit** plays your cuts without rendering. It is a quick likeness: faces are not followed, a blurred fit shows black bars, and music, narration, pause removal and the length cap are only in the render. **Render** plays the latest `reel.mp4`. **Source clip** has **Set In**, **Set Out** and **Add cut** to build cuts from the playhead. |
+| **Preview** | **Edit** plays your cuts without rendering, with titles and captions where the render puts them. It is a quick likeness: faces are not followed, a blurred fit shows black bars, and music, narration, pause removal and the length cap are only in the render. **Render** plays the latest `reel.mp4`. **Source clip** has **Set In**, **Set Out** and **Add cut** to build cuts from the playhead. |
 | **Clean-up** | Filler words, repeats, long pauses and retakes to remove. See [Clean-up](#clean-up). |
 | **Summary notes** | For the selected cut: what was said, and where the picture changes inside it (needs `summary.json`). |
 
@@ -321,6 +332,7 @@ The app and `reel.py` work with these files:
 | `cuts.txt` | Claude, you in the app, or `reel.py` when there is none | Which parts of which clips, in order |
 | `plan.txt` | you, in the app | Your editing plan, for Claude to read |
 | `reel.settings.json` | the app | Your options |
+| `layers.json` | the app, or Claude | Titles and lower thirds, each on a moment of a clip. See [the format](#layersjson-format). The app never writes over a change made elsewhere without asking, and keeps fields it does not know. |
 | `narration.txt` | Claude, or you | Optional voiceover: one line per cut (`-` keeps a cut silent, `@file.m4a` uses a recording) |
 | your voiceover or per-cut recordings | you | Audio files named by the settings or by `@` lines in `narration.txt` |
 | `style.json`, `style.txt`, `style-sheet.jpg` | `reel.py` (`style.py`) | The breakdown of your reference video |
@@ -341,6 +353,17 @@ One segment per line, in the order you want them. Files named here, in the setti
 IMG_0012.MOV      0:03  0:11
 beach day 2.mov   12.5  end
 ```
+
+### `layers.json` format
+
+```json
+{"version": 1, "layers": [
+  {"id": "1", "file": "interview.mp4", "start": 12.4, "end": 16.0,
+   "kind": "title", "text": "Maria Lopez", "subtitle": "Tide researcher", "style": "lower-third"}
+]}
+```
+
+`file`, `start` and `end` are a clip in the folder and seconds into it. `style` is `lower-third` or `headline`, `subtitle` may be `null`, and titles hold at most 100 characters a line. A file that isn't valid stops the render with the reason, and the app leaves it alone until it is fixed.
 
 ### `narration.txt` format
 
@@ -368,6 +391,7 @@ And there it flies.
 | The narration is rushed | The line is too long for its cut. Shorten it, or make the cut longer. |
 | The script has no speaker names | Only one voice was heard, **Speakers** is **Off**, or the terminal says why it failed. To try again, delete the clip's file in `transcripts/`. |
 | **Studio Sound** made no difference | The preview always plays the original: listen on the **Render** tab. If the terminal says it was not used for a clip, it says why. |
+| A title doesn't show | Its words are cut from the edit (it is listed above the script), or `layers.json` isn't valid and the app or the render says why. |
 | Captions are missing | The clip had no believable speech, so none were added on purpose. |
 | The app says it is read-only | A line in `cuts.txt` can't be parsed. Fix it (the banner names the line), and the app picks it up. |
 
@@ -394,7 +418,7 @@ src/store       ProjectStore interface, in-memory and File System Access stores,
 src/state       reducer and provider: sync, debounced saves, conflicts
 src/components  the Storyboard UI
 assets/script   reel.py (the one command), render.py and soundtrack.py (frame-exact picture and sound),
-                reel_maker.py (the standalone tool, unmodified), suggest.py, junk.py, beats.py, reframe.py, transcribe.py, speakers.py, studiosound.py, models.py, captions.py, exports.py, audiomix.py, narrate.py, style.py, summarize.py, settings.py
+                reel_maker.py (the standalone tool, unmodified), suggest.py, junk.py, beats.py, reframe.py, transcribe.py, speakers.py, studiosound.py, models.py, captions.py, layers.py, exports.py, audiomix.py, narrate.py, style.py, summarize.py, settings.py
 docs/superpowers/  design spec and implementation plan
 ```
 

@@ -1,9 +1,9 @@
 import { clipName } from '../core/clipName'
-import type { ReelSettings, RenderStatus, Summary, Transcript } from '../core/types'
-import { parseSettings, parseStatus, parseStyle, parseSummary } from './parse'
+import type { Layer, ReelSettings, RenderStatus, Summary, Transcript } from '../core/types'
+import { parseLayers, parseSettings, parseStatus, parseStyle, parseSummary } from './parse'
 import { WATCHED_FILES, isClipName } from './ProjectStore'
 import { WriteConflictError } from './ProjectStore'
-import type { ChangeKind, FileRead, ProjectStore, StyleReading } from './ProjectStore'
+import type { ChangeKind, FileRead, LayersRead, ProjectStore, StyleReading } from './ProjectStore'
 import { TranscriptFiles } from './TranscriptFiles'
 
 interface Watcher {
@@ -21,6 +21,7 @@ export class MemoryStore implements ProjectStore {
   private readonly files = new Map<string, { text: string; modified: number }>()
   private readonly watchers = new Set<Watcher>()
   private clock = 1000
+  private layersRest: Record<string, unknown> = {}
   private readonly transcripts = new TranscriptFiles({
     open: async (path) => {
       const entry = this.files.get(path)
@@ -63,11 +64,29 @@ export class MemoryStore implements ProjectStore {
   }
 
   async writeCuts(text: string, expectedModified?: number | null): Promise<number> {
-    if (expectedModified !== undefined) {
-      const current = this.modifiedOf('cuts.txt')
-      if (current !== null && current !== expectedModified) throw new WriteConflictError()
-    }
+    this.expect('cuts.txt', expectedModified)
     return this.writeOwn('cuts.txt', text)
+  }
+
+  async readLayers(): Promise<LayersRead | null> {
+    const file = this.read('layers.json')
+    if (!file) return null
+    const { layers, rest } = parseLayers(file.text)
+    this.layersRest = rest
+    return { layers, modified: file.modified }
+  }
+
+  async writeLayers(layers: Layer[], expectedModified?: number | null): Promise<number> {
+    const text = JSON.stringify({ ...this.layersRest, version: 1, layers }, null, 2) + '\n'
+    parseLayers(text)
+    this.expect('layers.json', expectedModified)
+    return this.writeOwn('layers.json', text)
+  }
+
+  private expect(file: string, modified: number | null | undefined): void {
+    if (modified === undefined) return
+    const current = this.modifiedOf(file)
+    if (current !== null && current !== modified) throw new WriteConflictError(file)
   }
 
   async readSummary(): Promise<Summary | null> {

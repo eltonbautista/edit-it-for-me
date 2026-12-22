@@ -924,3 +924,51 @@ def test_the_speakers_setting_reaches_the_transcript(project, monkeypatch):
     heard = [{"start": 0.1, "end": 0.5, "text": "hi", "words": [{"start": 0.1, "end": 0.5, "word": "hi"}]}]
     reel.run(project, {"beatSync": False, "reframe": False}, say=lambda _: None, transcriber=lambda wav: heard)
     assert set(asked) == {3}
+
+
+def titles(folder: Path, *found) -> None:
+    (folder / "layers.json").write_text(json.dumps({"version": 1, "layers": [
+        {"id": str(n), "file": file, "start": start, "end": end, "kind": "title", "text": text, "subtitle": None,
+         "style": "lower-third"} for n, (file, start, end, text) in enumerate(found)]}), encoding="utf-8")
+
+
+def shots_of(folder: Path):
+    return {p.name: p.stat().st_mtime_ns for p in (folder / ".reel-cache").glob("shot-*")}
+
+
+def test_a_title_encodes_again_only_the_shots_it_is_on(project):
+    reel.run(project)
+    before = shots_of(project)
+    titles(project, ("b.mp4", 1.5, 2.5, "Maria Lopez"))
+    reel.run(project)
+    titled = shots_of(project)
+    assert len(set(before) - set(titled)) == 1 and len(set(titled) - set(before)) == 1
+    titles(project, ("b.mp4", 1.5, 2.5, "Maria Lopes"))
+    reel.run(project)
+    assert len(set(titled) - set(shots_of(project))) == 1
+    (project / "layers.json").unlink()
+    reel.run(project)
+    assert set(shots_of(project)) == set(before)
+    assert not list((project / ".reel-cache").glob("title-*"))
+
+
+def test_an_empty_layers_file_changes_nothing(project):
+    reel.run(project)
+    before = shots_of(project)
+    titles(project)
+    reel.run(project)
+    assert shots_of(project) == before
+
+
+def test_an_invalid_layers_file_stops_the_render_with_the_reason(project):
+    (project / "layers.json").write_text('{"version": 1, "layers": [{}]}', encoding="utf-8")
+    with pytest.raises(SystemExit, match="layers.json: layer 1"):
+        reel.run(project)
+    assert not (project / "reel.mp4").exists()
+    assert "layers.json" in status(project)["message"]
+
+
+def test_the_watch_notices_a_changed_layers_file(project):
+    before = reel.snapshot(project)
+    titles(project, ("a.mp4", 0, 1, "Hello"))
+    assert reel.snapshot(project) != before

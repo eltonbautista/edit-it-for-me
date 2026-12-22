@@ -1,5 +1,6 @@
+import cases from '../../assets/script/tests/layers_cases.json'
 import { DEFAULT_SETTINGS } from '../core/types'
-import type { Transcript } from '../core/types'
+import type { Layer, Transcript } from '../core/types'
 import { WriteConflictError } from './ProjectStore'
 import type { ChangeKind, ProjectStore } from './ProjectStore'
 
@@ -306,6 +307,76 @@ export function runStoreContract(make: MakeHarness): void {
         await meddle(harness)
         await expect(harness.store.writeTranscript(transcript('a.mp4', 'mine'), read)).rejects.toBeInstanceOf(WriteConflictError)
         expect((await harness.store.readTranscripts(['a.mp4']))['a.mp4']?.words[0].text).not.toBe('mine')
+      })
+    })
+
+    describe('layers.json', () => {
+      const [first, second, third] = cases.valid as unknown as Layer[]
+      const file = (layers: unknown[], more: object = {}) => JSON.stringify({ version: 1, ...more, layers })
+
+      it('reads null when there is none', async () => {
+        expect(await (await make({})).store.readLayers()).toBeNull()
+      })
+
+      it('writes, then reads back the same layers with the modified time writeLayers returned', async () => {
+        const { store } = await make({})
+        const modified = await store.writeLayers([first, third], null)
+        expect(await store.readLayers()).toEqual({ layers: [first, third], modified })
+      })
+
+      it('keeps what it does not know, in a layer and beside the list', async () => {
+        const { store } = await make({ 'layers.json': file([second, third], { by: 'claude' }) })
+        const read = await store.readLayers()
+        await store.writeLayers([...read!.layers, first], read!.modified)
+        const after = await store.readLayers()
+        expect(after?.layers).toEqual([second, third, first])
+        await store.writeLayers([], after!.modified)
+        expect(await store.readLayers()).toMatchObject({ layers: [] })
+      })
+
+      it.each(cases.invalid)('rejects $why, naming the file and the layer', async ({ layer }) => {
+        const { store } = await make({ 'layers.json': file([{ ...first, id: 'ok' }, layer]) })
+        await expect(store.readLayers()).rejects.toThrow(/layers\.json.*layer 2/)
+      })
+
+      it.each([
+        ['broken JSON', '{'],
+        ['another version', '{"version":2,"layers":[]}'],
+        ['no list', '{"version":1}'],
+        ['too many', file(Array.from({ length: 501 }, (_, i) => ({ ...first, id: `${i}` })))],
+        ['too big', ' '.repeat(1_000_001)],
+        ['the same id twice', file([first, first])],
+      ])('rejects %s, naming the file', async (_, text) => {
+        const { store } = await make({ 'layers.json': text })
+        await expect(store.readLayers()).rejects.toThrow(/layers\.json/)
+      })
+
+      it('refuses to write what it would not read back', async () => {
+        const { store } = await make({})
+        await expect(store.writeLayers([{ ...first, file: '../a.mp4' }], null)).rejects.toThrow(/layers\.json/)
+        expect(await store.readLayers()).toBeNull()
+      })
+
+      it('refuses to write over a file someone else changed, or made', async () => {
+        const { store, externalWrite } = await make({ 'layers.json': file([first]) })
+        const read = await store.readLayers()
+        await externalWrite('layers.json', file([second]))
+        await expect(store.writeLayers([third], read!.modified)).rejects.toBeInstanceOf(WriteConflictError)
+        await expect(store.writeLayers([third], null)).rejects.toBeInstanceOf(WriteConflictError)
+        expect((await store.readLayers())?.layers).toEqual([second])
+      })
+
+      it('reports a change made by someone else, not its own', async () => {
+        const { store, externalWrite, tick } = await make({})
+        const seen: ChangeKind[] = []
+        store.watch((kind) => seen.push(kind), 50)
+        await tick()
+        await store.writeLayers([first], null)
+        await tick()
+        expect(seen).toEqual([])
+        await externalWrite('layers.json', file([second]))
+        await tick()
+        expect(seen).toEqual(['layers'])
       })
     })
 
