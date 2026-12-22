@@ -38,7 +38,9 @@ def frame_times(path: Path):
 
 
 def grey_frames(path: Path, width: int, height: int) -> np.ndarray:
-    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-f", "rawvideo", "-pix_fmt", "gray", "-"],
+    """The brightness plane as stored, so colour tags don't change the numbers."""
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-vf", "extractplanes=y", "-f", "rawvideo",
+                          "-pix_fmt", "gray", "-"],
                          check=True, capture_output=True).stdout
     return np.frombuffer(raw, np.uint8).reshape(-1, height, width)
 
@@ -96,6 +98,31 @@ def test_a_shot_shows_the_frames_it_asked_for(tmp_path):
 
     shown = grey_frames(picture, 180, 320).mean(axis=(1, 2))
     assert [int(np.abs(original[:23] - grey).argmin()) for grey in shown] == [n % 23 for n in (61, 62, 63, 64, 65, 7, 8, 9)]
+
+
+@pytest.mark.parametrize("suffix, codec", [("mp4", "libx264"), ("mkv", "libx264"), ("webm", "libvpx")])
+def test_past_the_end_of_the_picture_the_last_frame_is_held(tmp_path, suffix, codec):
+    source = tmp_path / f"short.{suffix}"   # 3 s of picture, 8 s of sound
+    ff("-f", "lavfi", "-i", "color=s=180x320:r=30:d=3", "-f", "lavfi", "-i", "sine=duration=8",
+       "-vf", "format=gray,geq=lum='16+10*mod(N,23)'", "-c:v", codec, "-crf", "4", "-b:v", "1M", "-pix_fmt", "yuv420p",
+       str(source))
+    last = grey_frames(source, 180, 320)[-1].mean()
+    straddling, beyond = make_shots([(source, 2.0, 4.0)], 30) + make_shots([(source, 4.0, 2.0)], 30)
+
+    for shot in (straddling, beyond):
+        picture = render_picture([shot], SMALL, "crop", tmp_path / "cache", say=lambda _: None)
+        shown = grey_frames(picture, 180, 320).mean(axis=(1, 2))
+
+        assert len(shown) == shot.frames
+        assert np.abs(shown[-30:] - last).max() < 4   # neighbouring frames are 10 greys apart
+
+
+def test_a_shot_with_the_wrong_number_of_frames_is_never_joined(tmp_path, source, monkeypatch):
+    monkeypatch.setattr(render, "_filters", lambda *_: "trim=end_frame=3")
+    with pytest.raises(RuntimeError, match="3 frames where 15 were planned"):
+        render_picture([Shot(source, 0, 15)], SMALL, "crop", tmp_path / "cache", say=lambda _: None)
+    assert not (tmp_path / "cache" / "picture.mp4").exists()
+    assert all(".part" in name for name in shot_files(tmp_path / "cache"))
 
 
 def test_blur_keeps_the_whole_picture_and_a_crop_chooses_part_of_it(tmp_path):

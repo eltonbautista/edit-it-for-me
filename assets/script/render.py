@@ -6,6 +6,7 @@ folder, so a second render only encodes what changed. The shots are then joined 
 soundtrack.py cuts the sound to the same shots. The look (crop, blur, HDR) is reel_maker.py's.
 """
 import hashlib
+import json
 import math
 import os
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -16,7 +17,7 @@ from typing import Callable, Iterator, List, Mapping, Sequence, Tuple
 
 import reel_maker
 
-VERSION = 1   # raise when the way a shot is encoded changes, so cached shots are made again
+VERSION = 2   # raise when the way a shot is encoded changes, so cached shots are made again
 HDR_FILTERS = ["zscale=t=linear:npl=100", "format=gbrpf32le", "zscale=p=bt709", "tonemap=hable:desat=0",
                "zscale=t=bt709:m=bt709:r=tv", "format=yuv420p"]   # as in reel_maker.build_filters
 
@@ -81,7 +82,7 @@ def replacing(path: Path) -> Iterator[Path]:
 
 
 def _filters(shot: Shot, fmt: Format, fit: str, crop: str, tonemap: bool) -> str:
-    chain = [f"fps={fmt.fps}:start_time=0", "tpad=stop_mode=clone:stop_duration=1",
+    chain = [f"fps={fmt.fps}:start_time=0", "tpad=stop_mode=clone:stop=-1",   # hold the last frame for as long as the shot needs
              f"trim=end_frame={shot.frames}", "setpts=PTS-STARTPTS"]
     if tonemap:
         chain += HDR_FILTERS
@@ -104,13 +105,34 @@ def _quoted(path: Path) -> str:
     return "'" + str(path).replace("'", "'\\''") + "'"
 
 
-def _encode(shot: Shot, fps: int, filters: str, output: Path) -> None:
+def _last_frame_time(src: Path) -> float:
+    """
+    When the clip's last picture frame starts, in seconds from the start of the file. Its sound can run much longer,
+    and not every container records how long the picture is, so this reads the frames' own times near the end.
+    """
+    for near_end in (["-read_intervals", "999999"], []):   # seek to the last keyframe; if that finds nothing, read it all
+        out = reel_maker.run(["ffprobe", "-v", "error", *near_end, "-select_streams", "v:0", "-show_entries",
+                              "packet=pts_time,dts_time:format=start_time", "-of", "json", str(src)]).stdout
+        data = json.loads(out)
+        times = [float(t) for t in (p.get("pts_time", p.get("dts_time")) for p in data.get("packets", [])) if t]
+        if times:
+            return max(times) - float(data.get("format", {}).get("start_time", 0))
+    raise RuntimeError(f"{src.name} has no picture frames")
+
+
+def _encode(shot: Shot, fps: int, last: float, filters: str, output: Path) -> None:
+    # a shot that starts after the picture ends seeks to just before the last frame, which is then held
+    seek = max(0.0, min(shot.start / fps, last - 0.001))
     with replacing(output) as part:
-        reel_maker.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{shot.start / fps:.6f}", "-i", str(shot.src),
-                        "-map", "0:v:0", "-vf", filters, "-an",
-                        "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-                        "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
-                        "-video_track_timescale", "30000", str(part)])
+        progress = reel_maker.run(["ffmpeg", "-y", "-v", "error", "-progress", "pipe:1",
+                                   "-ss", f"{seek:.6f}", "-i", str(shot.src),
+                                   "-map", "0:v:0", "-vf", filters, "-an",
+                                   "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                                   "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
+                                   "-video_track_timescale", "30000", str(part)]).stdout
+        made = int(progress.rsplit("frame=", 1)[-1].split()[0])
+        if made != shot.frames:   # joining it would put everything after it out of step with the sound
+            raise RuntimeError(f"{shot.src.name}: encoded {made} frames where {shot.frames} were planned")
 
 
 def render_picture(shots: Sequence[Shot], fmt: Format, fit: str, cache: Path,
@@ -137,8 +159,9 @@ def render_picture(shots: Sequence[Shot], fmt: Format, fit: str, cache: Path,
         if not path.exists():
             missing[path] = (shot, _filters(shot, fmt, fit, crop, tonemap))
 
+    ends = {src: _last_frame_time(src) for src in {shot.src for shot, _ in missing.values()}}
     with ThreadPoolExecutor(max_workers=max(1, (os.cpu_count() or 2) // 2)) as pool:
-        running = {pool.submit(_encode, shot, fmt.fps, filters, path): shot
+        running = {pool.submit(_encode, shot, fmt.fps, ends[shot.src], filters, path): shot
                    for path, (shot, filters) in missing.items()}
         for done, future in enumerate(as_completed(running), 1):
             future.result()
