@@ -163,14 +163,14 @@ Everything runs on your machine. Nothing is uploaded, and the app itself still n
 
 ### Speakers
 
-When `reel.py` transcribes a clip, it also works out who is talking and names them `Speaker 1`, `Speaker 2` in the order they first speak. Click a name in the script to change it, everywhere or for one paragraph. A clip with only one voice gets no names.
+When `reel.py` transcribes a clip, it also works out who is talking and names them `Speaker 1`, `Speaker 2` in the order they first speak. Click a name in the script to change it: Enter renames that speaker in this clip. A clip with only one voice gets no names.
 
 - **What is downloaded:** two models from the [sherpa-onnx releases](https://github.com/k2-fsa/sherpa-onnx/releases) on GitHub, the first time they are needed. No account, nothing is sent about you or your videos, and each file is checked against a fixed checksum before it is kept.
 - **How big:** about 36 MB to download (speech segmentation 7 MB, voice recognition 29 MB), 35 MB on disk. The `sherpa-onnx` package itself adds about 40 MB to `.venv`.
 - **Where it is kept:** `~/.cache/edit-it-for-me/`. Delete that folder and it is downloaded again when next needed.
 - **Turning it off:** set **Speakers** to **Off** (`"speakers": 1`). Or set it to the number of people, if working it out gets the count wrong.
 - **It only applies to new transcripts.** An existing one is never rewritten, as it may hold your corrections. To run it again, delete that file in `transcripts/` (your corrections to it go too).
-- **Each clip is listened to on its own**, so `Speaker 1` in one clip need not be `Speaker 1` in another, and **Rename in every clip** renames that name in all of them. With more than one clip, check, or use **Only this paragraph**.
+- **Each clip is listened to on its own**, so `Speaker 1` in one clip need not be `Speaker 1` in another. That is why a new name applies to this clip only. **Rename in every clip** renames that name in all of them (check they are the same person first), and **Only this paragraph** changes just that one.
 - If it can't be done (no internet the first time, say), the transcript is made without names, the terminal says why, and the render carries on.
 
 ### Cut timing

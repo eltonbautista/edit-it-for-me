@@ -460,17 +460,36 @@ describe('ScriptView', () => {
       'b.mp4': transcript('b.mp4', 'Ann', 'six seven eight'),
     }
 
-    it('renames a speaker in every clip', async () => {
+    it('renames a speaker in this clip only when Enter is pressed', async () => {
       const { user } = setup(CUTS, { transcripts: ann })
       await user.click(screen.getAllByRole('button', { name: 'Speaker Ann. Rename' })[0])
       expect(screen.getByRole('textbox', { name: 'Speaker name' })).toHaveValue('Ann')
       await user.keyboard('Anne{Enter}')
-      expect(corrected()).toEqual(['a.mp4', 'b.mp4'])
+      expect(corrected()).toEqual(['a.mp4'])
       expect(speakers('a.mp4')).toEqual(Array(5).fill('Anne'))
-      expect(speakers('b.mp4')).toEqual(Array(3).fill('Anne'))
+      expect(speakers('b.mp4')).toEqual(Array(3).fill('Ann'))
       expect(times()).toEqual(UNTOUCHED)
       expect(screen.queryByRole('textbox', { name: 'Speaker name' })).not.toBeInTheDocument()
       expect(script()).toHaveFocus()
+    })
+
+    it('renames a speaker in every clip with that button', async () => {
+      const { user } = setup(CUTS, { transcripts: ann })
+      await user.click(screen.getAllByRole('button', { name: 'Speaker Ann. Rename' })[0])
+      await user.keyboard('Anne')
+      await user.click(screen.getByRole('button', { name: 'Rename in every clip' }))
+      expect(corrected()).toEqual(['a.mp4', 'b.mp4'])
+      expect(speakers('a.mp4')).toEqual(Array(5).fill('Anne'))
+      expect(speakers('b.mp4')).toEqual(Array(3).fill('Anne'))
+      expect(script()).toHaveFocus()
+    })
+
+    it('has no every-clip button with a single clip', async () => {
+      const { user } = setup('a.mp4 0 5\n', { transcripts: { 'a.mp4': ann['a.mp4'] } })
+      await user.click(screen.getByRole('button', { name: 'Speaker Ann. Rename' }))
+      expect(screen.queryByRole('button', { name: /every clip/ })).not.toBeInTheDocument()
+      await user.click(screen.getByRole('button', { name: 'Rename' }))
+      expect(corrected()).toEqual([]) // the name it had
     })
 
     it('changes only this paragraph', async () => {
@@ -500,8 +519,9 @@ describe('ScriptView', () => {
       await user.keyboard('Anne')
       await user.click(word('seven'))
       expect(nameBox()).not.toBeInTheDocument()
-      expect(corrected()).toEqual(['a.mp4', 'b.mp4'])
-      expect(speakers('b.mp4')).toEqual(Array(3).fill('Anne'))
+      expect(corrected()).toEqual(['a.mp4'])
+      expect(speakers('a.mp4')).toEqual(Array(5).fill('Anne'))
+      expect(speakers('b.mp4')).toEqual(Array(3).fill('Ann'))
     })
 
     it.each(['box', 'button'])('saves a changed name when focus leaves the form from its %s', async (from) => {

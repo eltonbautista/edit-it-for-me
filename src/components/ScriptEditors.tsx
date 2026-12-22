@@ -86,7 +86,10 @@ interface SpeakerEditorProps {
   onDone(refocus: boolean): void
 }
 
-/** Names a speaker: everywhere they speak (the Enter key, or leaving the box), or only in this paragraph. */
+/**
+ * Names a speaker: throughout this clip (the Enter key, or leaving the box), in every clip, or only in this paragraph.
+ * Speakers are told apart clip by clip, so the same name in another clip may be someone else.
+ */
 export function SpeakerEditor({ speaker, words, draft: name, onDraft, onDone }: SpeakerEditorProps) {
   const { state, dispatch } = useProject()
   const [untouched] = useState(() => name === (speaker ?? ''))
@@ -106,15 +109,15 @@ export function SpeakerEditor({ speaker, words, draft: name, onDraft, onDone }: 
     }
     close(refocus)
   }
-  const rename = (refocus: boolean) => apply(Object.values(state.transcripts), (t) => renameSpeaker(t, speaker, name), refocus)
-  const everywhere = (event: FormEvent) => {
+  const thisClip = () => state.transcripts[clipName(words[0].file) as string]
+  const rename = (transcripts: Transcript[], refocus: boolean) => apply(transcripts, (t) => renameSpeaker(t, speaker, name), refocus)
+  const submit = (event: FormEvent) => {
     event.preventDefault()
-    rename(true)
+    rename([thisClip()], true)
   }
-  const here = () => {
-    const transcript = state.transcripts[clipName(words[0].file) as string]
-    apply([transcript], (t) => setSpeaker(t, words.map((w) => w.index), name), true)
-  }
+  const here = () => apply([thisClip()], (t) => setSpeaker(t, words.map((w) => w.index), name), true)
+  const several = Object.keys(state.transcripts).length > 1
+  const verb = speaker === null ? 'Name' : 'Rename'
   const onKeyDown = (event: KeyboardEvent<HTMLFormElement>) => {
     if (event.key === 'Escape' && !event.nativeEvent.isComposing) close(true)
   }
@@ -122,16 +125,19 @@ export function SpeakerEditor({ speaker, words, draft: name, onDraft, onDone }: 
     // focus moving between the box and its buttons stays in the form; a window switch leaves it focused
     if (closed.current || event.currentTarget.contains(event.relatedTarget) || document.activeElement === event.target) return
     if (empty) close(false)
-    else rename(false)
+    else rename([thisClip()], false)
   }
 
   return (
     // a click between the buttons is not leaving the form
-    <form className="speaker-edit" onSubmit={everywhere} onKeyDown={onKeyDown} onBlur={onBlur}
+    <form className="speaker-edit" onSubmit={submit} onKeyDown={onKeyDown} onBlur={onBlur}
       onMouseDown={(event) => event.target === event.currentTarget && event.preventDefault()}>
       <LineInput aria-label="Speaker name" aria-invalid={refused && empty} maxLength={NAME_CHARS} value={name} selectAll={untouched}
         onText={onDraft} />
-      <button type="submit" className="btn">{speaker === null ? 'Name in every clip' : 'Rename in every clip'}</button>
+      <button type="submit" className="btn">{several ? `${verb} in this clip` : verb}</button>
+      {several && (
+        <button type="button" className="btn" onClick={() => rename(Object.values(state.transcripts), true)}>{verb} in every clip</button>
+      )}
       <button type="button" className="btn" onClick={here}>Only this paragraph</button>
       <button type="button" className="btn" onClick={() => close(true)}>Cancel</button>
     </form>
