@@ -1,0 +1,73 @@
+"""
+media.py - which files ffmpeg may be given.
+
+A project can come from someone else, and its files are read on this machine. Only formats that hold their own
+picture and sound are opened: a playlist (HLS, ffconcat, DASH), whatever its name, can point at any file there is.
+"""
+import json
+import math
+import subprocess
+from pathlib import Path
+from typing import Callable, Iterable, List, Optional, Sequence, Tuple
+
+import reel_maker
+import settings
+
+FORMATS = "mov,matroska,avi,mpegts,mp3,wav,flac,ogg,aac,aiff,caf"
+
+
+def streams(path: Path) -> Optional[List[str]]:
+    """The kinds of stream ("video", "audio") in the file, or None when it is not one that may be opened."""
+    out = subprocess.run(["ffprobe", "-v", "error", "-format_whitelist", FORMATS, "-show_entries", "stream=codec_type",
+                          "-of", "json", "-i", str(path)], capture_output=True, text=True)
+    if out.returncode:
+        return None
+    return [stream.get("codec_type") for stream in json.loads(out.stdout).get("streams", [])]
+
+
+def check(folder: Path, named: Iterable[Tuple[str, str]]) -> None:
+    """
+    Stops if a (name, where it is named) leads out of the folder or is not a media file. A file that is not there
+    is left for the caller to report.
+    """
+    files = {}
+    for name, where in named:   # every name is looked at before any file is opened
+        files.setdefault(settings.inside(folder, name, where), (name, where))
+    for path, (name, where) in files.items():
+        if path.is_file() and streams(path) is None:
+            raise SystemExit(f"{where}: {name} is not a video or sound file that can be used. It may be damaged, "
+                             "or a playlist.")
+
+
+def cut_names(cuts_file: Path) -> List[Tuple[str, str]]:
+    """
+    What cuts.txt names, as (name, where) for check(): reel_maker opens the files itself, so its lines are read here
+    first, the way it reads them. Stops on times no cut can have.
+    """
+    named = []
+    for n, line in enumerate(cuts_file.read_text(encoding="utf-8").splitlines(), 1):
+        parts = line.strip().rsplit(maxsplit=2)
+        if len(parts) != 3 or parts[0].startswith("#"):
+            continue
+        try:
+            times = [reel_maker.parse_time(part) for part in parts[1:]]
+        except ValueError:
+            times = []   # reel_maker says it cannot read them
+        if any(time is not None and not 0 <= time < math.inf for time in times):
+            raise SystemExit(f"cuts.txt line {n}: times are counted from the start of the clip, so they can't be "
+                             f"negative or endless: {line.strip()}")
+        named.append((parts[0], f"cuts.txt line {n}"))
+    return named
+
+
+def playable(clips: Sequence[Path], say: Callable[[str], None]) -> List[Path]:
+    """The clips of a folder that a first cut or a summary can use; says why it leaves each of the others out."""
+    out = []
+    for clip in clips:
+        if clip.name.startswith("#") or clip.name[0].isspace():
+            say(f"Note: left out {clip.name}: cuts.txt can't hold a name that starts with # or a space, so rename the file")
+        elif "video" not in (streams(clip) or []):
+            say(f"Note: left out {clip.name}: it has no picture, or it is not a video file that can be used")
+        else:
+            out.append(clip)
+    return out

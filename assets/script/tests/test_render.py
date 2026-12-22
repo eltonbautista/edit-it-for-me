@@ -1,11 +1,14 @@
+import os
 import shutil
 import subprocess
 import sys
+import time
 import wave
 from pathlib import Path
 
 import numpy as np
 import pytest
+from PIL import Image
 
 SCRIPT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPT_DIR))
@@ -211,3 +214,64 @@ def test_the_picture_is_silent_and_bt709(tmp_path, source):
                           "stream=codec_type,width,height,r_frame_rate,color_space", "-of", "csv=p=0", str(picture)],
                          check=True, capture_output=True, text=True).stdout.split()
     assert out == ["video,1280,720,bt709,25/1"]
+
+
+def numbered(path: Path, seconds: int = 12, extra=()) -> Path:
+    """A clip whose every frame has its own shade of grey, with a keyframe every two seconds."""
+    ff("-f", "lavfi", "-i", f"color=black:s=64x64:r=30:d={seconds}", "-vf", "geq=lum='16+mod(N*7\\,200)':cb=128:cr=128",
+       "-c:v", "libx264", "-preset", "ultrafast", "-qp", "0", "-g", "60", "-pix_fmt", "yuv420p", *extra, str(path))
+    return path
+
+
+def shades(path: Path, size: int = 64) -> list:
+    return [float(frame.mean()) for frame in grey_frames(path, size, size)]
+
+
+@pytest.mark.parametrize("name, extra", [
+    ("a.mts", ("-f", "mpegts")), ("b.mts", ("-bf", "0", "-f", "mpegts")),
+    ("offset.ts", ("-output_ts_offset", "7.3", "-f", "mpegts")),
+])
+def test_a_camera_file_is_cut_on_the_asked_frame(tmp_path, name, extra):
+    """MPEG-TS has no index: a seek lands anywhere, and the picture only starts at the next keyframe."""
+    source = numbered(tmp_path / name, extra=extra)
+    shots = [Shot(source, start, 5) for start in (0, 25, 59, 96, 185, 306)]
+    picture = render_picture(shots, Format(64, 64, 30), "crop", tmp_path / "cache", say=lambda _: None)
+    wanted = [16 + (frame * 7) % 200 for shot in shots for frame in range(shot.start, shot.start + shot.frames)]
+    assert np.abs(np.array(shades(picture)) - wanted).max() < 3
+
+
+def test_a_stopped_render_ends_what_is_running_and_starts_nothing_more(tmp_path, monkeypatch):
+    source = clip(tmp_path / "long.mp4", seconds=40, sound=False)
+    shots = [Shot(source, 0, 1)] + [Shot(source, 30 + n, 900) for n in range(30)]   # one quick shot, then slow ones
+    started = []
+    real = subprocess.Popen
+
+    class Counted(real):
+        def __init__(self, cmd, *args, **kwargs):
+            super().__init__(cmd, *args, **kwargs)
+            if "-filter_complex" in cmd:
+                started.append(self)
+
+    monkeypatch.setattr(subprocess, "Popen", Counted)
+
+    def stop(_message):
+        raise KeyboardInterrupt
+
+    began = time.monotonic()
+    with pytest.raises(KeyboardInterrupt):
+        render_picture(shots, output_format("9:16", 1080, 30), "blur", tmp_path / "cache", say=stop)
+    assert time.monotonic() - began < 8
+    assert len(started) <= os.cpu_count() // 2 + 1
+    assert all(process.returncode is not None for process in started)
+    assert not list((tmp_path / "cache").glob("*.part*"))
+
+
+def test_a_planted_caption_image_cannot_pull_in_another_file(tmp_path, source):
+    """Caption images are named by what they show, so a shared project could ship a playlist under that name."""
+    real, planted = tmp_path / "real.png", tmp_path / "planted.png"
+    Image.new("RGBA", (16, 16), (255, 255, 255, 255)).save(real)
+    Image.new("RGBA", (16, 16), (0, 0, 0, 255)).save(tmp_path / "other.png")
+    planted.write_text("ffconcat version 1.0\nfile other.png\n")
+    track = render.Track(0, 0, ((0, 5, real), (5, 5, planted)))
+    picture = render_picture([Shot(source, 0, 10)], SMALL, "crop", tmp_path / "cache", say=lambda _: None, tracks=[track])
+    assert (grey_frames(picture, 180, 320)[:, 4:12, 4:12] > 200).all()   # still the white one, never the black one

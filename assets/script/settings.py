@@ -41,46 +41,49 @@ DEFAULTS: Dict[str, Any] = {
 }
 
 
-def _is_number(v: Any) -> bool:
-    return isinstance(v, (int, float)) and not isinstance(v, bool)
+def is_number(v: Any) -> bool:
+    """A number that can be worked with: not NaN, Infinity or too big for a float (all of which JSON can hold)."""
+    return isinstance(v, (int, float)) and not isinstance(v, bool) and abs(v) < 1e12
 
 
 VALID = {
     "fit": lambda v: v in ("crop", "blur"),
     "removeSilence": lambda v: isinstance(v, bool),
-    "silenceDb": _is_number,
-    "minSilence": _is_number,
+    "silenceDb": is_number,
+    "minSilence": is_number,
     "music": lambda v: v is None or isinstance(v, str),
-    "musicVolume": _is_number,
+    "musicVolume": is_number,
     "duck": lambda v: isinstance(v, bool),
     "normalize": lambda v: isinstance(v, bool),
-    "maxLength": lambda v: v is None or _is_number(v),
+    "maxLength": lambda v: v is None or is_number(v),
     "captions": lambda v: isinstance(v, bool),
     "captionStyle": lambda v: v in ("outline", "box", "highlight"),
     "captionPosition": lambda v: v in ("bottom", "middle", "top"),
     "captionColor": lambda v: isinstance(v, str) and re.fullmatch("#[0-9A-Fa-f]{6}", v) is not None,
     "beatSync": lambda v: isinstance(v, bool),
     "reframe": lambda v: isinstance(v, bool),
-    "musicStart": _is_number,
+    "musicStart": is_number,
     "voice": lambda v: v is None or isinstance(v, str),
-    "cutTimes": lambda v: isinstance(v, list) and all(_is_number(x) and x >= 0 for x in v),
+    "cutTimes": lambda v: isinstance(v, list) and all(is_number(x) and x >= 0 for x in v),
     "voiceover": lambda v: v is None or isinstance(v, str),
-    "voiceoverStart": lambda v: _is_number(v) and v >= 0,
+    "voiceoverStart": lambda v: is_number(v) and v >= 0,
     "reference": lambda v: v is None or isinstance(v, str),
     "matchPacing": lambda v: isinstance(v, bool),
     "aspect": lambda v: v in ("9:16", "16:9", "1:1", "4:5"),
     "resolution": lambda v: type(v) is int and v in (720, 1080, 2160),
     "fps": lambda v: type(v) is int and v in (24, 25, 30, 60),   # whole numbers: the sound is cut in samples per frame
     "firstCut": lambda v: v in ("everything", "highlights"),
-    "language": lambda v: v is None or isinstance(v, str),
+    "language": lambda v: v is None or isinstance(v, str) and re.fullmatch(r"\s*([A-Za-z]{2,3})?\s*", v) is not None,
 }
+
+HINTS = {"language": ': write a short code such as "en" or "fr", or leave it empty'}
 
 
 def parse(text: str) -> Dict[str, Any]:
     """Known keys only, merged over DEFAULTS (a partly filled file is fine). Exits with a message on a bad value."""
     try:
         data = json.loads(text)
-    except ValueError:
+    except (ValueError, RecursionError):   # RecursionError: nested thousands deep
         raise SystemExit(f"{SETTINGS_FILE} is not valid JSON")
     if not isinstance(data, dict):
         raise SystemExit(f"{SETTINGS_FILE} must contain a JSON object")
@@ -88,8 +91,12 @@ def parse(text: str) -> Dict[str, Any]:
     for key, check in VALID.items():
         if key in data:
             if not check(data[key]):
-                raise SystemExit(f'{SETTINGS_FILE}: "{key}" has an invalid value')
+                raise SystemExit(f'{SETTINGS_FILE}: "{key}" has an invalid value{HINTS.get(key, "")}')
             merged[key] = data[key]
+    if merged["language"] is not None:
+        merged["language"] = merged["language"].strip().lower() or None
+    if merged["maxLength"] and round(merged["maxLength"] * merged["fps"]) < 1:   # 0 and null both mean no limit
+        raise SystemExit(f'{SETTINGS_FILE}: "maxLength" has an invalid value')
     return merged
 
 

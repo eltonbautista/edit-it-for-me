@@ -14,7 +14,7 @@ from typing import Callable, List, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
-from render import cache_name, replacing
+from render import cache_name, from_zero, keyframes, replacing, seek_frame
 
 ASPECT = 9 / 16
 SAMPLE_FPS = 2
@@ -23,7 +23,7 @@ DETECT_WIDTH = 640        # frames are looked at this wide
 MAX_PAN = 0.35            # the crop never moves faster than this fraction of its own width per second
 MIN_FACE = 0.04           # a face must be at least this fraction of the picture's height
 MARGIN = 5                # seconds either side of a shot that its path also looks at, so cuts close together agree
-FACES_VERSION = 1         # raise when the way faces are found changes, so cached positions are looked for again
+FACES_VERSION = 2         # raise when the way faces are found changes, so cached positions are looked for again
 
 Sample = Tuple[float, Optional[float]]   # (seconds into the cut, face centre x as a fraction of the picture width, or None)
 Detector = Callable[[np.ndarray], Optional[float]]
@@ -63,10 +63,14 @@ def sample_faces(path: Path, start: float, end: Optional[float], display: Tuple[
     w, h = display
     sw = DETECT_WIDTH
     sh = max(2, int(round(h * sw / w / 2)) * 2)
-    cmd = ["ffmpeg", "-v", "error", "-ss", f"{start:.3f}"]
+    first = round(start * SAMPLE_FPS)
+    seek_at = seek_frame(keyframes(path), first, SAMPLE_FPS)   # earlier than `start` in a file with no index
+    seek = start - (first - seek_at) / SAMPLE_FPS
+    options, retime = from_zero(path, seek)
+    cmd = ["ffmpeg", "-v", "error", *options, "-ss", f"{seek:.3f}"]
     if end is not None:
         cmd += ["-to", f"{end:.3f}"]
-    cmd += ["-i", str(path), "-an", "-vf", f"fps={SAMPLE_FPS},scale={sw}:{sh},format=gray", "-f", "rawvideo", "-"]
+    cmd += ["-i", str(path), "-an", "-vf", f"{retime}fps={SAMPLE_FPS}:start_time=0,trim=start_frame={first - seek_at},scale={sw}:{sh},format=gray", "-f", "rawvideo", "-"]
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     assert proc.stdout is not None
     samples: List[Sample] = []

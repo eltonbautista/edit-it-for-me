@@ -1,6 +1,7 @@
 import shutil
 import subprocess
 import sys
+import tracemalloc
 import wave
 from pathlib import Path
 
@@ -10,6 +11,7 @@ import pytest
 SCRIPT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPT_DIR))
 
+import soundtrack  # noqa: E402
 from render import Shot  # noqa: E402
 from soundtrack import RATE, assemble, clip_sound  # noqa: E402
 
@@ -110,3 +112,34 @@ def test_footage_that_carries_on_is_left_untouched(tmp_path, tone):
     sound = assembled(tmp_path, [Shot(source, 0, 10), Shot(source, 10, 10)], {source: tone})
 
     assert np.array_equal(sound, samples(tone)[:20 * SPF])
+
+
+def test_a_very_long_shot_is_written_a_piece_at_a_time(tmp_path):
+    pcm = tmp_path / "s.pcm"
+    with open(pcm, "wb") as f:
+        f.truncate(RATE * 600 * 4)   # ten minutes of silence: 115 MB if held at once
+    a = Path("a.mp4")
+    tracemalloc.start()
+    try:
+        assemble([Shot(a, 0, 600 * 30)], 30, {a: pcm}, tmp_path / "o.wav")
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+    assert peak < 20e6
+    with wave.open(str(tmp_path / "o.wav")) as w:
+        assert w.getnframes() == 600 * RATE
+
+
+@pytest.mark.parametrize("extra", [0, 100, 240, 100000])
+def test_both_ends_fade_however_long_the_shot_is(tmp_path, monkeypatch, extra):
+    monkeypatch.setattr(soundtrack, "CHUNK", 4800)
+    pcm = tmp_path / "s.pcm"
+    np.full((RATE * 8, 2), 10000, np.int16).tofile(pcm)
+    a = Path("a.mp4")
+    frames = 3 + extra // 1600
+    assemble([Shot(a, 0, 3), Shot(a, 30, frames), Shot(a, 0, 3)], 30, {a: pcm}, tmp_path / "o.wav")
+    with wave.open(str(tmp_path / "o.wav")) as w:
+        got = np.frombuffer(w.readframes(w.getnframes()), np.int16).reshape(-1, 2)[:, 0]
+    middle = got[4800:4800 + frames * 1600]
+    assert middle[0] == 0 and middle[-1] == 0 and (middle[240:-240] == 10000).all()
+    assert len(got) == (frames + 6) * 1600

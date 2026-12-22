@@ -27,15 +27,18 @@ function NumberBox({ label, value, step, onCommit }: { label: string; value: num
 }
 
 /** A text box with a private draft, committed on blur. Empty means "none" (null). */
-function TextBox({ label, name = label, placeholder, value, onCommit }: {
+function TextBox({ label, name = label, placeholder, value, check, onCommit }: {
   label: string
   /** The accessible name, when the visible label is shorter. */
   name?: string
   placeholder: string
   value: string | null
+  /** Says what is wrong with a text; such a text is not saved. */
+  check?: (text: string) => string | null
   onCommit: (value: string | null) => void
 }) {
   const [draft, setDraft] = useState(value ?? '')
+  const [problem, setProblem] = useState(() => check?.(value ?? '') ?? null)
   return (
     <label className="opt">
       <span>{label}</span>
@@ -44,15 +47,26 @@ function TextBox({ label, name = label, placeholder, value, onCommit }: {
         aria-label={name}
         placeholder={placeholder}
         value={draft}
-        onChange={(event) => setDraft(event.target.value)}
+        aria-invalid={problem !== null}
+        onChange={(event) => {
+          setDraft(event.target.value)
+          setProblem(null)
+        }}
         onBlur={() => {
           const next = draft.trim() === '' ? null : draft.trim()
-          if (next !== value) onCommit(next)
+          const wrong = check?.(draft) ?? null
+          setProblem(wrong)
+          if (wrong === null && next !== value) onCommit(next)
         }}
       />
+      {problem && <span className="opt__problem" role="alert">{problem}</span>}
     </label>
   )
 }
+
+/** The same rule as settings.py: Whisper knows languages by code, not by name. */
+const languageProblem = (text: string) =>
+  /^\s*([a-z]{2,3})?\s*$/i.test(text) ? null : 'Write a short code such as en or fr, or leave it empty.'
 
 const CAPS = ['none', '30', '60', '90']
 
@@ -97,7 +111,7 @@ export function OptionsPanel() {
           ))}
         </select>
       </label>
-      <TextBox key={`lang-${settings.language}`} label="Language" placeholder="automatic, or en, fr, ..." value={settings.language} onCommit={(language) => update({ language })} />
+      <TextBox key={`lang-${settings.language}`} label="Language" placeholder="automatic, or en, fr, ..." value={settings.language} check={languageProblem} onCommit={(language) => update({ language: language?.toLowerCase() ?? null })} />
 
       <label className="opt">
         <span>Fit</span>

@@ -186,3 +186,15 @@ def test_a_long_shot_gives_an_expression_ffmpeg_accepts():
     expr = reframe.x_expression([(float(t), float(t % 7)) for t in range(3600)])   # an hour, a position a second
     subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=d=0.2:s=640x360", "-vf",
                     f"crop=202:360:x='{expr}':y=0", "-f", "null", "-"], check=True, capture_output=True)
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
+def test_faces_in_a_camera_file_are_looked_for_at_the_asked_moment(tmp_path):
+    """MPEG-TS has no index, so a plain seek starts at the next keyframe instead."""
+    clip = tmp_path / "a.mts"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=black:s=640x360:r=30:d=12", "-vf",
+                    "geq=lum='16+floor(N/15)*8':cb=128:cr=128", "-c:v", "libx264", "-qp", "0", "-g", "60",
+                    "-pix_fmt", "yuv420p", "-f", "mpegts", str(clip)], check=True)
+    seen = reframe.sample_faces(clip, 5.0, 7.0, (640, 360), detect=lambda gray: float(gray.mean()))
+    whole = reframe.sample_faces(clip, 0.0, None, (640, 360), detect=lambda gray: float(gray.mean()))
+    assert [shade for _, shade in seen] == pytest.approx([shade for _, shade in whole[10:14]], abs=2)

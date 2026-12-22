@@ -23,6 +23,7 @@ from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import media  # noqa: E402
 from reel_maker import load_segments  # noqa: E402  (reused so cuts.txt is read exactly as the render read it)
 from render import replacing  # noqa: E402
 
@@ -148,6 +149,9 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         if not path.exists():
             sys.exit(f"{path} not found")
 
+    media.check(folder, media.cut_names(cuts))
+    if args.video is None:   # the folder's own reel.mp4, which may have come with the project
+        media.check(folder, [(video.name, "the reel")])
     lengths = [seg.length for seg in load_segments(folder, cuts, video)]
     placed = placements(read_lines(narration), lengths, args.lead)
     if not placed:

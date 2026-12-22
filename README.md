@@ -118,6 +118,8 @@ You can show the tool an edit you like (a YouTube, Instagram or TikTok link, or 
 
 What happens under the hood: `style.py` measures it on your computer. A link is downloaded at low resolution and **deleted straight after it has been measured**. Only three small files stay (`style.json`, `style.txt`, `style-sheet.jpg`). `style.txt` is five lines, so showing it to Claude costs a few hundred tokens instead of tens of thousands for video frames.
 
+Opening a project someone else made can download the link in its reference setting.
+
 If a link can't be downloaded (Instagram and TikTok sometimes refuse, or ask for a login), the box shows the reason, your reel is still made without the reference, and saving the video in the folder works every time. References over 10 minutes are refused. A breakdown captures rhythm and structure, not mood: that is what the twelve frames are for.
 
 ---
@@ -188,7 +190,7 @@ Whatever the voice, it is levelled to sit above the music, and the music dips un
 
 | Field | What it does |
 | --- | --- |
-| **Keep rendering while I edit** | Copy this command and run it once in a terminal. It renders now and again every time you change the cuts, the options, `narration.txt`, a recording, the reference or the clips. |
+| **Keep rendering while I edit** | Copy this command and run it once in a terminal. It renders now and again every time you change the cuts, the options, `narration.txt`, a recording, the reference, a transcript or the clips. |
 | **Render once** | Copy this command to render a single time and stop. |
 | **Folder path (optional)** | The command finds your folder by name under your home folder. If you have several folders with the same name, paste the full path of the one you want here (`/Users/you/...`). A path with spaces is quoted for you. |
 | **Script path** | Where `reel.py` lives. It is filled in for you; change it only if you moved the repo. |
@@ -223,7 +225,7 @@ Whatever the voice, it is levelled to sit above the music, and the music dips un
 | **Shape** | 9:16, 16:9, 1:1 or 4:5. | `aspect` (9:16) |
 | **Size** | The short side: 720p, 1080p or 4K (2160). | `resolution` (1080) |
 | **Frame rate** | 24, 25, 30 or 60 frames a second. | `fps` (30) |
-| **Language** | The language spoken in the clips (`en`, `fr`, ...). Empty means automatic. Saved now; nothing reads it yet. | `language` (automatic) |
+| **Language** | The language spoken in the clips, as a short code (`en`, `fr`, ...). Empty means automatic. Used to transcribe them. | `language` (automatic) |
 | **Fit** | How a clip that isn't the reel's shape fills the frame: **Crop to fill** or **Blurred sides**. | `fit` (crop) |
 | **Remove pauses** | Cuts out silent stretches. | `removeSilence` (off) |
 | **Silence threshold (dB)** | How quiet counts as silence. Appears with **Remove pauses**. | `silenceDb` (-35) |

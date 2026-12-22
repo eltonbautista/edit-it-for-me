@@ -22,6 +22,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import junk as junk_mod  # noqa: E402
+import media  # noqa: E402
 import summarize  # noqa: E402
 from reel_maker import VIDEO_EXTS, Segment, probe, speech_ranges  # noqa: E402
 from render import replacing  # noqa: E402
@@ -211,7 +212,7 @@ def footage(folder: Path, exclude: Sequence[str] = ()) -> List[Path]:
 
 def analyze_folder(folder: Path, say=print, exclude: Sequence[str] = ()) -> List[Analysis]:
     """Analyses of every clip in the folder (cached by file size and modified time, so a second run is instant)."""
-    paths = footage(folder, exclude)
+    paths = media.playable(footage(folder, exclude), say)
     if not paths:
         raise SystemExit(f"No video clips found in {folder}")
     cache = _load_cache(folder)

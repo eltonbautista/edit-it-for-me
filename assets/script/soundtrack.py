@@ -12,11 +12,12 @@ from typing import Mapping, Sequence
 import numpy as np
 
 import reel_maker
-from render import Shot, cache_name, follows, replacing
+from render import Shot, cache_name, follows, from_zero, replacing
 
 RATE = 48000
-VERSION = 1             # raise when the way a clip is decoded changes
+VERSION = 2             # raise when the way a clip is decoded changes
 FADE = RATE * 5 // 1000   # samples in 5 ms
+CHUNK = RATE * 10         # samples written at a time, so a long shot is never all in memory
 
 
 def clip_sound(src: Path, cache: Path) -> Path:
@@ -28,8 +29,9 @@ def clip_sound(src: Path, cache: Path) -> Path:
     with replacing(pcm) as part:
         if reel_maker.probe(src).has_audio:
             # first_pts=0 pads sound that starts late with silence; async=1 fills gaps inside it
-            reel_maker.run(["ffmpeg", "-y", "-v", "error", "-i", str(src), "-map", "0:a:0",
-                            "-af", f"aresample={RATE}:async=1:first_pts=0", "-ac", "2", "-f", "s16le", str(part)])
+            options, retime = from_zero(src, audio=True)
+            reel_maker.run(["ffmpeg", "-y", "-v", "error", *options, "-i", str(src), "-map", "0:a:0",
+                            "-af", f"{retime}aresample={RATE}:async=1:first_pts=0", "-ac", "2", "-f", "s16le", str(part)])
         else:
             part.write_bytes(b"")
     return pcm
@@ -52,11 +54,20 @@ def assemble(shots: Sequence[Shot], fps: int, sounds: Mapping[Path, Path], outpu
         out.setsampwidth(2)
         out.setframerate(RATE)
         for i, shot in enumerate(shots):
-            piece = np.zeros((shot.frames * per_frame, 2), np.int16)   # stays silent past the clip's end
-            found = clips[shot.src][shot.start * per_frame:][:len(piece)]
-            piece[:len(found)] = found
-            if i and not follows(shots[i - 1], shot):
-                piece[:FADE] = piece[:FADE] * ramp
-            if i + 1 < len(shots) and not follows(shot, shots[i + 1]):
-                piece[-FADE:] = piece[-FADE:] * ramp[::-1]
-            out.writeframes(piece.tobytes())
+            fade_in = i > 0 and not follows(shots[i - 1], shot)
+            fade_out = i + 1 < len(shots) and not follows(shot, shots[i + 1])
+            length = shot.frames * per_frame
+            found = clips[shot.src][shot.start * per_frame:][:length]
+            at = 0
+            while at < length:
+                left = length - at
+                size = left if left < CHUNK + FADE else CHUNK   # the last piece is always long enough to fade
+                piece = np.zeros((size, 2), np.int16)   # stays silent past the clip's end
+                part_found = found[at:at + size]
+                piece[:len(part_found)] = part_found
+                if fade_in and at == 0:
+                    piece[:FADE] = piece[:FADE] * ramp
+                if fade_out and size == left:
+                    piece[-FADE:] = piece[-FADE:] * ramp[::-1]
+                out.writeframes(piece)
+                at += size

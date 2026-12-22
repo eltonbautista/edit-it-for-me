@@ -196,6 +196,26 @@ describe('OptionsPanel', () => {
     expect(dispatch).toHaveBeenLastCalledWith(changed({ language: 'fr' }))
   })
 
+  it('saves a language code in lower case', async () => {
+    const { dispatch } = show()
+    await userEvent.type(screen.getByLabelText('Language'), 'EN')
+    await userEvent.tab()
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ language: 'en' }))
+  })
+
+  it('does not save a language written as a word, and says how to write it', async () => {
+    const { dispatch } = show()
+    await userEvent.type(screen.getByLabelText('Language'), 'English')
+    await userEvent.tab()
+    expect(dispatch).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert')).toHaveTextContent('short code such as en')
+  })
+
+  it('points out a bad language already in the settings file', () => {
+    show({ ...DEFAULT_SETTINGS, language: 'English' })
+    expect(screen.getByRole('alert')).toHaveTextContent('short code such as en')
+  })
+
   it('clears a language that was set', async () => {
     const { dispatch } = show({ ...DEFAULT_SETTINGS, language: 'fr' })
     await userEvent.clear(screen.getByLabelText('Language'))

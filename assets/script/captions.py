@@ -133,13 +133,16 @@ def wrap(text: str, max_chars: int = MAX_CHARS) -> List[str]:
     words = text.split()
     if len(text) <= max_chars or len(words) < 2:
         return [text]
-    best, best_gap = [text], len(text)
+    total = sum(map(len, words)) + len(words) - 1
+    split, best_gap = None, len(text)
+    first = -1   # the length of the first line; counted, not joined, so an enormous text is still quick
     for i in range(1, len(words)):
-        a, b = " ".join(words[:i]), " ".join(words[i:])
-        gap = abs(len(a) - len(b))
-        if max(len(a), len(b)) <= max_chars * 1.25 and gap < best_gap:
-            best, best_gap = [a, b], gap
-    return best
+        first += len(words[i - 1]) + 1
+        second = total - first - 1
+        gap = abs(first - second)
+        if max(first, second) <= max_chars * 1.25 and gap < best_gap:
+            split, best_gap = i, gap
+    return [text] if split is None else [" ".join(words[:split]), " ".join(words[split:])]
 
 
 def group_words(words: Sequence[Word], max_chars: int = MAX_CHARS, max_lines: int = MAX_LINES,

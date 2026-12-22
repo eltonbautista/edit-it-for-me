@@ -9,18 +9,22 @@ import hashlib
 import json
 import math
 import os
+import subprocess
+import threading
+from bisect import bisect_right
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
 from dataclasses import dataclass
+from functools import lru_cache
 from pathlib import Path
-from typing import Callable, Iterator, List, Mapping, Sequence, Tuple
+from typing import Callable, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
 
 from PIL import Image
 
 import reel_maker
 
 CACHE = ".reel-cache"   # in the project folder; safe to delete
-VERSION = 2   # raise when the way a shot is encoded changes, so cached shots are made again
+VERSION = 3   # raise when the way a shot is encoded changes, so cached shots are made again
 HDR_FILTERS = ["zscale=t=linear:npl=100", "format=gbrpf32le", "zscale=p=bt709", "tonemap=hable:desat=0",
                "zscale=t=bt709:m=bt709:r=tv", "format=yuv420p"]   # as in reel_maker.build_filters
 
@@ -100,9 +104,68 @@ def replacing(path: Path) -> Iterator[Path]:
     os.replace(part, path)
 
 
-def _filters(shot: Shot, fmt: Format, fit: str, crop: str, tonemap: bool) -> str:
+def _probe(src: Path, entries: str) -> dict:
+    return json.loads(reel_maker.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", entries,
+                                      "-of", "json", str(src)]).stdout)
+
+
+@lru_cache(maxsize=None)
+def _ts_start(src: Path, size: int, mtime: int) -> Optional[float]:
+    found = _probe(src, "format=format_name,start_time")["format"]
+    return float(found.get("start_time", 0)) if found["format_name"] == "mpegts" else None
+
+
+def ts_start(src: Path) -> Optional[float]:
+    """When an MPEG-TS clip (.mts from a camera) starts, by its own clock; None for any other format."""
+    stat = src.stat()
+    return _ts_start(src, stat.st_size, stat.st_mtime_ns)
+
+
+def from_zero(src: Path, seek: float = 0.0, audio: bool = False) -> Tuple[List[str], str]:
+    """
+    (input options, first filters) that make ffmpeg time a stream from `seek` seconds into the file. ffmpeg does
+    that by itself, except for MPEG-TS: there it counts from the first of the streams being read, which loses the
+    gap when the picture or the sound starts later than the other.
+    """
+    zero = ts_start(src)
+    if zero is None:
+        return [], ""
+    return ["-copyts"], f"{'a' if audio else ''}setpts=PTS-{zero + seek:.6f}/TB,"
+
+
+@lru_cache(maxsize=None)
+def _keyframes(src: Path, size: int, mtime: int) -> Optional[Tuple[float, ...]]:
+    zero = _ts_start(src, size, mtime)
+    if zero is None:
+        return None
+    packets = _probe(src, "packet=pts_time,flags")["packets"]   # nothing is decoded
+    return tuple(sorted(float(p["pts_time"]) - zero for p in packets if "K" in p["flags"] and "pts_time" in p))
+
+
+def keyframes(src: Path) -> Optional[Tuple[float, ...]]:
+    """
+    When the picture can be started in an MPEG-TS clip, in seconds from the start of the file; None for other
+    formats, which have an index to seek by. MPEG-TS has none: a seek lands anywhere, and the picture only starts
+    at the next keyframe.
+    """
+    stat = src.stat()
+    return _keyframes(src, stat.st_size, stat.st_mtime_ns)
+
+
+def seek_frame(keys: Optional[Sequence[float]], frame: int, fps: int) -> int:
+    """
+    The frame to seek to in order to show `frame`; the ones in between are decoded and trimmed away. Where there is
+    no index that is two keyframes early, so the picture has started in time wherever the seek lands.
+    """
+    if keys is None:
+        return frame
+    before = bisect_right(keys, frame / fps)
+    return int(keys[before - 2] * fps) if before >= 2 else 0
+
+
+def _filters(shot: Shot, fmt: Format, fit: str, crop: str, tonemap: bool, skip: int) -> str:
     chain = [f"fps={fmt.fps}:start_time=0", "tpad=stop_mode=clone:stop=-1",   # hold the last frame for as long as the shot needs
-             f"trim=end_frame={shot.frames}", "setpts=PTS-STARTPTS"]
+             f"trim=start_frame={skip}:end_frame={skip + shot.frames}", "setpts=PTS-STARTPTS"]
     if tonemap:
         chain += HDR_FILTERS
     if crop:
@@ -164,19 +227,54 @@ def _image_list(track: Track, frames: int, fps: int, blank: Path, output: Path) 
     if at < frames:
         entries.append((at, frames, blank))
     with replacing(output) as part:
-        # without its own frame rate each image is timed in 25ths of a second, whatever its duration says
+        # without its own frame rate each image is timed in 25ths of a second, whatever its duration says.
+        # format_whitelist: the names of cached images can be guessed, and a playlist under one must not be followed
         part.write_text("ffconcat version 1.0\n" + "".join(
-            f"file {_quoted(png.resolve())}\noption framerate {fps}\n"
+            f"file {_quoted(png.resolve())}\noption framerate {fps}\noption format_whitelist image2,png_pipe\n"
             f"duration {round(end / fps, 6) - round(start / fps, 6):.6f}\n"
             for start, end, png in entries), encoding="utf-8")
 
 
-def _encode(shot: Shot, fps: int, last: float, filters: str, tracks: Sequence[Track], output: Path) -> None:
+class _Encoders:
+    """The ffmpeg processes of one render, so that stopping the render can end them all."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._running: Set[subprocess.Popen] = set()
+        self._stopped = False
+
+    def run(self, cmd: List[str]) -> str:
+        """reel_maker.run, for a process that stop() can end. Returns what it printed."""
+        with self._lock:
+            if self._stopped:
+                raise RuntimeError("the render was stopped")
+            process = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+            self._running.add(process)
+        try:
+            out, err = process.communicate()
+        finally:
+            with self._lock:
+                self._running.discard(process)
+        if process.returncode:
+            raise RuntimeError(f"ffmpeg failed:\n{' '.join(cmd)}\n\n{err[-2000:]}")
+        return out
+
+    def stop(self) -> None:
+        """Ends what is running and lets nothing more start."""
+        with self._lock:
+            self._stopped = True
+            for process in self._running:
+                process.kill()
+
+
+def _encode(shot: Shot, fps: int, seek_at: int, last: float, filters: str, tracks: Sequence[Track], output: Path,
+            encoders: _Encoders) -> None:
     # a shot that starts after the picture ends seeks to just before the last frame, which is then held
-    seek = max(0.0, min(shot.start / fps, last - 0.001))
+    seek = max(0.0, min(seek_at / fps, last - 0.001))
     inputs: List[str] = []
     # an untagged picture would have the images converted with the wrong colour matrix: the reel is written as bt709
-    graph = f"[0:v:0]{filters},setparams=colorspace=bt709[v0]"
+    options, retime = from_zero(shot.src, seek)
+    graph = f"[0:v:0]{retime}{filters},setparams=colorspace=bt709[v0]"
     temporary: List[Path] = []
     try:
         for n, track in enumerate(tracks, 1):
@@ -189,12 +287,12 @@ def _encode(shot: Shot, fps: int, last: float, filters: str, tracks: Sequence[Tr
             graph += (f";[{n}:v]scale=out_color_matrix=bt709:out_range=tv,format=yuva420p[o{n}];"
                       f"[v{n - 1}][o{n}]overlay={track.x}:{track.y},format=yuv420p[v{n}]")
         with replacing(output) as part:
-            progress = reel_maker.run(["ffmpeg", "-y", "-v", "error", "-progress", "pipe:1",
-                                       "-ss", f"{seek:.6f}", "-i", str(shot.src), *inputs,
-                                       "-filter_complex", graph, "-map", f"[v{len(tracks)}]", "-an",
-                                       "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
-                                       "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
-                                       "-video_track_timescale", "30000", str(part)]).stdout
+            progress = encoders.run(["ffmpeg", "-y", "-v", "error", "-progress", "pipe:1",
+                                     *options, "-ss", f"{seek:.6f}", "-i", str(shot.src), *inputs,
+                                     "-filter_complex", graph, "-map", f"[v{len(tracks)}]", "-an",
+                                     "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
+                                     "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
+                                     "-video_track_timescale", "30000", str(part)])
             made = int(progress.rsplit("frame=", 1)[-1].split()[0])
             if made != shot.frames:   # joining it would put everything after it out of step with the sound
                 raise RuntimeError(f"{shot.src.name}: encoded {made} frames where {shot.frames} were planned")
@@ -231,15 +329,22 @@ def render_picture(shots: Sequence[Shot], fmt: Format, fit: str, cache: Path,
         path = cache / f"{name}.mp4"
         files.append(path)
         if not path.exists():
-            missing[path] = (shot, _filters(shot, fmt, fit, crop, tonemap), over)
+            seek_at = seek_frame(keyframes(shot.src), shot.start, fmt.fps)
+            filters = _filters(shot, fmt, fit, crop, tonemap, shot.start - seek_at)
+            missing[path] = (shot, seek_at, filters, over)
 
-    ends = {src: _last_frame_time(src) for src in {shot.src for shot, _, _ in missing.values()}}
+    ends = {src: _last_frame_time(src) for src in {job[0].src for job in missing.values()}}
+    encoders = _Encoders()
     with ThreadPoolExecutor(max_workers=max(1, (os.cpu_count() or 2) // 2)) as pool:
-        running = {pool.submit(_encode, shot, fmt.fps, ends[shot.src], filters, over, path): shot
-                   for path, (shot, filters, over) in missing.items()}
-        for done, future in enumerate(as_completed(running), 1):
-            future.result()
-            say(f"[{done}/{len(running)}] encoded {running[future].src.name}")
+        try:
+            running = {pool.submit(_encode, shot, fmt.fps, seek_at, ends[shot.src], filters, over, path, encoders): shot
+                       for path, (shot, seek_at, filters, over) in missing.items()}
+            for done, future in enumerate(as_completed(running), 1):
+                future.result()
+                say(f"[{done}/{len(running)}] encoded {running[future].src.name}")
+        except BaseException:   # Ctrl+C included: leaving the pool would otherwise wait for every queued shot
+            encoders.stop()
+            raise
 
     listing = cache / "shots.txt"
     with replacing(listing) as part:

@@ -1,6 +1,7 @@
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import numpy as np
@@ -398,3 +399,9 @@ def test_real_whisper_hears_real_speech_and_nothing_in_a_hum(tmp_path):
     text = " ".join(word.text for word in heard).lower()
     assert "tunnel" in text and "light" in text
     assert captions.words_of(captions.make_transcriber("small", None)(hum)) == []
+
+
+def test_wrapping_an_enormous_text_does_not_stall():
+    began = time.monotonic()
+    captions.wrap("w " * 200000)
+    assert time.monotonic() - began < 2

@@ -240,3 +240,17 @@ def test_real_whisper_keeps_fillers(tmp_path):
     words = transcribe.ensure(tmp_path, [clip], "en", transcribe.whisper("en"), quiet)["talk.mp4"]["words"]
     said = [w["text"].strip(",.…").lower() for w in words]
     assert "um" in said and "uh" in said
+
+
+@pytest.mark.parametrize("words", [
+    '[{"start": 1' + "0" * 400 + ', "end": 2' + "0" * 400 + ', "text": "x"}]',
+    '[{"start": 0, "end": Infinity, "text": "x"}]',
+    "[" * 100000,
+])
+def test_a_transcript_with_impossible_times_or_nesting_cannot_be_read(tmp_path, words):
+    clip = make_clip(tmp_path / "a.mp4")
+    (tmp_path / "transcripts").mkdir()
+    path = tmp_path / "transcripts" / "a.mp4.json"
+    path.write_text('{"version": 1, "size": %d, "words": %s}' % (clip.stat().st_size, words))
+    with pytest.raises(SystemExit, match="transcripts/a.mp4.json can't be read"):
+        transcribe.ensure(tmp_path, [clip], None, heard(), quiet)

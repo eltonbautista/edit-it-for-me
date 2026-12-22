@@ -686,3 +686,151 @@ def test_a_long_step_keeps_the_status_fresh(tmp_path, monkeypatch):
         time.sleep(0.1)
         later = status(tmp_path)
     assert later["updated"] > first and later["message"] == "Encoding..."
+
+
+# ---------------------------------------------------------------- files that are not what their name says
+
+def playlist(folder: Path, outside_dir: Path, name: str) -> None:
+    """A playlist under an ordinary name, leading to a file outside the folder."""
+    outside = outside_dir / "private.ts"
+    ff("-f", "lavfi", "-i", "testsrc2=s=320x180:d=2", "-f", "lavfi", "-i", "sine=duration=2", "-f", "mpegts", str(outside))
+    (folder / name).write_text(f"#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\n{outside}\n#EXT-X-ENDLIST\n")
+
+
+@pytest.mark.parametrize("where", ["cuts.txt line 1", '"music"', '"voiceover"', "narration.txt"])
+def test_a_playlist_named_by_the_project_is_refused_before_it_is_read(project, tmp_path_factory, where):
+    name = "trap.mp4"
+    playlist(project, tmp_path_factory.mktemp("elsewhere"), name)
+    PLACES[where](project, name)
+    with pytest.raises(SystemExit) as stop:
+        reel.run(project, say=lambda _: None)
+    assert where in str(stop.value) and f"{name} is not a video or sound file" in str(stop.value)
+    assert not (project / "reel.mp4").exists() and not (project / ".reel-cache").exists()
+
+
+def test_a_playlist_given_as_the_reference_is_not_measured(project, tmp_path_factory):
+    playlist(project, tmp_path_factory.mktemp("elsewhere"), "ref.mp4")
+    (project / "reel.settings.json").write_text(json.dumps({"reference": "ref.mp4"}))
+    log, say = messages()
+    reel.run(project, say=say)
+    assert any("without the reference" in m and "a playlist" in m for m in log)
+    assert not (project / "style-sheet.jpg").exists()
+
+
+@pytest.mark.parametrize("first_cut", ["everything", "highlights"])
+def test_a_first_cut_leaves_out_files_that_are_not_footage(tmp_path, first_cut):
+    ff("-f", "lavfi", "-i", "testsrc2=s=640x360:d=8:r=30", "-f", "lavfi", "-i", "sine=duration=8", "-c:v", "libx264",
+       "-pix_fmt", "yuv420p", "-shortest", str(tmp_path / "a.mp4"))
+    shutil.copy(tmp_path / "a.mp4", tmp_path / " lead.mp4")
+    shutil.copy(tmp_path / "a.mp4", tmp_path / "song.mp4")
+    ff("-f", "lavfi", "-i", "sine=duration=2", "-c:a", "libopus", str(tmp_path / "voice.webm"))
+    (tmp_path / "half.mp4").write_bytes(b"not a video")
+    (tmp_path / "reel.settings.json").write_text(json.dumps({"music": "song.mp4", "voiceover": "voice.webm"}))
+    log, say = messages()
+    reel.run(tmp_path, {"firstCut": first_cut}, say=say)
+    cut = [line for line in (tmp_path / "cuts.txt").read_text().splitlines() if not line.startswith("#")]
+    assert cut and all(line.startswith("a.mp4 ") for line in cut)
+    assert any("left out half.mp4" in m for m in log) and any("left out  lead.mp4" in m for m in log)
+
+
+@pytest.mark.parametrize("line", ["a.mp4 -3 2", "a.mp4 0 -1", "a.mp4 nan end", "a.mp4 0 inf"])
+def test_times_that_are_not_seconds_from_the_start_are_refused(project, line):
+    (project / "cuts.txt").write_text(line + "\n")
+    with pytest.raises(SystemExit, match="cuts.txt line 1: "):
+        reel.run(project, say=lambda _: None)
+
+
+def test_a_clip_that_could_not_be_transcribed_is_still_said_when_the_reel_is_done(project):
+    def fails(_wav):
+        raise RuntimeError("Whisper failed:\nno such language")
+
+    reel.run(project, say=lambda _: None, transcriber=fails)
+    end = status(project)
+    assert end["state"] == "idle" and end["message"].startswith("Done: ")
+    assert "No transcript for a.mp4, b.mp4" in end["message"]
+
+
+# ---------------------------------------------------------------- watching the transcripts
+
+def watched(project, during_first_render=lambda made: None, after=lambda: None, renders=3):
+    """How often --watch renders, with real transcripts written by the first render."""
+    made, calls, waits = {}, [], []
+
+    def render():
+        calls.append(1)
+        reel.run(project, say=lambda _: None, made=made)
+        if len(calls) == 1:
+            during_first_render(made)
+
+    class Quiet(Exception):
+        pass
+
+    def sleep(seconds):
+        if seconds == 1.0:
+            waits.append(1)
+            if len(waits) == 1:
+                after()
+            elif len(waits) > 3:
+                raise Quiet
+
+    try:
+        reel.watch(project, render, sleep=sleep, max_renders=renders, say=lambda _: None, made=made)
+    except Quiet:
+        pass
+    return len(calls)
+
+
+def correct(project):
+    path = project / "transcripts" / "a.mp4.json"
+    data = json.loads(path.read_text())
+    data["words"] = [{"start": 1.0, "end": 1.5, "text": "corrected", "speaker": None}]
+    path.write_text(json.dumps(data))
+
+
+def test_the_watch_does_not_render_again_for_the_transcripts_it_wrote_itself(project):
+    assert watched(project) == 1
+
+
+def test_a_corrected_word_renders_again(project):
+    assert watched(project, after=lambda: correct(project), renders=2) == 2
+
+
+def test_a_word_corrected_while_it_renders_renders_again(project):
+    assert watched(project, during_first_render=lambda _: correct(project), renders=2) == 2
+
+
+# ---------------------------------------------------------------- the finished reel is in step
+
+FLASH = "lt(mod(t+0.0001\\,1)\\,0.1)"   # a tenth of a second at the start of every second
+
+
+def reel_onsets(video: Path):
+    """When each flash starts and when each beep starts, in seconds, in the finished (mixed) reel."""
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(video), "-vf", "scale=1:1,format=gray", "-f", "rawvideo", "-"],
+                         capture_output=True, check=True).stdout
+    lit = np.frombuffer(raw, np.uint8) > 60
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(video), "-ac", "1", "-ar", "48000", "-f", "f32le", "-"],
+                         capture_output=True, check=True).stdout
+    sound = np.abs(np.frombuffer(raw, np.float32))
+    loud = sound[:len(sound) // 48 * 48].reshape(-1, 48).max(axis=1) > 0.08   # a value per millisecond
+    return (np.flatnonzero(lit[1:] & ~lit[:-1]) + 1) / 30, (np.flatnonzero(loud[1:] & ~loud[:-1]) + 1) / 1000
+
+
+@pytest.mark.parametrize("name, late_picture, late_sound", [
+    ("v.mp4", 0, 0), ("v.mts", 0, 0), ("v.mts", 0.25, 0), ("v.mts", 0, 0.25),
+])
+def test_picture_and_sound_are_in_step_in_the_finished_reel(tmp_path, name, late_picture, late_sound):
+    ff("-f", "lavfi", "-i", f"color=black:s=360x640:r=30:d=20,drawbox=c=white:t=fill:enable='{FLASH}'",
+       "-f", "lavfi", "-i", f"aevalsrc='if({FLASH}\\,0.5*sin(2*PI*1000*t)\\,0)':s=48000:d=20",
+       "-c:v", "libx264", "-preset", "ultrafast", "-g", "60", "-pix_fmt", "yuv420p", "-c:a", "aac", str(tmp_path / "s.mp4"))
+    # the two streams as a camera might record them: one of them starting a little after the other
+    ff("-itsoffset", str(late_picture), "-i", str(tmp_path / "s.mp4"), "-itsoffset", str(late_sound), "-i",
+       str(tmp_path / "s.mp4"), "-map", "0:v", "-map", "1:a", "-c", "copy", str(tmp_path / name))
+    (tmp_path / "s.mp4").unlink()
+    starts = [3.5, 10.4, 1.6, 15.7, 7.4]
+    (tmp_path / "cuts.txt").write_text("".join(f"{name} {s} {round(s + 1.2, 1)}\n" for s in starts))
+    (tmp_path / "reel.settings.json").write_text(json.dumps({"normalize": False, "resolution": 720}))
+    flashes, beeps = reel_onsets(reel.run(tmp_path, say=lambda _: None))
+    for onsets, late in ((flashes, late_picture), (beeps, late_sound)):
+        due = [n * 1.2 + ((late - s) % 1) for n, s in enumerate(starts)]
+        assert len(onsets) == len(due) and np.abs(onsets - due).max() < 0.034

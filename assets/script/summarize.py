@@ -23,6 +23,7 @@ import sys
 from pathlib import Path
 from typing import Callable, Dict, List, Optional, Tuple
 
+import media
 from reel_maker import HDR_TRANSFERS, VIDEO_EXTS, run
 from render import replacing
 
@@ -148,6 +149,7 @@ def save_cache(folder: Path, cache: dict) -> None:
 def run_summary(folder: Path, scene_threshold: float, transcribe: Optional[Transcriber]) -> List[dict]:
     paths = sorted(f for f in folder.iterdir()
                    if f.is_file() and f.suffix.lower() in VIDEO_EXTS and not f.name.startswith("."))
+    paths = media.playable(paths, print)
     if not paths:
         sys.exit(f"No video clips found in {folder}")
 

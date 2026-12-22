@@ -83,9 +83,9 @@ def _read(path: Path) -> Optional[dict]:
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         whole = (data["version"] == VERSION and isinstance(data["size"], int)
-                 and all(isinstance(w["text"], str) and isinstance(w["start"], (int, float))
-                         and isinstance(w["end"], (int, float)) and w["start"] <= w["end"] for w in data["words"]))
-    except (OSError, ValueError, KeyError, TypeError):
+                 and all(isinstance(w["text"], str) and settings.is_number(w["start"])
+                         and settings.is_number(w["end"]) and w["start"] <= w["end"] for w in data["words"]))
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return None
     return data if whole else None
 
@@ -137,11 +137,12 @@ def _transcribe(folder: Path, clip: Path, name: str, language: Optional[str], tr
 
 
 def ensure(folder: Path, clips: Sequence[Path], language: Optional[str], transcriber: captions.Transcriber,
-           say: Callable[[str], None]) -> Dict[str, dict]:
+           say: Callable[[str], None], made: Optional[Dict[str, int]] = None) -> Dict[str, dict]:
     """
     The transcripts of `clips` by clip name, making the ones that are missing, were made from a clip of another
     size, or are empty and were made with another language than the one now chosen. A clip Whisper fails on is said and left out. Stops, rather than overwrite it, on a transcript it can't
-    read: it may hold the user's corrections.
+    read: it may hold the user's corrections. `made` collects the files written here and when, so that --watch can tell
+    them from the user's changes.
     """
     out: Dict[str, dict] = {}
     missing: Dict[str, Tuple[Path, Path]] = {}
@@ -166,7 +167,10 @@ def ensure(folder: Path, clips: Sequence[Path], language: Optional[str], transcr
             say(f"Note: no transcript for {name}: {str(err).strip().splitlines()[-1]}")
             continue
         path.parent.mkdir(parents=True, exist_ok=True)
-        with replacing(path) as part, part.open("w", encoding="utf-8") as written:
-            json.dump(data, written, ensure_ascii=False)
+        with replacing(path) as part:
+            with part.open("w", encoding="utf-8") as written:
+                json.dump(data, written, ensure_ascii=False)
+            if made is not None:   # taken before the move, so a correction made just after is still seen
+                made[path.relative_to(folder).as_posix()] = part.stat().st_mtime_ns
         out[name] = data
     return out

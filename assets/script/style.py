@@ -27,6 +27,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
 
+import media
 from render import replacing
 
 STYLE_JSON = "style.json"
@@ -336,6 +337,8 @@ def ensure(folder: Path, source: str, say: Callable[[str], None] = print,
             video = folder / source
             if not video.is_file():
                 return fail(f"The reference file {source} is not in the project folder")
+        if media.streams(video) is None:   # a playlist, say, which could lead anywhere
+            return fail("Could not read that video (it may be damaged, or a playlist)")
         say("Taking the reference apart: shots, beat, sound, look...")
         try:
             profile = analyze(video, source, title, sheet)

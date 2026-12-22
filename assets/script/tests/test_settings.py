@@ -1,3 +1,4 @@
+import json
 import re
 import sys
 from pathlib import Path
@@ -138,3 +139,31 @@ def test_inside_gives_the_path_of_a_file_in_the_folder(tmp_path):
 def test_inside_stops_at_anything_outside_the_folder_and_says_where(tmp_path, name):
     with pytest.raises(SystemExit, match="cuts.txt line 4: .*outside the project folder"):
         settings.inside(tmp_path, name, "cuts.txt line 4")
+
+
+@pytest.mark.parametrize("bad", ['{"maxLength": NaN}', '{"maxLength": 1e999}', '{"maxLength": -5}', '{"maxLength": 0.001}',
+                                 '{"musicVolume": NaN}', '{"silenceDb": Infinity}', '{"cutTimes": [1e999]}',
+                                 '{"voiceoverStart": 1' + "0" * 400 + "}"])
+def test_numbers_no_render_can_use_are_refused(bad):
+    with pytest.raises(SystemExit, match="has an invalid value"):
+        settings.parse(bad)
+
+
+def test_no_length_limit_can_still_be_written_as_zero():
+    assert settings.parse('{"maxLength": 0}')["maxLength"] == 0
+
+
+def test_a_file_nested_too_deep_is_not_valid_json():
+    with pytest.raises(SystemExit, match="is not valid JSON"):
+        settings.parse("[" * 100000)
+
+
+def test_a_language_code_is_read_in_any_case():
+    assert settings.parse('{"language": " EN "}')["language"] == "en"
+    assert settings.parse('{"language": ""}')["language"] is None
+
+
+@pytest.mark.parametrize("bad", ["English", "e", "en-US"])
+def test_a_language_written_as_a_word_says_how_to_write_it(bad):
+    with pytest.raises(SystemExit, match='"language" has an invalid value: write a short code such as "en"'):
+        settings.parse(json.dumps({"language": bad}))
