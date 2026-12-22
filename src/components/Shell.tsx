@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { ComponentProps, KeyboardEvent } from 'react'
+import type { Suggestion } from '../core/cleanup'
 import { editTime, wordAt } from '../core/playback'
 import type { ScriptWord } from '../core/script'
 import type { Cut } from '../core/types'
@@ -7,6 +8,7 @@ import { useCutPlayer } from '../hooks/useCutPlayer'
 import type { CutPlayerApi } from '../hooks/useCutPlayer'
 import { useEditWords } from '../hooks/useEditWords'
 import { useProject } from '../state/useProject'
+import { CleanupPanel } from './CleanupPanel'
 import { CommandBox } from './CommandBox'
 import { ConflictBanner } from './ConflictBanner'
 import { ErrorBanner } from './ErrorBanner'
@@ -45,6 +47,10 @@ function Project() {
   const seekWord = (word: ScriptWord) => {
     setPreviewView('edit')
     player.seek(editTime(state.doc.cuts, state.durations, word.cutIndex, word.word.start))
+  }
+  const playSuggestion = ({ cutIndex, from, to }: Suggestion) => {
+    setPreviewView('edit')
+    player.playAround(cutIndex, from, to)
   }
   const chooseClip = (file: string) => {
     setPreviewClip(file)
@@ -92,6 +98,7 @@ function Project() {
       </div>
       <aside className="aside">
         <PhonePreview clip={previewClip} view={previewView} onView={setPreviewView} player={player} />
+        <CleanupPanel onPlay={playSuggestion} />
         <MediaPanel selected={previewClip} onSelect={chooseClip} />
         <ReferenceBox />
         <OptionsPanel />

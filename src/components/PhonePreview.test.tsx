@@ -12,7 +12,7 @@ const video = (container: HTMLElement) => container.querySelector('video') as HT
 const playhead = (el: HTMLVideoElement, seconds: number) =>
   Object.defineProperty(el, 'currentTime', { value: seconds, configurable: true, writable: true })
 
-const player: CutPlayerApi = { videoRef: () => {}, playing: false, skipped: [], toggle: () => {}, seek: () => {}, onTick: () => () => {} }
+const player: CutPlayerApi = { videoRef: () => {}, playing: false, skipped: [], toggle: () => {}, seek: () => {}, playAround: () => {}, onTick: () => () => {} }
 
 /** The preview with the tab held here, as the Shell holds it. */
 function Preview({ clip, start = clip ? 'source' : 'render' }: { clip: string | null; start?: PreviewView }) {

@@ -14,7 +14,7 @@ const transcript: Transcript = {
 function show(settings: Partial<ReelSettings> = {}, cuts = 'a.mp4 0 4\n', skipped: string[] = []) {
   const listeners = new Set<(at: number) => void>()
   const player: CutPlayerApi = {
-    videoRef: () => {}, playing: false, skipped, toggle: vi.fn(), seek: vi.fn(),
+    videoRef: () => {}, playing: false, skipped, toggle: vi.fn(), seek: vi.fn(), playAround: vi.fn(),
     onTick: (listener) => {
       listeners.add(listener)
       listener(0)
@@ -72,6 +72,18 @@ describe('EditPreview', () => {
   it('names only skipped clips that are still in the edit', () => {
     show({}, 'a.mp4 0 4\n', ['gone.mp4', 'a.mp4'])
     expect(screen.getByRole('status')).toHaveTextContent(/: a\.mp4$/)
+  })
+
+  it('says so when the render will be shorter than the preview', () => {
+    const note = () => screen.queryByText(/the render/i)?.textContent
+    const { unmount } = show()
+    expect(note()).toBeUndefined()
+    unmount()
+    const pauses = show({ removeSilence: true, maxLength: 60 })
+    expect(note()).toBe('Remove pauses is on, so the render will be shorter than this preview.')
+    pauses.unmount()
+    show({ maxLength: 60 })
+    expect(note()).toBe('The render stops at the 60 s length cap, so it will be shorter than a longer preview.')
   })
 
   it('shows the caption for the moment, and none when captions are off', () => {

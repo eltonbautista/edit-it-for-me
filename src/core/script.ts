@@ -105,6 +105,16 @@ function edge(timeline: Timeline, at: number, want: number): number {
   return first > last ? want : Math.min(Math.max(Math.round(want * 100), first), last) / 100
 }
 
+/**
+ * A cut edge between two words, as near the middle of the gap as cuts.txt can write it, or null when no cut can tell
+ * them apart. `a` is the one whose middle comes first.
+ */
+export function edgeBetween(a: Word, b: Word): number | null {
+  const first = hundredth((a.start + a.end) / 2) + 1
+  const last = hundredth((b.start + b.end) / 2)
+  return first > last ? null : Math.min(Math.max(Math.round((a.end + b.start) * 50), first), last) / 100
+}
+
 /** Words `at - 1` and `at` can't be put on two sides of a cut edge. */
 function inseparable(timeline: Timeline, at: number): boolean {
   const [first, last] = window(timeline, at)

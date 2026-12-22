@@ -269,4 +269,46 @@ describe('useCutPlayer', () => {
     await fire('pause')
     expect(player().playing).toBe(false)
   })
+
+  it('plays from about a second before a stretch to about a second after it, and stops there', async () => {
+    const { video, frame, player } = await play([cut('a.mp4', 0, 8)])
+    await act(async () => player().playAround(0, 3, 3.5))
+    await settle()
+    expect(video.currentTime).toBe(2)
+    expect(player().playing).toBe(true)
+    await frame(4.4)
+    expect(player().playing).toBe(true)
+    await frame(4.5)
+    expect(player().playing).toBe(false)
+    expect(video.paused).toBe(true)
+  })
+
+  it('takes the second before and after from the cuts beside, when the stretch is at an edge', async () => {
+    const { video, frame, player } = await play([cut('a.mp4', 0, 2), cut('a.mp4', 5, 6), cut('b.mp4', 3, 8)])
+    await act(async () => player().playAround(1, 5.2, Infinity))
+    await settle()
+    expect(video.currentTime).toBeCloseTo(1.2) // 0.8 s from the cut before
+    await frame(2)
+    expect(video.currentTime).toBe(5)
+    await frame(6)
+    expect(video.currentTime).toBe(3)
+    await frame(3.9)
+    expect(player().playing).toBe(true)
+    await frame(4)
+    expect(player().playing).toBe(false)
+  })
+
+  it('plays on as usual once the person presses Play or moves', async () => {
+    const { video, frame, player, toggle, seek } = await play([cut('a.mp4', 0, 8)])
+    await act(async () => player().playAround(0, 3, 3.5))
+    await settle()
+    await seek(6)
+    await frame(6.5)
+    expect(player().playing).toBe(true)
+    await toggle() // pause
+    await toggle()
+    await frame(7)
+    expect(player().playing).toBe(true)
+    expect(video.paused).toBe(false)
+  })
 })

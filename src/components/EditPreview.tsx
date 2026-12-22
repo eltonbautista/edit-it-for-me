@@ -58,6 +58,13 @@ export function EditPreview({ player }: { player: CutPlayerApi }) {
         {settings.captions && <CaptionOverlay onTick={player.onTick} />}
       </div>
       <Transport player={player} />
+      {(settings.removeSilence || settings.maxLength !== null) && (
+        <p className="prev__note">
+          {settings.removeSilence
+            ? 'Remove pauses is on, so the render will be shorter than this preview.'
+            : `The render stops at the ${settings.maxLength} s length cap, so it will be shorter than a longer preview.`}
+        </p>
+      )}
       {skipped.length > 0 && (
         <p className="shot__warn" role="status">Skipped, as it can't be played here: {skipped.join(', ')}</p>
       )}

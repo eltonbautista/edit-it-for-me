@@ -11,6 +11,8 @@ import type { ProjectStore } from '../store/ProjectStore'
  * anything much under a frame at 30 fps shows the first removed one.
  */
 const LEAD = 0.04
+/** How much is played before and after a stretch being checked. */
+const AROUND = 1
 
 interface Project {
   cuts: Cut[]
@@ -44,6 +46,8 @@ class CutPlayer {
   private place: Place | null = null
   private playing = false
   private finished = false
+  /** Where playing stops by itself: a source time in one cut. */
+  private until: { index: number; time: number } | null = null
   /** The clip in the video element; null while there is none. */
   private loaded: string | null = null
   /** Counts what was asked of the video, so a clip that arrives late is dropped. */
@@ -111,6 +115,33 @@ class CutPlayer {
     if (!this.video || cuts.length === 0) return
     if (!this.place || this.finished) this.place = placeAt(cuts, 0)
     this.finished = false
+    this.start()
+  }
+
+  /** Plays from about a second before a stretch of one cut to about a second after it, so it is heard in context. */
+  readonly playAround = (index: number, from: number, to: number) => {
+    const cuts = this.project?.cuts ?? []
+    const cut = cuts[index]
+    if (!cut) return
+    const endOf = (each: Cut) => each.end ?? lookup(this.project!.durations, each.file)
+    const previous = cuts[index - 1]
+    const lead = Math.max(0, AROUND - (from - cut.start)) // what this cut has not got ahead of the stretch
+    const previousEnd = previous && endOf(previous)
+    this.stop()
+    this.place = lead > 0 && previousEnd !== undefined
+      ? placeAt(cuts, index - 1, Math.max(previous.start, previousEnd - lead))
+      : placeAt(cuts, index, Math.max(cut.start, from - AROUND))
+    const end = endOf(cut) ?? Infinity
+    const after = Math.min(to, end) + AROUND
+    const next = cuts[index + 1]
+    this.until = after <= end && after < Infinity
+      ? { index, time: after }
+      : next ? { index: index + 1, time: next.start + (end < Infinity ? after - end : AROUND) } : null
+    this.finished = false
+    this.start()
+  }
+
+  private start() {
     this.playing = true
     this.setPlaying(true)
     this.show()
@@ -122,6 +153,7 @@ class CutPlayer {
     const spot = locate(cuts, durations, at)
     if (!spot) return
     this.finished = false
+    this.until = null
     this.place = placeAt(cuts, spot.cutIndex, spot.time)
     this.show()
   }
@@ -144,6 +176,7 @@ class CutPlayer {
 
   private stop() {
     this.playing = false
+    this.until = null
     this.setPlaying(false)
     clearTimeout(this.nearEnd)
     this.video?.pause()
@@ -243,6 +276,8 @@ class CutPlayer {
     clearTimeout(this.nearEnd)
     if (left <= 0) return this.next()
     place.time = video.currentTime // only ever a time inside the cut
+    const { until } = this
+    if (until && (place.index > until.index || (place.index === until.index && place.time >= until.time))) return this.stop()
     // frames come too far apart to stop at the right one: the last stretch is timed
     if (left < 0.1) this.nearEnd = setTimeout(() => this.check(), left * 1000)
     this.emit()
@@ -269,6 +304,7 @@ class CutPlayer {
   private follow() {
     const cuts = this.project!.cuts
     const was = this.place
+    if (this.until) this.stop() // it names a cut by its place in the old list
     if (cuts.length === 0) {
       this.place = null
       this.stop()
@@ -318,7 +354,7 @@ export function useCutPlayer(cuts: Cut[]) {
   useEffect(() => (video ? player.attach(video) : undefined), [player, video])
   useEffect(() => () => player.dispose(), [player])
 
-  return { videoRef, playing, skipped, toggle: player.toggle, seek: player.seek, onTick: player.onTick }
+  return { videoRef, playing, skipped, toggle: player.toggle, seek: player.seek, playAround: player.playAround, onTick: player.onTick }
 }
 
 export type CutPlayerApi = ReturnType<typeof useCutPlayer>
