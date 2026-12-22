@@ -1,4 +1,5 @@
 import { DEFAULT_SETTINGS } from '../core/types'
+import type { Transcript } from '../core/types'
 import { WriteConflictError } from './ProjectStore'
 import type { ChangeKind, ProjectStore } from './ProjectStore'
 
@@ -18,6 +19,10 @@ export type MakeHarness = (files: Record<string, string>) => Promise<Harness>
 const SUMMARY = JSON.stringify({
   version: 1,
   clips: [{ file: 'a.mp4', duration: 6, width: 320, height: 240, hdr: false, hasAudio: true, scenes: [3], transcript: [] }],
+})
+
+const transcript = (clip: string, text = 'hello'): Transcript => ({
+  version: 1, clip, size: 5, language: null, words: [{ start: 0.5, end: 1, text, speaker: null }], peaks: [0, 100],
 })
 
 /** Rules every ProjectStore must follow, whatever it stores files in. */
@@ -227,6 +232,80 @@ export function runStoreContract(make: MakeHarness): void {
       it('rejects, naming the file, when a value is invalid', async () => {
         const { store } = await make({ 'reel.settings.json': '{"fit":"stretch"}' })
         await expect(store.readSettings()).rejects.toThrow(/reel\.settings\.json/)
+      })
+    })
+
+    describe('transcripts', () => {
+      const A = JSON.stringify(transcript('a.mp4'))
+
+      it('leaves out a clip with no transcript, also when there is no transcripts folder', async () => {
+        const { store } = await make({})
+        expect(await store.readTranscripts(['a.mp4', 'sub/b.mp4'])).toEqual({})
+      })
+
+      it('writes, then reads back the same transcript, for a clip in a subfolder too', async () => {
+        const { store } = await make({})
+        const written = transcript('sub/b.mp4')
+        await store.writeTranscript(written)
+        expect(await store.readTranscripts(['sub/b.mp4'])).toEqual({ 'sub/b.mp4': written })
+      })
+
+      it('looks a clip up, and names it, however cuts.txt wrote it', async () => {
+        const { store } = await make({ 'transcripts/a.mp4.json': A })
+        expect(Object.keys(await store.readTranscripts(['./a.mp4']))).toEqual(['a.mp4'])
+      })
+
+      it.each([
+        ['broken JSON', '{"version":1,'],
+        ['a word that ends before it starts', A.replace('"end":1', '"end":0')],
+        ['a time Python would refuse', A.replace('"end":1', '"end":1e13')],
+        ['a size that is not a whole number', A.replace('"size":5', '"size":5.5')],
+      ])('leaves out %s and still reads the others', async (_, bad) => {
+        const { store } = await make({ 'transcripts/a.mp4.json': A, 'transcripts/b.mp4.json': bad })
+        expect(Object.keys(await store.readTranscripts(['a.mp4', 'b.mp4']))).toEqual(['a.mp4'])
+      })
+
+      it('gives the very same object until the file changes, so an unchanged file is not parsed again', async () => {
+        const { store, externalWrite } = await make({ 'transcripts/a.mp4.json': A })
+        const first = (await store.readTranscripts(['a.mp4']))['a.mp4']
+        expect((await store.readTranscripts(['a.mp4']))['a.mp4']).toBe(first)
+        await externalWrite('transcripts/a.mp4.json', A.replace('hello', 'howdy'))
+        expect((await store.readTranscripts(['a.mp4']))['a.mp4'].words[0].text).toBe('howdy')
+      })
+
+      it.each(['../a.mp4', 'sub/../a.mp4', '/a.mp4', 'sub//a.mp4'])('refuses to write for the clip name %s', async (clip) => {
+        const { store } = await make({})
+        await expect(store.writeTranscript(transcript(clip))).rejects.toThrow(clip)
+      })
+
+      it('does not read outside the folder for a clip named with ".."', async () => {
+        const { store } = await make({ 'transcripts/a.mp4.json': A })
+        expect(await store.readTranscripts(['../a.mp4'])).toEqual({})
+      })
+
+      it('refuses to write one it would not read back', async () => {
+        const { store } = await make({})
+        const bad = { ...transcript('a.mp4'), words: [{ start: NaN, end: 1, text: 'x', speaker: null }] }
+        await expect(store.writeTranscript(bad)).rejects.toThrow(/a\.mp4/)
+        expect(await store.readTranscripts(['a.mp4'])).toEqual({})
+      })
+
+      it('writes over the version it was told it replaces', async () => {
+        const { store } = await make({ 'transcripts/a.mp4.json': A })
+        const read = (await store.readTranscripts(['a.mp4']))['a.mp4']
+        await store.writeTranscript(transcript('a.mp4', 'mine'), read)
+        expect((await store.readTranscripts(['a.mp4']))['a.mp4'].words[0].text).toBe('mine')
+      })
+
+      it.each([
+        ['changed', (h: Harness) => h.externalWrite('transcripts/a.mp4.json', A.replace('hello', 'theirs'))],
+        ['deleted', (h: Harness) => h.externalDelete('transcripts/a.mp4.json')],
+      ])('refuses to write over a file someone else %s', async (_, meddle) => {
+        const harness = await make({ 'transcripts/a.mp4.json': A })
+        const read = (await harness.store.readTranscripts(['a.mp4']))['a.mp4']
+        await meddle(harness)
+        await expect(harness.store.writeTranscript(transcript('a.mp4', 'mine'), read)).rejects.toBeInstanceOf(WriteConflictError)
+        expect((await harness.store.readTranscripts(['a.mp4']))['a.mp4']?.words[0].text).not.toBe('mine')
       })
     })
 

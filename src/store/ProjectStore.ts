@@ -1,4 +1,4 @@
-import type { ReelSettings, RenderStatus, StyleProfile, Summary } from '../core/types'
+import type { ReelSettings, RenderStatus, StyleProfile, Summary, Transcript } from '../core/types'
 
 /** What changed on disk. Maps to cuts.txt, summary.json, reel.settings.json, reel.mp4 and status.json. */
 export type ChangeKind = 'cuts' | 'summary' | 'settings' | 'render' | 'status'
@@ -14,10 +14,10 @@ export const WATCHED_FILES: Record<ChangeKind, string> = {
 
 export const VIDEO_EXTENSIONS = ['.mp4', '.mov', '.m4v', '.mkv', '.avi', '.webm', '.mts']
 
-/** writeCuts refused because cuts.txt is not the version the caller last saw: someone else wrote it. */
+/** A write was refused because the file is not the version the caller last saw: someone else wrote it. */
 export class WriteConflictError extends Error {
-  constructor() {
-    super('cuts.txt changed on disk since it was loaded')
+  constructor(file = 'cuts.txt') {
+    super(`${file} changed on disk since it was loaded`)
     this.name = 'WriteConflictError'
   }
 }
@@ -58,6 +58,16 @@ export interface ProjectStore {
   writeSettings(settings: ReelSettings): Promise<void>
   /** What reel.py last said it was doing (status.json). null when there is none, or it cannot be read. */
   readStatus(): Promise<RenderStatus | null>
+  /**
+   * The transcripts of `clips` (paths as cuts.txt writes them), keyed by clipName. A clip with no transcript, or an
+   * invalid one, is left out. An unchanged file gives the same object as the last read.
+   */
+  readTranscripts(clips: string[]): Promise<Record<string, Transcript>>
+  /**
+   * Creates or overwrites transcripts/<clip>.json. With `replaces` (an object this store read or wrote) it is refused
+   * with a WriteConflictError when the file has changed since, or is gone. Rejects a transcript the scripts would.
+   */
+  writeTranscript(transcript: Transcript, replaces?: Transcript): Promise<void>
   /** The user's editing plan (plan.txt) for Claude to read. null when the file does not exist. */
   readPlan(): Promise<FileRead | null>
   /** Creates or overwrites plan.txt and returns the new `modified`. Last write wins: there is no conflict check. */

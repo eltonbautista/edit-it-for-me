@@ -1,8 +1,9 @@
-import type { ReelSettings, RenderStatus, Summary } from '../core/types'
+import type { ReelSettings, RenderStatus, Summary, Transcript } from '../core/types'
 import { parseSettings, parseStatus, parseStyle, parseSummary } from './parse'
 import { WATCHED_FILES, isClipName } from './ProjectStore'
 import { WriteConflictError } from './ProjectStore'
 import type { ChangeKind, FileRead, ProjectStore, StyleReading } from './ProjectStore'
+import { TranscriptFiles } from './TranscriptFiles'
 
 interface Watcher {
   onChange: (kind: ChangeKind) => void
@@ -19,6 +20,13 @@ export class MemoryStore implements ProjectStore {
   private readonly files = new Map<string, { text: string; modified: number }>()
   private readonly watchers = new Set<Watcher>()
   private clock = 1000
+  private readonly transcripts = new TranscriptFiles({
+    open: async (path) => {
+      const entry = this.files.get(path)
+      return entry ? { modified: entry.modified, text: async () => entry.text } : null
+    },
+    write: async (path, text) => this.put(path, text),
+  })
 
   constructor(init: { name: string; files: Record<string, string> }) {
     this.name = init.name
@@ -78,6 +86,14 @@ export class MemoryStore implements ProjectStore {
   async readStatus(): Promise<RenderStatus | null> {
     const file = this.read('status.json')
     return file ? parseStatus(file.text) : null
+  }
+
+  async readTranscripts(clips: string[]): Promise<Record<string, Transcript>> {
+    return this.transcripts.read(clips)
+  }
+
+  async writeTranscript(transcript: Transcript, replaces?: Transcript): Promise<void> {
+    await this.transcripts.write(transcript, replaces)
   }
 
   async readPlan(): Promise<FileRead | null> {

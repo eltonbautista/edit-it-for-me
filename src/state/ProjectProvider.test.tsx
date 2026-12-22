@@ -24,7 +24,8 @@ async function mount(files: Record<string, string>, prepare: (store: MemoryStore
       <Probe />
     </ProjectProvider>,
   )
-  await screen.findByText('ready')
+  // the DOM can say "ready" a moment before the probe has handed over the loaded state, so wait for the state
+  await vi.waitFor(() => expect(api.state.phase).toBe('ready'))
   vi.useFakeTimers() // after loading, so waiting for the screen uses real time
   return { store, writeCuts }
 }
@@ -424,5 +425,161 @@ describe('ProjectProvider', () => {
         await vi.waitFor(() => expect(api.state.storeName).toBe('second'))
       })
     })
+  })
+})
+
+describe('ProjectProvider: transcripts', () => {
+  const PATH = 'transcripts/a.mp4.json'
+  const json = (text: string, clip = 'a.mp4') =>
+    JSON.stringify({ version: 1, clip, size: 1, language: null, words: [{ start: 0, end: 1, text, speaker: null }], peaks: [] })
+  const word = (clip = 'a.mp4') => api.state.transcripts[clip]?.words[0].text
+  const correct = (text: string, clip = 'a.mp4') => {
+    const before = api.state.transcripts[clip]
+    act(() => api.dispatch({ type: 'setTranscript', transcript: { ...before, words: [{ ...before.words[0], text }] } }))
+  }
+  const onDisk = async (store: MemoryStore, clip = 'a.mp4') => (await store.readTranscripts([clip]))[clip]?.words[0].text
+  const tickStatus = async (store: MemoryStore, message: string) => {
+    store.externalWrite('status.json', JSON.stringify({ state: 'working', message, updated: 1 }))
+    await act(async () => {
+      store.tick()
+      await vi.advanceTimersByTimeAsync(0)
+    })
+  }
+  const withClip = () => mount({ 'a.mp4': 'x', [PATH]: json('hello') })
+
+  it('loads them with the project, for clips in the folder and clips cuts.txt names', async () => {
+    await mount({ 'a.mp4': 'x', [PATH]: json('hello'), 'cuts.txt': './sub/b.mp4 1 2\n', 'transcripts/sub/b.mp4.json': json('there', 'sub/b.mp4') })
+    await settle(0)
+    expect(word()).toBe('hello')
+    expect(word('sub/b.mp4')).toBe('there')
+  })
+
+  it('reads them again when the render command says something new', async () => {
+    const { store } = await mount({ 'a.mp4': 'x' })
+    await settle(0)
+    expect(api.state.transcripts).toEqual({})
+    store.externalWrite(PATH, json('hello'))
+    await tickStatus(store, 'Transcribing 1 of 1')
+    expect(word()).toBe('hello')
+  })
+
+  it('loads them again after another folder is opened', async () => {
+    const first = new MemoryStore({ name: 'first', files: { 'a.mp4': 'x', [PATH]: json('one') } })
+    const second = new MemoryStore({ name: 'second', files: { 'a.mp4': 'x', [PATH]: json('two') } })
+    const { rerender } = render(<ProjectProvider store={first}><Probe /></ProjectProvider>)
+    await vi.waitFor(() => expect(word()).toBe('one'))
+    rerender(<ProjectProvider store={second}><Probe /></ProjectProvider>)
+    await vi.waitFor(() => expect(word()).toBe('two'))
+    expect(api.state.storeName).toBe('second')
+  })
+
+  it('writes a correction after the same pause as settings', async () => {
+    const { store } = await withClip()
+    await settle(0)
+    correct('howdy')
+    await settle(399)
+    expect(await onDisk(store)).toBe('hello')
+    await settle(1)
+    expect(await onDisk(store)).toBe('howdy')
+    correct('hiya') // on top of our own write: not mistaken for someone else's
+    await settle(400)
+    expect(await onDisk(store)).toBe('hiya')
+    expect(api.state.saveError).toBeNull()
+  })
+
+  it('keeps corrections to two clips made within one pause', async () => {
+    const { store } = await mount({ 'a.mp4': 'x', 'b.mp4': 'x', [PATH]: json('hello'), 'transcripts/b.mp4.json': json('there', 'b.mp4') })
+    await settle(0)
+    correct('one')
+    correct('two', 'b.mp4')
+    await settle(400)
+    expect(await onDisk(store)).toBe('one')
+    expect(await onDisk(store, 'b.mp4')).toBe('two')
+  })
+
+  it('keeps a correction that is waiting to be written when the files are read again', async () => {
+    const { store } = await withClip()
+    await settle(0)
+    correct('howdy')
+    await tickStatus(store, 'Rendering')
+    expect(word()).toBe('howdy')
+    await settle(400)
+    expect(await onDisk(store)).toBe('howdy')
+  })
+
+  it.each([
+    ['before the app has read it again', false],
+    ['and is read again during the pause', true],
+  ])('lets the file win, and says so, when it changes under a correction %s', async (_, reread) => {
+    const { store } = await withClip()
+    await settle(0)
+    correct('mine')
+    store.externalWrite(PATH, json('theirs'))
+    if (reread) await tickStatus(store, 'Transcribing')
+    await settle(400)
+    expect(await onDisk(store)).toBe('theirs')
+    expect(word()).toBe('theirs')
+    expect(api.state.saveError).toEqual({ what: 'transcript', message: expect.stringContaining('transcripts/a.mp4.json changed on disk') })
+  })
+
+  it('reports a failed write, keeps the correction, and saves it with the next one', async () => {
+    const { store } = await withClip()
+    await settle(0)
+    const write = vi.spyOn(store, 'writeTranscript').mockRejectedValueOnce(new Error('disk full'))
+    correct('howdy')
+    await settle(400)
+    expect(api.state.saveError).toEqual({ what: 'transcript', message: 'disk full' })
+    await tickStatus(store, 'Rendering')
+    expect(word()).toBe('howdy')
+    correct('hiya')
+    await settle(400)
+    expect(write).toHaveBeenCalledTimes(2)
+    expect(await onDisk(store)).toBe('hiya')
+    expect(api.state.saveError).toBeNull()
+  })
+})
+
+describe('ProjectProvider: undo and redo keys', () => {
+  const press = (target: Element | Window, key: string, modifiers: KeyboardEventInit) => {
+    const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...modifiers })
+    act(() => {
+      target.dispatchEvent(event)
+    })
+    return event
+  }
+  const edited = async () => {
+    const mounted = await mount({ 'cuts.txt': 'a.mp4 1 2\nb.mp4 3 4\n' })
+    act(() => api.dispatch({ type: 'edit', edit: { op: 'remove', index: 0 } }))
+    return mounted
+  }
+
+  it.each([{ metaKey: true }, { ctrlKey: true }])('undoes with Cmd or Ctrl+Z and redoes with Shift too (%o)', async (modifier) => {
+    const { store } = await edited()
+    await settle(400)
+    expect(press(window, 'z', modifier).defaultPrevented).toBe(true)
+    await settle(400)
+    expect((await store.readCuts())?.text).toBe('a.mp4 1 2\nb.mp4 3 4\n')
+    press(window, 'Z', { ...modifier, shiftKey: true })
+    expect(api.state.doc.cuts).toHaveLength(1)
+  })
+
+  it.each(['<input type="text">', '<textarea></textarea>'])('leaves the keys to %s', async (field) => {
+    await edited()
+    document.body.insertAdjacentHTML('beforeend', field)
+    const target = document.body.lastElementChild!
+    expect(press(target, 'z', { metaKey: true }).defaultPrevented).toBe(false)
+    expect(api.state.doc.cuts).toHaveLength(1)
+    target.remove()
+  })
+
+  it('still undoes from a tick box, and ignores Z on its own', async () => {
+    await edited()
+    press(window, 'z', {})
+    expect(api.state.doc.cuts).toHaveLength(1)
+    document.body.insertAdjacentHTML('beforeend', '<input type="checkbox">')
+    const box = document.body.lastElementChild!
+    press(box, 'z', { metaKey: true })
+    expect(api.state.doc.cuts).toHaveLength(2)
+    box.remove()
   })
 })

@@ -129,6 +129,27 @@ export interface ClipSummary {
   transcript: { start: number; end: number; text: string }[]
 }
 
+/** One spoken word, timed in seconds from the clip's start. */
+export interface Word {
+  start: number
+  end: number
+  text: string
+  speaker: string | null
+}
+
+/** transcripts/<clip>.json, made by transcribe.py; after that the app keeps the user's corrections in it. */
+export interface Transcript {
+  version: 1
+  /** The clip's path from the project folder (see clipName). */
+  clip: string
+  /** The clip's size in bytes when it was transcribed: another size means the transcript is stale. */
+  size: number
+  language: string | null
+  words: Word[]
+  /** Loudness for the waveform, 0..100, twenty a second. */
+  peaks: number[]
+}
+
 /** summary.json, written by summarize.py */
 export interface Summary {
   version: 1

@@ -1,7 +1,8 @@
-import type { ReelSettings, RenderStatus, Summary } from '../core/types'
+import type { ReelSettings, RenderStatus, Summary, Transcript } from '../core/types'
 import { parseSettings, parseStatus, parseStyle, parseSummary } from './parse'
 import { WATCHED_FILES, WriteConflictError, isClipName } from './ProjectStore'
 import type { ChangeKind, FileRead, ProjectStore, StyleReading } from './ProjectStore'
+import { TranscriptFiles } from './TranscriptFiles'
 
 const READ_WRITE = { mode: 'readwrite' } as const
 
@@ -17,6 +18,13 @@ export class FsAccessStore implements ProjectStore {
   readonly handle: FileSystemDirectoryHandle
   /** One entry per active watch(); our own writes update all of them so they are not reported. */
   private readonly watchers = new Set<Seen>()
+  private readonly transcripts = new TranscriptFiles({
+    open: (path) => this.openNested(path),
+    write: async (path, text) => {
+      const { folder, name } = await this.folderOf(path, true)
+      return writeFile(folder, name, text)
+    },
+  })
 
   constructor(handle: FileSystemDirectoryHandle) {
     this.handle = handle
@@ -60,6 +68,14 @@ export class FsAccessStore implements ProjectStore {
     } catch {
       return null // e.g. replaced while being read: the next write is seen by the watch
     }
+  }
+
+  async readTranscripts(clips: string[]): Promise<Record<string, Transcript>> {
+    return this.transcripts.read(clips)
+  }
+
+  async writeTranscript(transcript: Transcript, replaces?: Transcript): Promise<void> {
+    await this.transcripts.write(transcript, replaces)
   }
 
   async readPlan(): Promise<FileRead | null> {
@@ -136,16 +152,44 @@ export class FsAccessStore implements ProjectStore {
     }
   }
 
+  /** The folder a "/" path's file is in, and the file's name. */
+  private async folderOf(path: string, create = false) {
+    const parts = path.split('/')
+    const name = parts.pop()!
+    let folder = this.handle
+    for (const part of parts) folder = await folder.getDirectoryHandle(part, { create })
+    return { folder, name }
+  }
+
+  /** A file in a subfolder; null if it is not there, or its path is not one the browser can have a file at. */
+  private async openNested(path: string) {
+    try {
+      const { folder, name } = await this.folderOf(path)
+      const file = await (await folder.getFileHandle(name)).getFile()
+      return { modified: file.lastModified, text: () => file.text() }
+    } catch (error) {
+      // TypeMismatch: a file where a folder should be, or the reverse. TypeError: a name the browser does not allow.
+      if (error instanceof TypeError) return null
+      if (error instanceof DOMException && (error.name === 'NotFoundError' || error.name === 'TypeMismatchError')) return null
+      throw error
+    }
+  }
+
   /** Writes a file, then tells every watcher this change was ours. Returns the new lastModified. */
   private async writeOwn(name: string, text: string): Promise<number> {
-    const fileHandle = await this.handle.getFileHandle(name, { create: true })
-    const writable = await fileHandle.createWritable()
-    await writable.write(text)
-    await writable.close() // nothing reaches the disk until close()
-    const modified = (await fileHandle.getFile()).lastModified
+    const modified = await writeFile(this.handle, name, text)
     for (const seen of this.watchers) seen.set(name, modified)
     return modified
   }
+}
+
+/** Creates or overwrites a file and returns its new lastModified. */
+async function writeFile(folder: FileSystemDirectoryHandle, name: string, text: string): Promise<number> {
+  const fileHandle = await folder.getFileHandle(name, { create: true })
+  const writable = await fileHandle.createWritable()
+  await writable.write(text)
+  await writable.close() // nothing reaches the disk until close()
+  return (await fileHandle.getFile()).lastModified
 }
 
 /** Shows the browser's folder picker. Returns null if the person closes it without choosing (an AbortError). */

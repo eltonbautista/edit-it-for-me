@@ -8,9 +8,9 @@ export function SaveErrorBanner() {
   return (
     <div className="banner" role="alert">
       <p>
-        {error.what === 'cuts'
-          ? `Couldn't save cuts.txt: ${error.message}. Your edits are still here, but not on disk yet.`
-          : `Couldn't save the options: ${error.message}. Change one again to retry.`}
+        {error.what === 'cuts' && `Couldn't save cuts.txt: ${error.message}. Your edits are still here, but not on disk yet.`}
+        {error.what === 'settings' && `Couldn't save the options: ${error.message}. Change one again to retry.`}
+        {error.what === 'transcript' && `Couldn't save the transcript correction: ${error.message}. Make it again to retry.`}
       </p>
       {error.what === 'cuts' && (
         <div className="banner__actions">

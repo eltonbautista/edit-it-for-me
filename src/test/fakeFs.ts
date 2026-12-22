@@ -1,5 +1,5 @@
 /**
- * A tiny in-memory stand-in for the browser's FileSystemDirectoryHandle (flat folder, text files),
+ * A tiny in-memory stand-in for the browser's FileSystemDirectoryHandle (folders of text files),
  * covering exactly what FsAccessStore may use. Test code only.
  */
 type Permission = 'granted' | 'prompt' | 'denied'
@@ -10,6 +10,11 @@ interface Entry {
 
 let clock = 1000
 const nextTime = () => (clock += 10)
+
+/** The real handles only take a bare name. */
+function checkName(name: string): void {
+  if (name === '' || name === '.' || name === '..' || name.includes('/')) throw new TypeError(`Name is not allowed: ${name}`)
+}
 
 export class FakeFileHandle {
   readonly kind = 'file'
@@ -51,31 +56,43 @@ export class FakeDirectoryHandle {
   readonly queryCalls: unknown[] = []
   readonly requestCalls: unknown[] = []
   private readonly files = new Map<string, Entry>()
+  private readonly folders = new Map<string, FakeDirectoryHandle>()
 
   constructor(name: string, files: Record<string, string> = {}) {
     this.name = name
     for (const [file, text] of Object.entries(files)) this.setEntry(file, text)
   }
 
-  /** Test helper: someone else writes a file (Claude, a script). */
-  externalWrite(file: string, text: string): void {
-    this.setEntry(file, text)
+  /** Test helper: someone else writes a file (Claude, a script). `path` may have folders in it. */
+  externalWrite(path: string, text: string): void {
+    this.setEntry(path, text)
   }
 
   /** Test helper: someone else deletes a file. */
-  externalDelete(file: string): void {
-    this.files.delete(file)
+  externalDelete(path: string): void {
+    const { folder, name } = this.locate(path)
+    folder.files.delete(name)
   }
 
   entryOf(file: string): Entry | undefined {
     return this.files.get(file)
   }
 
-  setEntry(file: string, text: string): void {
-    this.files.set(file, { text, lastModified: nextTime() })
+  setEntry(path: string, text: string): void {
+    const { folder, name } = this.locate(path)
+    folder.files.set(name, { text, lastModified: nextTime() })
+  }
+
+  async getDirectoryHandle(name: string, options?: { create?: boolean }): Promise<FakeDirectoryHandle> {
+    checkName(name)
+    if (this.files.has(name)) throw new DOMException(`${name} is a file`, 'TypeMismatchError')
+    if (!this.folders.has(name) && !options?.create) throw new DOMException(`${name} was not found`, 'NotFoundError')
+    return this.folder(name)
   }
 
   async getFileHandle(name: string, options?: { create?: boolean }): Promise<FakeFileHandle> {
+    checkName(name)
+    if (this.folders.has(name)) throw new DOMException(`${name} is a folder`, 'TypeMismatchError')
     if (!this.files.has(name)) {
       if (!options?.create) throw new DOMException(`${name} was not found`, 'NotFoundError')
       this.setEntry(name, '')
@@ -83,8 +100,9 @@ export class FakeDirectoryHandle {
     return new FakeFileHandle(this, name)
   }
 
-  async *values(): AsyncGenerator<FakeFileHandle> {
+  async *values(): AsyncGenerator<FakeFileHandle | FakeDirectoryHandle> {
     for (const name of [...this.files.keys()]) yield new FakeFileHandle(this, name)
+    yield* this.folders.values()
   }
 
   async queryPermission(descriptor?: unknown): Promise<Permission> {
@@ -100,6 +118,19 @@ export class FakeDirectoryHandle {
 
   async isSameEntry(other: unknown): Promise<boolean> {
     return other === this
+  }
+
+  private folder(name: string): FakeDirectoryHandle {
+    const found = this.folders.get(name) ?? new FakeDirectoryHandle(name)
+    this.folders.set(name, found)
+    return found
+  }
+
+  /** The folder a path's file belongs in (made if need be), and the file's name. */
+  private locate(path: string): { folder: FakeDirectoryHandle; name: string } {
+    const parts = path.split('/')
+    const name = parts.pop()!
+    return { folder: parts.reduce((folder: FakeDirectoryHandle, part) => folder.folder(part), this), name }
   }
 }
 

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
+import { clipName } from '../core/clipName'
 import { serializeCuts } from '../core/cutsFile'
 import { DEFAULT_SETTINGS } from '../core/types'
 import type { ReelSettings } from '../core/types'
@@ -10,10 +11,11 @@ import { saveRecent } from '../store/recents'
 import type { Recent } from '../store/recents'
 import { initialState, projectReducer } from './projectReducer'
 import type { ProjectAction } from './projectReducer'
+import { TranscriptSync } from './transcriptSync'
 import { ProjectContext } from './useProject'
 import type { ProjectApi } from './useProject'
 
-/** How long after the last edit before cuts.txt / settings are written. */
+/** How long after the last edit before cuts.txt, settings or a transcript are written. */
 const WRITE_DELAY_MS = 400
 /** reel.mp4 is shown only once it has stopped changing for this long (ffmpeg writes it bit by bit). */
 const RENDER_SETTLE_MS = 1500
@@ -23,6 +25,11 @@ const CLIPS_CHECK_MS = 5000
 /** The message of an Error or DOMException (jsdom's DOMException is not an Error), or the value as text. */
 const messageOf = (error: unknown) =>
   typeof error === 'object' && error !== null && 'message' in error ? String((error as { message: unknown }).message) : String(error)
+
+/** Inputs where the browser's own undo, of the typing, must keep working. */
+const isTextField = (target: EventTarget | null) =>
+  target instanceof HTMLTextAreaElement ||
+  (target instanceof HTMLInputElement && !['checkbox', 'radio', 'range', 'button', 'color'].includes(target.type))
 
 /** A read that may find an invalid file: gives the value, or the reason it could not be read. Never throws. */
 async function attempt<T>(read: Promise<T | null>): Promise<{ value: T | null; error: string | null }> {
@@ -44,6 +51,8 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
   // The latest store and state, for async work that finishes later (a write, a folder switch).
   const currentStore = useRef(store)
   const latest = useRef(state)
+  /** The loaded folder's transcripts; null while a folder is opening. */
+  const transcriptSync = useRef<TranscriptSync | null>(null)
   useEffect(() => {
     currentStore.current = store
     latest.current = state
@@ -112,6 +121,7 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
           if (render) URL.revokeObjectURL(render.url)
           return
         }
+        transcriptSync.current = new TranscriptSync(store, dispatchLive, WRITE_DELAY_MS)
         baseDispatch({
           type: 'loaded',
           storeName: store.name,
@@ -135,12 +145,34 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
 
     return () => {
       cancelled = true
+      transcriptSync.current = null // corrections still waiting for the pause are written all the same
       stopWatching?.()
       clearTimeout(renderTimer)
       clearInterval(clipsTimer)
       window.removeEventListener('focus', refreshClips)
     }
   }, [store])
+
+  // Transcripts load once the project has, and again when the render command says something new (it makes them) or
+  // another clip appears. One string for the names, so the effect (like a Vue watch) only runs when they change.
+  const clipNames = useMemo(() => {
+    const names = [...state.clips, ...state.doc.cuts.map((cut) => cut.file)].map(clipName)
+    return [...new Set(names.filter((name) => name !== null))].sort().join('\n')
+  }, [state.clips, state.doc.cuts])
+  useEffect(() => {
+    if (clipNames) transcriptSync.current?.load(clipNames.split('\n'))
+  }, [state.phase, state.status, clipNames])
+
+  // Cmd/Ctrl+Z undoes a cut edit, with Shift redoes it.
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!(event.metaKey || event.ctrlKey) || event.altKey || event.key.toLowerCase() !== 'z' || isTextField(event.target)) return
+      event.preventDefault()
+      baseDispatch({ type: event.shiftKey ? 'redo' : 'undo' })
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [])
 
   // Save edits to cuts.txt after a pause. Never while read-only (the file has lines we can't parse), in conflict
   // (the person has not chosen yet) or after a failed save (they retry, or edit again). Each new edit restarts the timer.
@@ -214,6 +246,7 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
       // and only "Use defaults and overwrite" (clearSettingsError) lets the next write through.
       if (action.type === 'setSettings' && !state.settingsError) writeSettingsSoon(action.settings)
       if (action.type === 'clearSettingsError') writeSettingsSoon(DEFAULT_SETTINGS)
+      if (action.type === 'setTranscript') transcriptSync.current?.save(action.transcript)
     },
     [writeSettingsSoon, state.settingsError],
   )

@@ -65,6 +65,12 @@ describe('SaveErrorBanner', () => {
     expect(dispatch).toHaveBeenCalledWith({ type: 'retrySave' })
   })
 
+  it('says a transcript correction was not saved, without a Retry', () => {
+    renderWithProject(<SaveErrorBanner />, loadedState(null, { saveError: { what: 'transcript', message: 'disk full' } }))
+    expect(screen.getByRole('alert')).toHaveTextContent("Couldn't save the transcript correction: disk full")
+    expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument()
+  })
+
   it('says a settings save failed, without a Retry', () => {
     renderWithProject(<SaveErrorBanner />, loadedState(null, { saveError: { what: 'settings', message: 'no permission' } }))
     expect(screen.getByRole('alert')).toHaveTextContent("Couldn't save the options: no permission")

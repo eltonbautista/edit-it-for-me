@@ -1,5 +1,5 @@
 import { DEFAULT_SETTINGS } from '../core/types'
-import type { ReelSettings, RenderStatus, StyleBreakdown, StyleProfile, Summary } from '../core/types'
+import type { ReelSettings, RenderStatus, StyleBreakdown, StyleProfile, Summary, Transcript, Word } from '../core/types'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -121,4 +121,33 @@ export function parseStyle(text: string): StyleProfile {
     look: look as unknown as StyleBreakdown['look'],
     sheet: data.sheet === true,
   }
+}
+
+/** A number both sides can work with: the same bound as is_number in settings.py. */
+const isUsableNumber = (v: unknown): v is number => typeof v === 'number' && Math.abs(v) < 1e12
+const isTextOrNull = (v: unknown) => v === null || typeof v === 'string'
+
+function isWord(value: unknown): value is Word {
+  return (
+    isRecord(value) && typeof value.text === 'string' && isTextOrNull(value.speaker) &&
+    isUsableNumber(value.start) && isUsableNumber(value.end) && value.start <= value.end
+  )
+}
+
+/**
+ * Reads a transcript file, or null when it is not one. It is at least as strict as transcribe.py, which stops the
+ * render on a transcript it can't read, so anything that passes here is safe to write back.
+ */
+export function parseTranscript(text: string): Transcript | null {
+  let data: unknown
+  try {
+    data = JSON.parse(text)
+  } catch {
+    return null
+  }
+  const ok =
+    isRecord(data) && data.version === 1 && typeof data.clip === 'string' && Number.isSafeInteger(data.size) &&
+    isTextOrNull(data.language) && Array.isArray(data.words) && data.words.every(isWord) &&
+    Array.isArray(data.peaks) && data.peaks.every(isUsableNumber)
+  return ok ? (data as unknown as Transcript) : null
 }

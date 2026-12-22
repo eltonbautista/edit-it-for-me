@@ -1,7 +1,7 @@
 import { duplicateCut, moveCut, removeCut, splitCut, trimCut } from '../core/cutOps'
 import { parseCuts, serializeCuts } from '../core/cutsFile'
 import { DEFAULT_SETTINGS } from '../core/types'
-import type { Cut, CutsDoc, ParseError, ReelSettings, RenderStatus, Summary } from '../core/types'
+import type { Cut, CutsDoc, ParseError, ReelSettings, RenderStatus, Summary, Transcript } from '../core/types'
 import type { FileRead } from '../store/ProjectStore'
 
 export interface ProjectState {
@@ -19,6 +19,11 @@ export interface ProjectState {
   /** The disk changed under unsaved edits. Nothing is written until the person picks a side. diskModified null = deleted. */
   conflict: { diskText: string; diskModified: number | null } | null
   dirty: boolean
+  /** Earlier cut lists for undo, oldest first, and the undone ones for redo, next last. */
+  past: Cut[][]
+  future: Cut[][]
+  /** By clipName. Holds the user's corrections, including any not on disk yet. */
+  transcripts: Record<string, Transcript>
   /** `modified` of cuts.txt as of our last read or write; null when the file does not exist. */
   lastModified: number | null
   renderUrl: string | null
@@ -27,7 +32,7 @@ export interface ProjectState {
   /** Clips this browser could not decode (no preview), so their rows say the times are typed by hand. */
   unplayable: string[]
   /** Why the last write failed. Edits stay in the doc; nothing retries until the person does (or edits again). */
-  saveError: { what: 'cuts' | 'settings'; message: string } | null
+  saveError: { what: 'cuts' | 'settings' | 'transcript'; message: string } | null
   /** reel.settings.json / summary.json exist but are not valid. Settings are not written while the first is set. */
   settingsError: string | null
   summaryError: string | null
@@ -42,6 +47,7 @@ export type EditOp =
   | { op: 'duplicate'; index: number }
   | { op: 'remove'; index: number }
   | { op: 'add'; cut: Cut }
+  | { op: 'set'; cuts: Cut[] }
 
 export type ProjectAction =
   | { type: 'loading' }
@@ -60,12 +66,16 @@ export type ProjectAction =
   /** cuts.txt as someone else left it; modified null (and text '') means it was deleted. */
   | { type: 'externalCuts'; text: string; modified: number | null }
   | { type: 'edit'; edit: EditOp }
+  | { type: 'undo' }
+  | { type: 'redo' }
+  /** The user's correction to a transcript. */
+  | { type: 'setTranscript'; transcript: Transcript }
   | { type: 'select'; id: string | null }
   | { type: 'setSettings'; settings: ReelSettings }
   | { type: 'resolveConflict'; choice: 'reload' | 'keep' }
   | { type: 'durationFound'; file: string; duration: number }
   | { type: 'previewFailed'; file: string }
-  | { type: 'saveFailed'; what: 'cuts' | 'settings'; message: string }
+  | { type: 'saveFailed'; what: 'cuts' | 'settings' | 'transcript'; message: string }
   | { type: 'retrySave' }
   | { type: 'clearSettingsError' }
   | { type: 'openFailed'; message: string }
@@ -79,7 +89,12 @@ export type ProjectAction =
       status?: RenderStatus | null
       settingsError?: string | null
       summaryError?: string | null
+      /** Only the transcripts that changed on disk; null = gone. */
+      transcripts?: Record<string, Transcript | null>
     }
+
+/** How many edits can be undone. */
+const HISTORY_STEPS = 100
 
 const EMPTY_DOC: CutsDoc = { cuts: [], trailingComments: [] }
 
@@ -96,6 +111,9 @@ export const initialState: ProjectState = {
   clips: [],
   conflict: null,
   dirty: false,
+  past: [],
+  future: [],
+  transcripts: {},
   lastModified: null,
   renderUrl: null,
   status: null,
@@ -166,8 +184,31 @@ function applyEdit(cuts: Cut[], edit: EditOp, durations: Record<string, number>)
       return removeCut(cuts, edit.index)
     case 'add':
       return [...cuts, edit.cut]
+    case 'set':
+      return edit.cuts
   }
 }
+
+/** Whether two lists say the same thing (the same clips, times and notes), so going from one to the other is no edit. */
+function sameCuts(a: Cut[], b: Cut[]): boolean {
+  return a.length === b.length && a.every((cut, i) => {
+    const other = b[i]
+    return cut.file === other.file && cut.start === other.start && cut.end === other.end && cut.note === other.note
+  })
+}
+
+/** Puts another cut list in place of the shown one, to be saved like any edit. */
+function withCuts(state: ProjectState, cuts: Cut[]): ProjectState {
+  const selectedId = cuts.some((cut) => cut.id === state.selectedId) ? state.selectedId : null
+  return { ...state, doc: { ...state.doc, cuts }, dirty: true, selectedId, saveError: clearedBy(state, 'cuts') }
+}
+
+/** A new change to one file takes down its own failure notice, not one about another file. */
+function clearedBy(state: ProjectState, what: NonNullable<ProjectState['saveError']>['what']): ProjectState['saveError'] {
+  return state.saveError?.what === what ? null : state.saveError
+}
+
+const NO_HISTORY = { past: [], future: [] } satisfies Partial<ProjectState>
 
 export function projectReducer(state: ProjectState, action: ProjectAction): ProjectState {
   switch (action.type) {
@@ -198,7 +239,14 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
         if (action.text === serializeCuts(state.doc)) return { ...state, dirty: false, lastModified: action.modified, conflict: null }
         return { ...state, conflict: { diskText: action.text, diskModified: action.modified } }
       }
-      return { ...state, ...reloaded(state, action.text), lastModified: action.modified, conflict: null }
+      // Someone else's list is now shown, and undo must not bring back the one from before it.
+      return {
+        ...state,
+        ...(action.text === serializeCuts(state.doc) ? {} : NO_HISTORY),
+        ...reloaded(state, action.text),
+        lastModified: action.modified,
+        conflict: null,
+      }
 
     case 'edit': {
       if (state.readOnly) return state
@@ -209,28 +257,45 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
         if (error instanceof RangeError) return state
         throw error
       }
-      const selectedId =
-        action.edit.op === 'add'
-          ? action.edit.cut.id
-          : cuts.some((cut) => cut.id === state.selectedId)
-            ? state.selectedId
-            : null
-      return { ...state, doc: { ...state.doc, cuts }, dirty: true, selectedId, saveError: null }
+      if (sameCuts(cuts, state.doc.cuts)) return state // e.g. a row dropped where it was: no undo step, no write
+      const next = withCuts(state, cuts)
+      if (action.edit.op === 'add') next.selectedId = action.edit.cut.id
+      return { ...next, past: [...state.past, state.doc.cuts].slice(-HISTORY_STEPS), future: [] }
     }
+
+    case 'undo': {
+      const cuts = state.past.at(-1)
+      if (!cuts || state.readOnly) return state
+      return { ...withCuts(state, cuts), past: state.past.slice(0, -1), future: [...state.future, state.doc.cuts] }
+    }
+
+    case 'redo': {
+      const cuts = state.future.at(-1)
+      if (!cuts || state.readOnly) return state
+      return { ...withCuts(state, cuts), past: [...state.past, state.doc.cuts], future: state.future.slice(0, -1) }
+    }
+
+    case 'setTranscript':
+      return {
+        ...state,
+        transcripts: { ...state.transcripts, [action.transcript.clip]: action.transcript },
+        saveError: clearedBy(state, 'transcript'),
+      }
 
     case 'select':
       return { ...state, selectedId: action.id }
 
     case 'setSettings':
       if (state.settingsError) return state
-      return { ...state, settings: action.settings, saveError: state.saveError?.what === 'settings' ? null : state.saveError }
+      return { ...state, settings: action.settings, saveError: clearedBy(state, 'settings') }
 
     case 'resolveConflict': {
       if (!state.conflict) return state
       // Keeping ours means replacing the disk version we just saw, so the write is allowed to go through.
+      // The history stays with it: every step is an earlier version of the list the person chose.
       if (action.choice === 'keep') return { ...state, conflict: null, lastModified: state.conflict.diskModified }
       const { diskText, diskModified } = state.conflict
-      return { ...state, ...reloaded(state, diskText), lastModified: diskModified, dirty: false, conflict: null }
+      return { ...state, ...NO_HISTORY, ...reloaded(state, diskText), lastModified: diskModified, dirty: false, conflict: null }
     }
 
     case 'durationFound':
@@ -253,7 +318,7 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
 
     case 'saved':
       // Edits made while the write ran produced a newer doc object: those still need saving.
-      return { ...state, lastModified: action.modified, dirty: state.doc !== action.doc, saveError: null }
+      return { ...state, lastModified: action.modified, dirty: state.doc !== action.doc, saveError: clearedBy(state, 'cuts') }
 
     case 'refreshed': {
       const clipsSame = action.clips === undefined || sameList(action.clips, state.clips)
@@ -270,6 +335,14 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
       if (!clipsSame && action.clips !== undefined) next.clips = action.clips
       if (action.renderUrl !== undefined) next.renderUrl = action.renderUrl
       if (action.status !== undefined) next.status = action.status
+      if (action.transcripts !== undefined) {
+        const transcripts = { ...state.transcripts }
+        for (const [clip, transcript] of Object.entries(action.transcripts)) {
+          if (transcript) transcripts[clip] = transcript
+          else delete transcripts[clip]
+        }
+        next.transcripts = transcripts
+      }
       return next
     }
   }

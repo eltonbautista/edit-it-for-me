@@ -1,7 +1,7 @@
 import { DEFAULT_SETTINGS } from '../core/types'
-import type { Cut } from '../core/types'
+import type { Cut, Transcript } from '../core/types'
 import { initialState, projectReducer } from './projectReducer'
-import type { ProjectAction, ProjectState } from './projectReducer'
+import type { EditOp, ProjectAction, ProjectState } from './projectReducer'
 
 const loadAction = (cutsText: string | null, modified = 100): ProjectAction => ({
   type: 'loaded',
@@ -304,5 +304,126 @@ describe('opening a folder fails', () => {
   it('clears the reason once a folder opens', () => {
     const failed = projectReducer(initialState, { type: 'openFailed', message: 'x' })
     expect(projectReducer(failed, { type: 'loading' }).openError).toBeNull()
+  })
+})
+
+const run = (state: ProjectState, ...actions: ProjectAction[]) => actions.reduce(projectReducer, state)
+const removeFirst: ProjectAction = { type: 'edit', edit: { op: 'remove', index: 0 } }
+const files = (state: ProjectState) => state.doc.cuts.map((c) => c.file)
+
+describe('undo and redo', () => {
+  it('undo brings back the list before the last edit, and redo makes the edit again', () => {
+    const undone = run(loaded(two), removeFirst, { type: 'undo' })
+    expect(files(undone)).toEqual(['a.mp4', 'b.mp4'])
+    expect(files(run(undone, { type: 'redo' }))).toEqual(['b.mp4'])
+  })
+
+  it('marks the doc dirty, so what is shown is written', () => {
+    const edited = run(loaded(two), removeFirst)
+    const saved = run(edited, { type: 'saved', doc: edited.doc, modified: 200 })
+    const undone = run(saved, { type: 'undo' })
+    expect(undone.dirty).toBe(true)
+    const resaved = run(undone, { type: 'saved', doc: undone.doc, modified: 300 })
+    expect(run(resaved, { type: 'redo' }).dirty).toBe(true)
+  })
+
+  it("replaces the whole list with a 'set' edit, which can be undone", () => {
+    const state = run(loaded(two), { type: 'edit', edit: { op: 'set', cuts: [{ id: 'n', file: 'c.mp4', start: 0, end: 1 }] } })
+    expect(files(state)).toEqual(['c.mp4'])
+    expect(files(run(state, { type: 'undo' }))).toEqual(['a.mp4', 'b.mp4'])
+  })
+
+  it('does nothing when there is nothing to undo or redo', () => {
+    const state = loaded(two)
+    expect(run(state, { type: 'undo' })).toBe(state)
+    expect(run(state, { type: 'redo' })).toBe(state)
+  })
+
+  it('a new edit throws away what could have been redone', () => {
+    const state = run(loaded(two), removeFirst, { type: 'undo' }, { type: 'edit', edit: { op: 'duplicate', index: 0 } })
+    expect(state.future).toEqual([])
+  })
+
+  it.each<[string, EditOp]>([
+    ['a cut dropped where it already is', { op: 'move', from: 0, to: 0 }],
+    ['a time typed as it already was', { op: 'trim', index: 0, patch: { start: 1, end: 2 } }],
+    ['the same list set again', { op: 'set', cuts: [{ id: 'x', file: 'a.mp4', start: 1, end: 2 }] }],
+  ])('keeps no step, and writes nothing, for %s', (_, edit) => {
+    const base = loaded('a.mp4 1 2\n')
+    if (edit.op === 'set') edit.cuts[0].id = base.doc.cuts[0].id
+    expect(run(base, { type: 'edit', edit })).toBe(base)
+  })
+
+  it('remembers 100 steps', () => {
+    let state = loaded(two)
+    for (let i = 0; i < 101; i++) state = run(state, { type: 'edit', edit: { op: 'duplicate', index: 0 } })
+    expect(state.past).toHaveLength(100)
+    for (let i = 0; i < 101; i++) state = run(state, { type: 'undo' })
+    expect(state.doc.cuts).toHaveLength(3) // the very first list, of 2, has been forgotten
+  })
+
+  it('is ignored while the file has parse errors', () => {
+    const broken = run(loaded(two), removeFirst)
+    const readOnly = { ...broken, readOnly: true }
+    expect(run(readOnly, { type: 'undo' })).toBe(readOnly)
+  })
+
+  it('forgets the history when someone else changes cuts.txt, so undo cannot bring back a stale list', () => {
+    const edited = run(loaded(two), removeFirst, removeFirst, { type: 'undo' })
+    const saved = run(edited, { type: 'saved', doc: edited.doc, modified: 200 })
+    const state = run(saved, { type: 'externalCuts', text: 'z.mp4 5 6\n', modified: 300 })
+    expect(state).toMatchObject({ past: [], future: [] })
+    expect(files(run(state, { type: 'undo' }))).toEqual(['z.mp4'])
+  })
+
+  it('keeps the history when the file is only rewritten with what is already shown', () => {
+    const edited = run(loaded(two), removeFirst)
+    const saved = run(edited, { type: 'saved', doc: edited.doc, modified: 200 })
+    expect(run(saved, { type: 'externalCuts', text: 'b.mp4 3 4\n', modified: 300 }).past).toHaveLength(1)
+  })
+
+  describe('after a conflict', () => {
+    const conflicted = () => run(loaded(two), removeFirst, { type: 'externalCuts', text: 'z.mp4 5 6\n', modified: 200 })
+
+    it("'reload' forgets the history", () => {
+      const state = run(conflicted(), { type: 'resolveConflict', choice: 'reload' })
+      expect(state).toMatchObject({ past: [], future: [] })
+    })
+
+    it("'keep' keeps my history, since my list is the one that stays", () => {
+      const state = run(conflicted(), { type: 'resolveConflict', choice: 'keep' }, { type: 'undo' })
+      expect(files(state)).toEqual(['a.mp4', 'b.mp4'])
+    })
+
+    it('undo before choosing changes my list but leaves the choice to make', () => {
+      const state = run(conflicted(), { type: 'undo' })
+      expect(files(state)).toEqual(['a.mp4', 'b.mp4'])
+      expect(state.conflict?.diskText).toBe('z.mp4 5 6\n')
+    })
+  })
+})
+
+describe('transcripts', () => {
+  const transcript = (text: string): Transcript => ({
+    version: 1, clip: 'a.mp4', size: 1, language: null, words: [{ start: 0, end: 1, text, speaker: null }], peaks: [],
+  })
+
+  it('takes a correction, and keeps it out of the cut history', () => {
+    const state = run(loaded(two), { type: 'setTranscript', transcript: transcript('fixed') })
+    expect(state.transcripts['a.mp4'].words[0].text).toBe('fixed')
+    expect(state).toMatchObject({ past: [], dirty: false })
+  })
+
+  it('takes what was read from disk, dropping a clip whose transcript has gone', () => {
+    const had = run(loaded(two), { type: 'refreshed', transcripts: { 'a.mp4': transcript('one') } })
+    expect(had.transcripts['a.mp4'].words[0].text).toBe('one')
+    expect(run(had, { type: 'refreshed', transcripts: { 'a.mp4': null } }).transcripts).toEqual({})
+  })
+
+  it('keeps the notice about a lost correction while cuts.txt is edited and saved', () => {
+    const failed = run(loaded(two), { type: 'saveFailed', what: 'transcript', message: 'changed on disk' })
+    const edited = run(failed, removeFirst)
+    expect(run(edited, { type: 'saved', doc: edited.doc, modified: 5 }).saveError?.what).toBe('transcript')
+    expect(run(failed, { type: 'setTranscript', transcript: transcript('again') }).saveError).toBeNull()
   })
 })
