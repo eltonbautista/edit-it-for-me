@@ -7,7 +7,7 @@ export function ConflictBanner() {
     <div className="banner" role="alert">
       <p>
         {state.conflict.diskModified === null
-          ? 'cuts.txt was deleted on disk while you have unsaved edits. Reload (an empty list) or keep yours and write it again?'
+          ? `cuts.txt was deleted on disk${state.conflict.clean ? '' : ' while you have unsaved edits'}. Reload (an empty list) or keep yours and write it again?`
           : 'cuts.txt changed on disk while you have unsaved edits. Which version do you want?'}
       </p>
       <div className="banner__actions">

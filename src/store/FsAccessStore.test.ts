@@ -2,9 +2,10 @@ import { FakeDirectoryHandle, asHandle } from '../test/fakeFs'
 import { FsAccessStore, grantPermission, openProjectFolder, reopen } from './FsAccessStore'
 import { runStoreContract } from './storeContract'
 
-// The store polls with setInterval; fake timers let a test run one poll on demand.
+// The store polls with setInterval; faking it lets a test run one poll on demand. Its short second look for a file
+// that has gone stays real.
 beforeEach(() => {
-  vi.useFakeTimers()
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
 })
 afterEach(() => {
   vi.useRealTimers()
@@ -19,6 +20,7 @@ runStoreContract(async (files) => {
     externalDelete: async (file) => dir.externalDelete(file),
     tick: async () => {
       await vi.advanceTimersByTimeAsync(60)
+      await new Promise((resolve) => setTimeout(resolve, 200)) // a poll that looks again for a missing file
     },
   }
 })
@@ -119,5 +121,59 @@ describe('reopening a saved folder (permission lapses between visits)', () => {
     dir.permission = 'prompt'
     dir.permissionAfterRequest = 'denied'
     expect(await grantPermission(asHandle(dir))).toBeNull()
+  })
+})
+
+describe('a file missing for a moment (it is being replaced)', () => {
+  const folder = () => {
+    const dir = new FakeDirectoryHandle('trip', {
+      'cuts.txt': 'a.mp4 0 1\n', 'plan.txt': 'boat\n', 'reel.settings.json': '{"fit":"blur"}',
+      'transcripts/a.mp4.json': '{"version":1,"clip":"a.mp4","size":1,"language":null,"words":[],"peaks":[]}',
+    })
+    return { dir, store: new FsAccessStore(asHandle(dir)) }
+  }
+
+  it('is not taken for a cuts.txt that is not there', async () => {
+    const { dir, store } = folder()
+    dir.missingFor('cuts.txt')
+    expect((await store.readCuts())?.text).toBe('a.mp4 0 1\n')
+  })
+
+  it('counts as gone when it is still missing at the second look', async () => {
+    const { dir, store } = folder()
+    await store.readCuts()
+    dir.externalDelete('cuts.txt')
+    expect(await store.readCuts()).toBeNull()
+  })
+
+  it.each<[string, (store: FsAccessStore) => Promise<unknown>]>([
+    ['plan.txt', (store) => store.readPlan()],
+    ['reel.settings.json', (store) => store.readSettings()],
+    ['transcripts/a.mp4.json', async (store) => (await store.readTranscripts(['a.mp4']))['a.mp4']],
+  ])('does not lose %s once it has been seen', async (path, read) => {
+    const { dir, store } = folder()
+    const first = await read(store)
+    dir.missingFor(path)
+    expect(await read(store)).toEqual(first)
+  })
+
+  it('is not reported by the watch as a change', async () => {
+    const { dir, store } = folder()
+    const read = await store.readCuts()
+    const seen: string[] = []
+    const stop = store.watch((kind) => seen.push(kind), 50, { cuts: read!.modified })
+    dir.missingFor('cuts.txt')
+    await vi.advanceTimersByTimeAsync(60)
+    await new Promise((resolve) => setTimeout(resolve, 200))
+    stop()
+    expect(seen).toEqual([])
+  })
+
+  it('is not written over when someone else\'s version comes back', async () => {
+    const { dir, store } = folder()
+    const read = await store.readCuts()
+    dir.externalWrite('cuts.txt', 'claude.mp4 1 2\n')
+    dir.missingFor('cuts.txt')
+    await expect(store.writeCuts('mine\n', read!.modified)).rejects.toThrow(/changed on disk/)
   })
 })

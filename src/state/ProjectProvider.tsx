@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
-import { clipName } from '../core/clipName'
+import { clipName, nameOf } from '../core/clipName'
 import { serializeCuts } from '../core/cutsFile'
 import { DEFAULT_SETTINGS } from '../core/types'
 import type { ReelSettings } from '../core/types'
@@ -58,6 +58,9 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
     latest.current = state
   })
 
+  /** The clips in the folder, and those the cuts name in its subfolders. */
+  const listClips = useCallback((from: ProjectStore) => from.listClips(latest.current.doc.cuts.map((cut) => cut.file)), [])
+
   // Load the folder, then watch it. The cleanup is Vue's onUnmounted: it runs when `store` changes or we unmount.
   useEffect(() => {
     if (!store) return
@@ -87,7 +90,7 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
     }
 
     const refreshClips = () => {
-      store.listClips().then((clips) => dispatchLive({ type: 'refreshed', clips }), () => {})
+      listClips(store).then((clips) => dispatchLive({ type: 'refreshed', clips }), () => {})
     }
 
     const onChange = async (kind: ChangeKind) => {
@@ -97,7 +100,7 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
         dispatchLive({ type: 'externalCuts', text: file?.text ?? '', modified: file?.modified ?? null })
       } else if (kind === 'summary') {
         const summary = await attempt(store.readSummary())
-        dispatchLive({ type: 'refreshed', summary: summary.value, summaryError: summary.error, clips: await store.listClips() })
+        dispatchLive({ type: 'refreshed', summary: summary.value, summaryError: summary.error, clips: await listClips(store) })
       } else if (kind === 'settings') {
         const settings = await attempt(store.readSettings())
         dispatchLive({ type: 'refreshed', settings: settings.value, settingsError: settings.error })
@@ -151,7 +154,19 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
       clearInterval(clipsTimer)
       window.removeEventListener('focus', refreshClips)
     }
-  }, [store])
+  }, [store, listClips])
+
+  // A clip in a subfolder is only looked for by name, so it is looked for when the cuts name another one.
+  const nested = useMemo(
+    () => [...new Set(state.doc.cuts.map((cut) => nameOf(cut.file)).filter((name) => name.includes('/')))].sort().join('\n'),
+    [state.doc.cuts],
+  )
+  useEffect(() => {
+    if (!store || !nested || state.phase !== 'ready') return
+    listClips(store).then((clips) => {
+      if (currentStore.current === store) baseDispatch({ type: 'refreshed', clips })
+    }, () => {})
+  }, [store, state.phase, nested, listClips])
 
   // Transcripts load once the project has, and again when the render command says something new (it makes them) or
   // another clip appears. One string for the names, so the effect (like a Vue watch) only runs when they change.
@@ -192,9 +207,16 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
         .catch(async (error: unknown) => {
           if (currentStore.current !== store) return
           if (error instanceof WriteConflictError) {
-            const disk = await store.readCuts().catch(() => null)
-            if (currentStore.current === store) {
-              baseDispatch({ type: 'externalCuts', text: disk?.text ?? '', modified: disk?.modified ?? null })
+            // A read that fails says nothing about what is in the file, so the edit on screen is not touched.
+            try {
+              const disk = await store.readCuts()
+              if (currentStore.current === store) {
+                baseDispatch({ type: 'externalCuts', text: disk?.text ?? '', modified: disk?.modified ?? null })
+              }
+            } catch (unread) {
+              if (currentStore.current === store) {
+                baseDispatch({ type: 'saveFailed', what: 'cuts', message: `it changed on disk and can't be read (${messageOf(unread)})` })
+              }
             }
             return
           }

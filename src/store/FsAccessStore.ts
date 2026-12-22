@@ -3,6 +3,7 @@ import { parseSettings, parseStatus, parseStyle, parseSummary } from './parse'
 import { WATCHED_FILES, WriteConflictError, isClipName } from './ProjectStore'
 import type { ChangeKind, FileRead, ProjectStore, StyleReading } from './ProjectStore'
 import { TranscriptFiles } from './TranscriptFiles'
+import { clipName } from '../core/clipName'
 
 const READ_WRITE = { mode: 'readwrite' } as const
 
@@ -11,6 +12,9 @@ const PLAN_FILE = 'plan.txt'
 
 /** How often a file is opened again when it is replaced while being read. */
 const TRIES = 5
+
+/** How long before a file that seems to have gone is looked for again: one being replaced is missing for a moment. */
+const SECOND_LOOK_MS = 150
 
 /** What each watcher last saw: file name -> lastModified (null = missing). Undefined until its first poll. */
 type Seen = Map<string, number | null>
@@ -21,6 +25,8 @@ export class FsAccessStore implements ProjectStore {
   readonly handle: FileSystemDirectoryHandle
   /** One entry per active watch(); our own writes update all of them so they are not reported. */
   private readonly watchers = new Set<Seen>()
+  /** The files that were there when last looked for. */
+  private readonly there = new Set<string>()
   private readonly transcripts = new TranscriptFiles({
     open: (path) => this.openNested(path),
     write: async (path, text) => {
@@ -95,10 +101,13 @@ export class FsAccessStore implements ProjectStore {
     return { profile: parseStyle(file.text), modified: file.modified, sheetUrl: sheet ? URL.createObjectURL(sheet) : null }
   }
 
-  async listClips(): Promise<string[]> {
+  async listClips(named: string[] = []): Promise<string[]> {
     const names: string[] = []
     for await (const entry of this.handle.values()) {
       if (entry.kind === 'file' && isClipName(entry.name)) names.push(entry.name)
+    }
+    for (const name of new Set(named.map(clipName))) {
+      if (name?.includes('/') && isClipName(name.slice(name.lastIndexOf('/') + 1)) && (await this.openNested(name))) names.push(name)
     }
     return names.sort()
   }
@@ -154,13 +163,33 @@ export class FsAccessStore implements ProjectStore {
       try {
         return { text: await file.text(), modified: file.lastModified }
       } catch (error) {
-        if (tries === TRIES || !(error instanceof DOMException && error.name === 'NotReadableError')) throw error
+        const replaced = error instanceof DOMException && (error.name === 'NotReadableError' || error.name === 'NotFoundError')
+        if (tries === TRIES || !replaced) throw error
       }
     }
   }
 
   /** The file at a name or "/" path, or null if it does not exist. Any other error is a real problem and propagates. */
-  private async getFile(path: string): Promise<File | null> {
+  private getFile(path: string): Promise<File | null> {
+    return this.lookFor(path, () => this.find(path))
+  }
+
+  /**
+   * A file that was there, and cuts.txt always, only counts as gone when a second look misses it too: an editor or a
+   * script replacing it leaves a moment with no file, which must not be read as an empty one.
+   */
+  private async lookFor<T>(path: string, look: () => Promise<T | null>): Promise<T | null> {
+    let found = await look()
+    if (!found && (this.there.has(path) || path === WATCHED_FILES.cuts)) {
+      await new Promise((resolve) => setTimeout(resolve, SECOND_LOOK_MS))
+      found = await look()
+    }
+    if (found) this.there.add(path)
+    else this.there.delete(path)
+    return found
+  }
+
+  private async find(path: string): Promise<File | null> {
     try {
       const { folder, name } = await this.folderOf(path)
       return await (await folder.getFileHandle(name)).getFile()
@@ -180,7 +209,11 @@ export class FsAccessStore implements ProjectStore {
   }
 
   /** A file in a subfolder; null if it is not there, or its path is not one the browser can have a file at. */
-  private async openNested(path: string) {
+  private openNested(path: string) {
+    return this.lookFor(path, () => this.findNested(path))
+  }
+
+  private async findNested(path: string) {
     try {
       const { folder, name } = await this.folderOf(path)
       const file = await (await folder.getFileHandle(name)).getFile()
@@ -196,6 +229,7 @@ export class FsAccessStore implements ProjectStore {
   /** Writes a file, then tells every watcher this change was ours. Returns the new lastModified. */
   private async writeOwn(name: string, text: string): Promise<number> {
     const modified = await writeFile(this.handle, name, text)
+    this.there.add(name)
     for (const seen of this.watchers) seen.set(name, modified)
     return modified
   }

@@ -317,6 +317,12 @@ export function runStoreContract(make: MakeHarness): void {
         expect(await store.listClips()).toEqual(['a.mp4', 'b.MOV', 'c.webm'])
       })
 
+      it('lists a clip in a subfolder only when it is named and there', async () => {
+        const { store } = await make({ 'a.mp4': 'x', 'sub/b.mp4': 'x', 'sub/c.mp4': 'x' })
+        expect(await store.listClips()).toEqual(['a.mp4'])
+        expect(await store.listClips(['./sub/b.mp4', 'sub/gone.mp4', '../x/y.mp4', 'a.mp4'])).toEqual(['a.mp4', 'sub/b.mp4'])
+      })
+
       it('gives an object URL for a clip in the folder and null for one that is not', async () => {
         const { store } = await make({ 'a.mp4': 'video' })
         expect(await store.getClipUrl('a.mp4')).toMatch(/^blob:/)

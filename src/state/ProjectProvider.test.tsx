@@ -296,13 +296,36 @@ describe('ProjectProvider', () => {
       expect(api.state).toMatchObject({ conflict: null, dirty: false })
     })
 
-    it('empties the shot list when cuts.txt is deleted and nothing is unsaved', async () => {
+    it('keeps the edit on screen when cuts.txt is deleted, and writes only when told to', async () => {
       const { store, writeCuts } = await mount({ 'cuts.txt': 'a.mp4 1 2\n' })
       store.externalDelete('cuts.txt')
       await act(async () => { store.tick(); await vi.advanceTimersByTimeAsync(0) })
-      expect(api.state.doc.cuts).toEqual([])
+      expect(api.state.doc.cuts).toHaveLength(1)
       await settle(1000)
       expect(writeCuts).not.toHaveBeenCalled()
+      act(() => api.dispatch({ type: 'resolveConflict', choice: 'keep' }))
+      await settle(400)
+      expect((await store.readCuts())?.text).toBe('a.mp4 1 2\n')
+    })
+
+    it('keeps the edit, and says so, when cuts.txt cannot be read after a refused save', async () => {
+      const { store } = await mount({ 'cuts.txt': 'a.mp4 1 2\nb.mp4 3 4\n' })
+      store.externalWrite('cuts.txt', 'claude.mp4 1 2\n')
+      vi.spyOn(store, 'readCuts').mockRejectedValueOnce(new DOMException('The file could not be read', 'NotReadableError'))
+      act(() => api.dispatch({ type: 'edit', edit: { op: 'remove', index: 0 } }))
+      await settle(400)
+      expect(api.state.doc.cuts.map((c) => c.file)).toEqual(['b.mp4'])
+      expect(api.state.saveError).toMatchObject({ what: 'cuts' })
+      expect((await store.readCuts())?.text).toBe('claude.mp4 1 2\n')
+      act(() => api.dispatch({ type: 'retrySave' }))
+      await settle(400)
+      expect(api.state.conflict?.diskText).toBe('claude.mp4 1 2\n')
+    })
+
+    it('knows a clip in a subfolder that the cuts name', async () => {
+      await mount({ 'cuts.txt': 'sub/a.mp4 1 2\n', 'sub/a.mp4': 'x', 'b.mp4': 'x' })
+      await settle(0)
+      expect(api.state.clips).toEqual(['b.mp4', 'sub/a.mp4'])
     })
 
     it('drops a pending options change, and says so, when reel.settings.json changes on disk first', async () => {

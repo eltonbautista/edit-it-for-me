@@ -1,3 +1,4 @@
+import { clipName } from '../core/clipName'
 import type { ReelSettings, RenderStatus, Summary, Transcript } from '../core/types'
 import { parseSettings, parseStatus, parseStyle, parseSummary } from './parse'
 import { WATCHED_FILES, isClipName } from './ProjectStore'
@@ -111,8 +112,12 @@ export class MemoryStore implements ProjectStore {
     return { profile: parseStyle(file.text), modified: file.modified, sheetUrl: sheet ? URL.createObjectURL(new Blob([sheet.text])) : null }
   }
 
-  async listClips(): Promise<string[]> {
-    return [...this.files.keys()].filter(isClipName).sort()
+  async listClips(named: string[] = []): Promise<string[]> {
+    const top = [...this.files.keys()].filter((file) => !file.includes('/') && isClipName(file))
+    const nested = [...new Set(named.map(clipName))].filter(
+      (name): name is string => name !== null && name.includes('/') && isClipName(name.slice(name.lastIndexOf('/') + 1)) && this.files.has(name),
+    )
+    return [...top, ...nested].sort()
   }
 
   async getClipUrl(file: string): Promise<string | null> {

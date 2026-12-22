@@ -287,15 +287,50 @@ describe('own writes and external reloads', () => {
 })
 
 describe('cuts.txt deleted by someone else', () => {
-  it('shows an empty document when there are no unsaved edits', () => {
-    const state = projectReducer(loaded(two, 100), { type: 'externalCuts', text: '', modified: null })
+  const deleted: ProjectAction = { type: 'externalCuts', text: '', modified: null }
+
+  it('keeps the edit on screen and undoable, and asks', () => {
+    const edited = projectReducer(loaded(two, 100), { type: 'edit', edit: { op: 'remove', index: 0 } })
+    const saved = projectReducer(edited, { type: 'saved', doc: edited.doc, modified: 150 })
+    const state = projectReducer(saved, deleted)
+    expect(state.doc).toBe(saved.doc)
+    expect(state).toMatchObject({ dirty: true, conflict: { diskModified: null } })
+    const kept = projectReducer(state, { type: 'resolveConflict', choice: 'keep' })
+    expect(kept).toMatchObject({ lastModified: null, dirty: true, conflict: null })
+    expect(projectReducer(kept, { type: 'undo' }).doc.cuts).toHaveLength(2)
+  })
+
+  it('empties the edit only when the person reloads', () => {
+    const state = projectReducer(projectReducer(loaded(two, 100), deleted), { type: 'resolveConflict', choice: 'reload' })
     expect(state.doc.cuts).toEqual([])
-    expect(state).toMatchObject({ lastModified: null, conflict: null })
+    expect(state).toMatchObject({ lastModified: null, dirty: false, conflict: null })
+  })
+
+  it('has nothing to ask about when the edit is empty', () => {
+    expect(projectReducer(loaded('', 100), deleted)).toMatchObject({ lastModified: null, conflict: null, dirty: false })
+  })
+
+  it('loads what comes back in its place when nothing was unsaved', () => {
+    const state = projectReducer(projectReducer(loaded(two, 100), deleted), { type: 'externalCuts', text: 'z.mp4 5 6\n', modified: 300 })
+    expect(state.doc.cuts.map((c) => c.file)).toEqual(['z.mp4'])
+    expect(state).toMatchObject({ conflict: null, dirty: false })
+  })
+
+  it('takes the question back when the same file returns', () => {
+    const state = projectReducer(projectReducer(loaded(two, 100), deleted), { type: 'externalCuts', text: two, modified: 100 })
+    expect(state).toMatchObject({ conflict: null, dirty: false, lastModified: 100 })
+  })
+
+  it('asks again, not loading, when the edit was changed while the question was open', () => {
+    const changed = projectReducer(projectReducer(loaded(two, 100), deleted), { type: 'edit', edit: { op: 'remove', index: 0 } })
+    const state = projectReducer(changed, { type: 'externalCuts', text: 'z.mp4 5 6\n', modified: 300 })
+    expect(state.doc.cuts).toHaveLength(1)
+    expect(state.conflict).toEqual({ diskText: 'z.mp4 5 6\n', diskModified: 300 })
   })
 
   it('raises a conflict when there are unsaved edits; keeping them writes a new file', () => {
     const dirty = projectReducer(loaded(two, 100), { type: 'edit', edit: { op: 'remove', index: 0 } })
-    const state = projectReducer(dirty, { type: 'externalCuts', text: '', modified: null })
+    const state = projectReducer(dirty, deleted)
     expect(state.conflict).toEqual({ diskText: '', diskModified: null })
     expect(projectReducer(state, { type: 'resolveConflict', choice: 'keep' })).toMatchObject({ lastModified: null, dirty: true })
   })

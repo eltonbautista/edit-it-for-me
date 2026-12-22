@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import type { DragEvent } from 'react'
-import { cutLength } from '../core/cutOps'
+import { cutSeconds } from '../core/playback'
 import type { Warning } from '../core/cutOps'
 import { durationOf } from '../core/clipName'
 import { formatTime, parseTime } from '../core/time'
@@ -63,7 +63,7 @@ export function ShotRow({ cut, index, total, warnings, previewFailed = false }: 
   const { readOnly, selectedId } = state
   const duration = durationOf(state.durations, cut.file)
   const endAt = cut.end ?? duration
-  const length = endAt === undefined ? null : endAt - cut.start
+  const length = cutSeconds(cut, state.durations)
 
   const trim = (patch: { start?: number; end?: number | null }) =>
     dispatch({ type: 'edit', edit: { op: 'trim', index, patch } })
@@ -124,7 +124,7 @@ export function ShotRow({ cut, index, total, warnings, previewFailed = false }: 
         →
         <TimeBox key={`out-${cut.end}`} label="Out" value={cut.end === null ? 'end' : formatTime(cut.end)} disabled={readOnly} onCommit={commitEnd} />
       </div>
-      <span className="shot__dur">{length === null ? '—' : `${Math.max(0, cutLength(cut, duration ?? 0)).toFixed(1)}s`}</span>
+      <span className="shot__dur">{length === undefined ? '—' : `${Math.max(0, length).toFixed(1)}s`}</span>
       <div className="shot__more">
         <button type="button" aria-label={`Actions for cut ${index + 1}`} aria-haspopup="menu" disabled={readOnly} onClick={() => setMenuOpen(!menuOpen)}>⋯</button>
         {menuOpen && (

@@ -1,5 +1,6 @@
 import { durationOf, nameOf } from './clipName'
 import { newId } from './id'
+import { cutSeconds } from './playback'
 import { MIN_CUT_SECONDS } from './types'
 import type { Cut } from './types'
 
@@ -12,16 +13,11 @@ function assertIndex(cuts: Cut[], index: number): void {
   }
 }
 
-/** Seconds a cut plays: (end ?? clipDuration) - start. */
-export function cutLength(cut: Cut, clipDuration: number): number {
-  return (cut.end ?? clipDuration) - cut.start
-}
-
 /** Sum of all cut lengths; a cut whose file is not in `durations` counts 0. */
 export function totalLength(cuts: Cut[], durations: Record<string, number>): number {
   return cuts.reduce((sum, cut) => {
     const duration = durationOf(durations, cut.file)
-    return duration === undefined ? sum : sum + Math.max(0, cutLength(cut, duration))
+    return duration === undefined ? sum : sum + cutSeconds(cut, durations)!
   }, 0)
 }
 
@@ -94,7 +90,7 @@ export function validateCuts(cuts: Cut[], durations: Record<string, number>, max
     if (duration !== undefined && !missing) {
       const pastEnd = cut.end === null ? cut.start >= duration : cut.end > duration + END_SLACK_SECONDS
       if (pastEnd) warnings.push({ cutId: cut.id, kind: 'past-end' })
-      running += Math.max(0, cutLength(cut, duration))
+      running += cutSeconds(cut, durations)!
     }
     if (maxLength !== null && !capReported && running > maxLength) {
       capReported = true

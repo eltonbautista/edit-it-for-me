@@ -74,8 +74,11 @@ export interface ProjectStore {
   writePlan(text: string): Promise<number>
   /** style.json from style.py, with its contact sheet. null when there is none yet. Rejects with an Error when it is not valid. */
   readStyle(): Promise<StyleReading | null>
-  /** Video file names in the folder, sorted, skipping hidden files and reel.mp4 (the render, not a source clip). */
-  listClips(): Promise<string[]>
+  /**
+   * Video file names in the folder, sorted, skipping hidden files and reel.mp4 (the render, not a source clip).
+   * Subfolders are not searched: of the files in `named` (the cuts' clips), those in one are added when they are there.
+   */
+  listClips(named?: string[]): Promise<string[]>
   /** An object URL a <video> can play, or null if the clip is not in the folder. The caller revokes it. */
   getClipUrl(file: string): Promise<string | null>
   /** reel.mp4 as an object URL plus its `modified`, or null when there is no render yet. The caller revokes it. */

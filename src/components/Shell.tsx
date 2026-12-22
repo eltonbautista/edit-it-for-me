@@ -77,7 +77,7 @@ function Project() {
       <header className="main__head">
         <h1>{state.storeName}</h1>
         <span className={`main__status${state.dirty || cutsUnsaved ? ' main__status--dirty' : ''}`}>
-          {cutsUnsaved ? 'Not saved' : state.dirty ? 'Saving…' : 'Saved'}
+          {cutsUnsaved || state.conflict ? 'Not saved' : state.dirty ? 'Saving…' : 'Saved'}
         </span>
       </header>
       <div className="project__board">

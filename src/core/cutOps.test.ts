@@ -1,6 +1,5 @@
 import {
   capDelta,
-  cutLength,
   duplicateCut,
   moveCut,
   removeCut,
@@ -14,13 +13,6 @@ import type { Cut } from './types'
 const cut = (over: Partial<Cut> = {}): Cut => ({ id: 'x', file: 'a.mov', start: 0, end: 10, ...over })
 const durations = { 'a.mov': 21, 'b.mov': 30 }
 
-describe('cutLength', () => {
-  it('is end minus start', () => expect(cutLength(cut({ start: 3, end: 8.75 }), 21)).toBe(5.75))
-  it('runs to the end of the clip when end is null', () => {
-    expect(cutLength(cut({ start: 3, end: null }), 10)).toBe(7)
-  })
-})
-
 describe('totalLength', () => {
   it('adds every cut, using the clip length for open-ended cuts', () => {
     const cuts = [cut({ start: 1, end: 4 }), cut({ file: 'b.mov', start: 2, end: null })]
@@ -31,6 +23,9 @@ describe('totalLength', () => {
     expect(totalLength(cuts, durations)).toBe(3)
   })
   it('is 0 for no cuts', () => expect(totalLength([], durations)).toBe(0))
+  it("does not count the time past a clip's end", () => {
+    expect(totalLength([cut({ start: 20, end: 30 }), cut({ start: 25, end: null })], durations)).toBe(1)
+  })
 })
 
 describe('trimCut', () => {
@@ -169,6 +164,10 @@ describe('validateCuts', () => {
       cut({ id: 'c4', file: 'b.mov', start: 0, end: 5 }),
     ]
     expect(validateCuts(cuts, durations, 60)).toEqual([{ cutId: 'c3', kind: 'crosses-cap' }])
+  })
+  it("leaves the time past a clip's end out of the cap", () => {
+    const cuts = [cut({ id: 'p', start: 0, end: 90 })]
+    expect(validateCuts(cuts, durations, 60).map((w) => w.kind)).toEqual(['past-end'])
   })
   it('does not flag a total that lands exactly on the cap', () => {
     const cuts = [cut({ file: 'b.mov', start: 0, end: 30 }), cut({ file: 'b.mov', start: 0, end: 30 })]

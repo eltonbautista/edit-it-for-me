@@ -17,8 +17,11 @@ export interface ProjectState {
   settings: ReelSettings
   summary: Summary | null
   clips: string[]
-  /** The disk changed under unsaved edits. Nothing is written until the person picks a side. diskModified null = deleted. */
-  conflict: { diskText: string; diskModified: number | null } | null
+  /**
+   * The disk changed under unsaved edits, or cuts.txt was deleted. Nothing is written until the person picks a side.
+   * diskModified null = deleted; `clean`: nothing was unsaved, so a file that comes back is just loaded.
+   */
+  conflict: { diskText: string; diskModified: number | null; clean?: true } | null
   dirty: boolean
   /** Earlier cut lists for undo, oldest first, and the undone ones for redo, next last. */
   past: Cut[][]
@@ -68,7 +71,7 @@ export type ProjectAction =
       settingsError?: string | null
       summaryError?: string | null
     }
-  /** cuts.txt as someone else left it; modified null (and text '') means it was deleted. */
+  /** cuts.txt as someone else left it; modified null (and text '') means it was deleted, which keeps the edit shown. */
   | { type: 'externalCuts'; text: string; modified: number | null }
   /**
    * `on`: the cut list the edit was worked out from; if another is there by now, or a conflict, nothing happens.
@@ -213,7 +216,9 @@ function sameCuts(a: Cut[], b: Cut[]): boolean {
 /** Puts another cut list in place of the shown one, to be saved like any edit. */
 function withCuts(state: ProjectState, cuts: Cut[]): ProjectState {
   const selectedId = cuts.some((cut) => cut.id === state.selectedId) ? state.selectedId : null
-  return { ...state, doc: { ...state.doc, cuts }, dirty: true, selectedId, saveError: clearedBy(state, 'cuts') }
+  // an edit made while asked about a deleted file is one that would be lost
+  const conflict = state.conflict && { diskText: state.conflict.diskText, diskModified: state.conflict.diskModified }
+  return { ...state, doc: { ...state.doc, cuts }, dirty: true, conflict, selectedId, saveError: clearedBy(state, 'cuts') }
 }
 
 /** A new change to one file takes down its own failure notice, not one about another file. */
@@ -246,9 +251,17 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
         summaryError: action.summaryError ?? null,
       }
 
-    case 'externalCuts':
-      if (action.modified === state.lastModified) return state // our own write coming back
-      if (state.dirty) {
+    case 'externalCuts': {
+      const unsaved = state.dirty && !state.conflict?.clean
+      // our own write coming back, or the file we knew returning after it had gone
+      if (action.modified === state.lastModified) return state.conflict?.clean ? { ...state, conflict: null, dirty: false } : state
+      // A deleted file never takes the edit with it: the person says whether it goes.
+      if (action.modified === null) {
+        if (serializeCuts(state.doc) === '') return { ...state, lastModified: null, dirty: false, conflict: null }
+        const conflict: ProjectState['conflict'] = { diskText: '', diskModified: null, ...(!unsaved && { clean: true }) }
+        return { ...state, dirty: true, conflict }
+      }
+      if (unsaved) {
         // The disk already says exactly what we show (e.g. our write, seen before its answer): nothing to resolve.
         if (action.text === serializeCuts(state.doc)) return { ...state, dirty: false, lastModified: action.modified, conflict: null }
         return { ...state, conflict: { diskText: action.text, diskModified: action.modified } }
@@ -259,8 +272,10 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
         ...(action.text === serializeCuts(state.doc) ? {} : replaced(state)),
         ...reloaded(state, action.text),
         lastModified: action.modified,
+        dirty: false,
         conflict: null,
       }
+    }
 
     case 'edit': {
       if (state.readOnly) return state

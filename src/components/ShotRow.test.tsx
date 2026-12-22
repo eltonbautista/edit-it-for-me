@@ -25,6 +25,11 @@ describe('ShotRow', () => {
     expect(screen.getByText('25.0s')).toBeInTheDocument()
   })
 
+  it("counts only up to the clip's end", () => {
+    show({ cut: { id: 'x', file: 'a.mp4', start: 5, end: 500 } }, loadedState('a.mp4 5 500\n', { durations: { 'a.mp4': 30 } }))
+    expect(screen.getByText('25.0s')).toBeInTheDocument()
+  })
+
   it('trims when the In box is edited and left', async () => {
     const { dispatch } = show()
     const input = screen.getByLabelText('In')

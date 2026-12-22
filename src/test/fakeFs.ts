@@ -65,6 +65,7 @@ export class FakeDirectoryHandle {
   private readonly files = new Map<string, Entry>()
   private readonly folders = new Map<string, FakeDirectoryHandle>()
   private readonly replacing = new Map<string, string[]>()
+  private readonly missing = new Map<string, number>()
 
   constructor(name: string, files: Record<string, string> = {}) {
     this.name = name
@@ -86,6 +87,12 @@ export class FakeDirectoryHandle {
   replaceWhileRead(path: string, ...texts: string[]): void {
     const { folder, name } = this.locate(path)
     folder.replacing.set(name, texts)
+  }
+
+  /** Test helper: the next `times` looks for a file don't find it, as while it is being replaced. */
+  missingFor(path: string, times = 1): void {
+    const { folder, name } = this.locate(path)
+    folder.missing.set(name, times)
   }
 
   replaceIfAsked(file: string): void {
@@ -112,6 +119,11 @@ export class FakeDirectoryHandle {
   async getFileHandle(name: string, options?: { create?: boolean }): Promise<FakeFileHandle> {
     checkName(name)
     if (this.folders.has(name)) throw new DOMException(`${name} is a folder`, 'TypeMismatchError')
+    const misses = this.missing.get(name)
+    if (misses) {
+      this.missing.set(name, misses - 1)
+      throw new DOMException(`${name} was not found`, 'NotFoundError')
+    }
     if (!this.files.has(name)) {
       if (!options?.create) throw new DOMException(`${name} was not found`, 'NotFoundError')
       this.setEntry(name, '')
