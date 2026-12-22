@@ -23,6 +23,8 @@ export interface ProjectState {
   settings: ReelSettings
   summary: Summary | null
   clips: string[]
+  /** The videos and pictures in the folder that can be B-roll. */
+  media: string[]
   /**
    * The disk changed under unsaved edits, or cuts.txt was deleted. Nothing is written until the person picks a side.
    * diskModified null = deleted; `clean`: nothing was unsaved, so a file that comes back is just loaded.
@@ -83,6 +85,7 @@ export type ProjectAction =
       settings: ReelSettings | null
       summary: Summary | null
       clips: string[]
+      media?: string[]
       renderUrl: string | null
       status?: RenderStatus | null
       settingsError?: string | null
@@ -124,6 +127,7 @@ export type ProjectAction =
       summary?: Summary | null
       settings?: ReelSettings | null
       clips?: string[]
+      media?: string[]
       renderUrl?: string | null
       status?: RenderStatus | null
       settingsError?: string | null
@@ -149,6 +153,7 @@ export const initialState: ProjectState = {
   settings: DEFAULT_SETTINGS,
   summary: null,
   clips: [],
+  media: [],
   conflict: null,
   dirty: false,
   layers: [],
@@ -312,6 +317,7 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
         summary: action.summary,
         durations: durationsFrom(action.summary),
         clips: action.clips,
+        media: action.media ?? [],
         renderUrl: action.renderUrl,
         status: action.status ?? null,
         settingsError: action.settingsError ?? null,
@@ -441,8 +447,9 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
 
     case 'refreshed': {
       const clipsSame = action.clips === undefined || sameList(action.clips, state.clips)
-      const onlyClips = Object.keys(action).every((key) => key === 'type' || key === 'clips')
-      if (onlyClips && clipsSame) return state // the periodic clip check found nothing new
+      const mediaSame = action.media === undefined || sameList(action.media, state.media)
+      const onlyFiles = Object.keys(action).every((key) => key === 'type' || key === 'clips' || key === 'media')
+      if (onlyFiles && clipsSame && mediaSame) return state // the periodic check of the folder found nothing new
       const next = { ...state }
       if (action.summary !== undefined) {
         next.summary = action.summary
@@ -453,6 +460,7 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
       if (action.summaryError !== undefined) next.summaryError = action.summaryError
       if (action.transcriptError !== undefined) next.transcriptError = action.transcriptError
       if (!clipsSame && action.clips !== undefined) next.clips = action.clips
+      if (!mediaSame && action.media !== undefined) next.media = action.media
       if (action.renderUrl !== undefined) next.renderUrl = action.renderUrl
       if (action.status !== undefined) next.status = action.status
       if (action.transcripts !== undefined) {

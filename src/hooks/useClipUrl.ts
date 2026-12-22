@@ -6,7 +6,7 @@ import { useProject } from '../state/useProject'
  * A custom hook is a Vue composable: a function that calls hooks (useState/useEffect, like ref/onMounted) and
  * returns reactive state. The effect's cleanup revokes the URL, like onUnmounted, and also runs when `file` changes.
  */
-export function useClipUrl(file: string | null): string | null {
+export function useClipUrl(file: string | null, onMissing?: (file: string) => void): string | null {
   const { store } = useProject()
   const [url, setUrl] = useState<string | null>(null)
 
@@ -21,16 +21,19 @@ export function useClipUrl(file: string | null): string | null {
           if (next) URL.revokeObjectURL(next) // the answer arrived after we stopped caring
           return
         }
+        if (!next) onMissing?.(file)
         created = next
         setUrl(next)
       })
-      .catch(() => {})
+      .catch(() => {
+        if (!cancelled) onMissing?.(file)
+      })
     return () => {
       cancelled = true
       setUrl(null)
       if (created) URL.revokeObjectURL(created)
     }
-  }, [store, file])
+  }, [store, file, onMissing])
 
   return file ? url : null
 }

@@ -1,8 +1,8 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useEffect, useReducer, useRef } from 'react'
-import type { Cut, TitleLayer, Transcript, Word } from '../core/types'
-import { useKeptTitle } from '../hooks/useKeptTitle'
+import type { Cut, MediaLayer, TitleLayer, Transcript, Word } from '../core/types'
+import { useKeptLayer } from '../hooks/useKeptLayer'
 import { projectReducer } from '../state/projectReducer'
 import type { ProjectAction, ProjectState } from '../state/projectReducer'
 import { ProjectContext } from '../state/useProject'
@@ -29,7 +29,7 @@ const sent: ProjectAction[] = []
 function Harness({ initial, currentKey }: { initial: ProjectState; currentKey: string | null }) {
   const [current, send] = useReducer(projectReducer, initial)
   const clipboardRef = useRef<Cut[]>([])
-  const keptTitle = useKeptTitle()
+  const keptLayer = useKeptLayer()
   useEffect(() => {
     state = current // after each commit, so tests always read the latest state
     dispatch = (action) => act(() => send(action))
@@ -41,7 +41,7 @@ function Harness({ initial, currentKey }: { initial: ProjectState; currentKey: s
   const api = { state: current, dispatch: record, store: null, openFolder: async () => {}, reopenRecent: async () => {} }
   return (
     <ProjectContext.Provider value={api}>
-      <ScriptView onSeek={onSeek} currentKey={currentKey} clipboardRef={clipboardRef} keptTitle={keptTitle} />
+      <ScriptView onSeek={onSeek} currentKey={currentKey} clipboardRef={clipboardRef} keptLayer={keptLayer} />
     </ProjectContext.Provider>
   )
 }
@@ -896,12 +896,12 @@ describe('ScriptView: titles', () => {
     await drag(user, 'two', 'three')
     await user.keyboard('{Delete}')
     expect(chips()).toEqual([])
-    const list = screen.getByRole('list', { name: 'Titles not in the script' })
+    const list = screen.getByRole('list', { name: 'Not in the script' })
     expect(list).toHaveTextContent('Maria Lopez')
     expect(list).toHaveTextContent('not in the edit')
     dispatch({ type: 'undo' })
     expect(chips()).toHaveLength(1)
-    expect(screen.queryByRole('list', { name: 'Titles not in the script' })).toBeNull()
+    expect(screen.queryByRole('list', { name: 'Not in the script' })).toBeNull()
     await drag(user, 'two', 'three')
     await user.keyboard('{Delete}')
     await user.click(screen.getByRole('button', { name: 'Remove Maria Lopez' }))
@@ -917,7 +917,7 @@ describe('ScriptView: titles', () => {
     const other = { id: 'b', file: 'a.mp4', start: 0, end: 5, kind: 'broll' }
     const { user } = setup(CUTS, { layers: [other] })
     expect(chips()).toEqual([])
-    expect(screen.queryByRole('list', { name: 'Titles not in the script' })).toBeNull()
+    expect(screen.queryByRole('list', { name: 'Not in the script' })).toBeNull()
     await drag(user, 'two', 'three')
     await user.click(add())
     await user.type(field('Title'), 'Hi{Enter}')
@@ -936,5 +936,93 @@ describe('ScriptView: titles', () => {
     expect(add()).toBeDisabled()
     await user.click(chip())
     expect(save()).toBeDisabled()
+  })
+})
+
+describe('ScriptView: B-roll', () => {
+  const shot: MediaLayer = { id: 'm', file: 'a.mp4', start: 1, end: 2.8, kind: 'media', media: 'stills/logo.png', from: 0, placement: 'corner' }
+  const media = ['b.mp4', 'photo.jpg', 'stills/logo.png']
+  const add = () => screen.getByRole('button', { name: 'Add B-roll' })
+  const chip = () => screen.getByRole('button', { name: /^B-roll / })
+  const picker = () => screen.getByRole('listbox', { name: 'File' })
+  const save = () => screen.getByRole('button', { name: 'Save B-roll' })
+  const from = () => screen.queryByRole('spinbutton', { name: 'Start at (seconds in)' })
+
+  it('adds a video over the words selected, starting where it is told to', async () => {
+    const { user } = setup(CUTS, { media })
+    expect(add()).toBeDisabled()
+    await drag(user, 'two', 'three')
+    await user.click(add())
+    expect(picker()).toHaveFocus()
+    expect([...(picker() as HTMLSelectElement).options].map((o) => o.value)).toEqual(media)
+    expect(from()).toBeNull()
+    await user.selectOptions(picker(), 'b.mp4')
+    await user.clear(from()!)
+    await user.type(from()!, '2.5')
+    await user.click(save())
+    expect(state.layers).toEqual([{ ...shot, id: expect.any(String), media: 'b.mp4', from: 2.5, placement: 'full' }])
+    expect(chip()).toHaveTextContent('b.mp4')
+    expect(chip().nextElementSibling).toBe(word('two'))
+  })
+
+  it('adds a picture to the corner, with nowhere to start it', async () => {
+    const { user } = setup(CUTS, { media })
+    await drag(user, 'two', 'three')
+    await user.click(add())
+    await user.selectOptions(picker(), 'stills/logo.png')
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Placement' }), 'corner')
+    expect(from()).toBeNull()
+    await user.click(save())
+    expect(state.layers).toEqual([{ ...shot, id: expect.any(String) }])
+  })
+
+  it('takes nothing without a file', async () => {
+    const { user } = setup(CUTS, { media })
+    await drag(user, 'two', 'three')
+    await user.click(add())
+    await user.click(save())
+    expect(picker()).toHaveAttribute('aria-invalid', 'true')
+    expect(state.layers).toEqual([])
+  })
+
+  it('says when there is nothing to choose', async () => {
+    const { user } = setup()
+    await drag(user, 'two', 'three')
+    await user.click(add())
+    expect(screen.getByRole('form', { name: 'Add B-roll' })).toHaveTextContent('Put a video or picture in the folder')
+  })
+
+  it('edits and removes one from its chip, keeping what it does not know', async () => {
+    const known = { ...shot, note: 'from Claude' }
+    const { user } = setup(CUTS, { media, layers: [known] })
+    await user.click(chip())
+    expect(picker()).toHaveValue('stills/logo.png')
+    await user.selectOptions(picker(), 'photo.jpg')
+    await user.click(save())
+    expect(state.layers).toEqual([{ ...known, media: 'photo.jpg' }])
+    await user.click(chip())
+    await user.click(screen.getByRole('button', { name: 'Remove B-roll' }))
+    expect(state.layers).toEqual([])
+    dispatch({ type: 'undo' })
+    expect(chip()).toHaveTextContent('photo.jpg')
+  })
+
+  it('says on its chip that the file is missing', async () => {
+    const { user } = setup(CUTS, { media: ['b.mp4'], layers: [shot] })
+    expect(chip()).toHaveAccessibleName('B-roll logo.png, file missing. Edit or remove')
+    await user.click(chip())
+    expect(picker()).toHaveValue('stills/logo.png')
+    expect(screen.getByRole('option', { name: 'stills/logo.png (missing)' })).toBeInTheDocument()
+  })
+
+  it('lists one whose words are gone', async () => {
+    const { user } = setup(CUTS, { media, layers: [shot] })
+    await drag(user, 'two', 'three')
+    await user.keyboard('{Delete}')
+    const list = screen.getByRole('list', { name: 'Not in the script' })
+    expect(list).toHaveTextContent('logo.png')
+    expect(list).toHaveTextContent('not in the edit')
+    await user.click(screen.getByRole('button', { name: 'Remove logo.png' }))
+    expect(state.layers).toEqual([])
   })
 })

@@ -1,7 +1,7 @@
 import cases from '../../assets/script/tests/layers_cases.json'
-import { frameAt, inTurn, momentOf, onScreen, place, shotsOf, titleLines, wrapTitle } from './layers'
+import { brollAt, cornerBox, frameAt, frameSize, inTurn, keepOff, momentOf, onScreen, place, shotsOf, titleLines, wrapTitle } from './layers'
 import type { ScriptWord } from './script'
-import type { Cut, TitleLayer } from './types'
+import type { Cut, MediaLayer, ReelSettings, TitleLayer } from './types'
 
 /** layers_cases.json is shared with test_layers.py: preview and render must put titles in the same places. */
 const title = (id: string, file: string, start: number, end: number, style: TitleLayer['style'] = 'lower-third'): TitleLayer =>
@@ -83,5 +83,31 @@ describe('what a title sits on, from the words chosen', () => {
   it('is nothing without words, or for a clip outside the folder', () => {
     expect(momentOf([])).toBeNull()
     expect(momentOf([word('/tmp/a.mp4', 1, 0)])).toBeNull()
+  })
+})
+
+describe('which B-roll is on screen', () => {
+  const placed = cases.inserts.placed.map(([id, placement, from, start, frames]) => ({
+    layer: { id, file: 'a.mp4', start: 0, end: 1, kind: 'media', media: `${id}.mp4`, from, placement } as MediaLayer,
+    start: start as number,
+    frames: frames as number,
+  }))
+
+  it('is what the render draws: full ones under corner ones, each playing on while another covers it', () => {
+    for (let frame = 0; frame < 240; frame++) {
+      const found = brollAt(placed, frame).map((p) => [p.layer.id, p.layer.from * 30 + frame - p.start])
+      const drawn = cases.inserts.drawn
+        .filter(([, start, length]) => (start as number) <= frame && frame < (start as number) + (length as number))
+        .map(([id, start, , into]) => [id, (into as number) + frame - (start as number)])
+      expect(found, `frame ${frame}`).toEqual(drawn)
+    }
+  })
+})
+
+describe('where a corner picture goes', () => {
+  it.each(cases.corner.cases)('$name', ({ aspect, resolution, media, captions, lowerThird, box }) => {
+    const frame = frameSize(aspect as ReelSettings['aspect'], resolution)
+    const { x, y, width, height } = cornerBox(frame, media[0], media[1], keepOff(frame, captions as ReelSettings['captionPosition'] | null, lowerThird))
+    expect([x, y, width, height]).toEqual(box)
   })
 })

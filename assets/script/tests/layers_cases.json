@@ -28,7 +28,9 @@
   "valid": [
     { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "title", "text": "Hello", "subtitle": null, "style": "headline" },
     { "id": "2", "file": "sub/a.mp4", "start": 0.5, "end": 9, "kind": "title", "text": "Hello", "style": "lower-third", "note": "kept" },
-    { "id": "3", "file": "a.mp4", "start": 0, "end": 1, "kind": "broll", "source": "b.mp4" }
+    { "id": "3", "file": "a.mp4", "start": 0, "end": 1, "kind": "broll", "source": "b.mp4" },
+    { "id": "4", "file": "a.mp4", "start": 0, "end": 1, "kind": "media", "media": "b.mp4", "from": 0, "placement": "full" },
+    { "id": "5", "file": "a.mp4", "start": 0, "end": 1, "kind": "media", "media": "stills/A logo #2.PNG", "from": 12.5, "placement": "corner" }
   ],
   "invalid": [
     { "why": "not an object", "layer": "title" },
@@ -45,6 +47,36 @@
     { "why": "a title with no text", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "title", "text": "  ", "style": "headline" } },
     { "why": "text that is too long", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "title", "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx", "style": "headline" } },
     { "why": "a second line that is not text", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "title", "text": "a", "subtitle": 2, "style": "headline" } },
-    { "why": "a style there is none of", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "title", "text": "a", "style": "banner" } }
-  ]
+    { "why": "a style there is none of", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "title", "text": "a", "style": "banner" } },
+    { "why": "media with no file", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "media", "from": 0, "placement": "full" } },
+    { "why": "media outside the folder", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "media", "media": "../secret.mp4", "from": 0, "placement": "full" } },
+    { "why": "media by a full path", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "media", "media": "/tmp/secret.mp4", "from": 0, "placement": "full" } },
+    { "why": "media of a kind that is not drawn", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "media", "media": "a.svg", "from": 0, "placement": "full" } },
+    { "why": "media that is a playlist by name", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "media", "media": "a.m3u8", "from": 0, "placement": "full" } },
+    { "why": "media that is the render itself", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "media", "media": "./Reel.mp4", "from": 0, "placement": "full" } },
+    { "why": "a from before the start", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "media", "media": "b.mp4", "from": -1, "placement": "full" } },
+    { "why": "a from that is text", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "media", "media": "b.mp4", "from": "0", "placement": "full" } },
+    { "why": "no from", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "media", "media": "b.mp4", "placement": "full" } },
+    { "why": "a placement there is none of", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "media", "media": "b.mp4", "from": 0, "placement": "middle" } }
+  ],
+  "inserts": {
+    "about": "B-roll, already placed: [id, placement, seconds into the B-roll it starts, first reel frame, frames], in the order of layers.json. Of one placement the latest to start is shown, and the one before it comes back. drawn is [id, first reel frame, frames, first frame of the B-roll], full ones first; at 30 fps.",
+    "placed": [["a", "full", 0, 0, 90], ["c", "corner", 2, 10, 40], ["b", "full", 1.5, 30, 30], ["d", "corner", 0, 10, 20], ["e", "full", 0.5, 200, 30]],
+    "drawn": [["a", 0, 30, 0], ["b", 30, 30, 45], ["a", 60, 30, 60], ["e", 200, 30, 15], ["d", 10, 20, 0], ["c", 30, 20, 80]]
+  },
+  "corner": {
+    "about": "Where a corner picture goes, in the reel's pixels: at most 30% of the frame's width and of its height, 4% of the width from the right and the bottom, raised clear of the captions and, when the reel has one, the lower third.",
+    "cases": [
+      { "name": "a wide one in a tall reel is 30% of the width", "aspect": "9:16", "resolution": 1080, "media": [1920, 1080], "captions": "bottom", "lowerThird": true, "box": [712, 1694, 324, 182] },
+      { "name": "a tall one in a tall reel goes above the captions and the lower third", "aspect": "9:16", "resolution": 1080, "media": [1080, 1920], "captions": "bottom", "lowerThird": true, "box": [712, 452, 324, 576] },
+      { "name": "bottom right when nothing is drawn there", "aspect": "16:9", "resolution": 720, "media": [640, 360], "captions": null, "lowerThird": false, "box": [844, 452, 384, 216] },
+      { "name": "above the captions", "aspect": "16:9", "resolution": 720, "media": [640, 360], "captions": "bottom", "lowerThird": false, "box": [844, 296, 384, 216] },
+      { "name": "above the captions and the lower third", "aspect": "16:9", "resolution": 720, "media": [640, 360], "captions": "bottom", "lowerThird": true, "box": [844, 110, 384, 216] },
+      { "name": "above the lower third, under captions at the top", "aspect": "16:9", "resolution": 720, "media": [640, 360], "captions": "top", "lowerThird": true, "box": [844, 260, 384, 216] },
+      { "name": "captions in the middle and a lower third", "aspect": "16:9", "resolution": 720, "media": [640, 360], "captions": "middle", "lowerThird": true, "box": [844, 64, 384, 216] },
+      { "name": "a tall one in a wide reel is narrowed to 30% of the height", "aspect": "16:9", "resolution": 720, "media": [1080, 1920], "captions": null, "lowerThird": false, "box": [1106, 452, 122, 216] },
+      { "name": "a square reel", "aspect": "1:1", "resolution": 720, "media": [301, 201], "captions": "bottom", "lowerThird": true, "box": [474, 182, 216, 144] },
+      { "name": "4:5 at 4K", "aspect": "4:5", "resolution": 2160, "media": [500, 500], "captions": "bottom", "lowerThird": true, "box": [1426, 500, 648, 648] }
+    ]
+  }
 }

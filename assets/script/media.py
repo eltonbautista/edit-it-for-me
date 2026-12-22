@@ -4,16 +4,56 @@ media.py - which files ffmpeg may be given.
 A project can come from someone else, and its files are read on this machine. Only formats that hold their own
 picture and sound are opened: a playlist (HLS, ffconcat, DASH), whatever its name, can point at any file there is.
 """
+import io
 import json
 import math
 import subprocess
 from pathlib import Path
 from typing import Callable, Iterable, List, Optional, Sequence, Tuple
 
+from PIL import Image, ImageCms, ImageOps
+
 import reel_maker
 import settings
 
 FORMATS = "mov,matroska,avi,mpegts,mp3,wav,flac,ogg,aac,aiff,caf"
+# still pictures are opened by Pillow only, and only as what these names say; never SVG, which can name other files
+PICTURE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp")
+PICTURE_FORMATS = ("PNG", "JPEG", "WEBP")
+MAX_PIXELS = 50_000_000   # a 48 megapixel phone photo fits; decoding takes 4 bytes a pixel
+
+
+def picture(path: Path) -> Image.Image:
+    """
+    A still picture as it is meant to be seen: the way up its camera held it, in sRGB, with any see-through parts.
+    Raises ValueError saying what is wrong with it.
+    """
+    broken = "is not a picture that can be used. It may be damaged, or not what its name says."
+    huge = f"is too large: pictures can have up to {MAX_PIXELS // 1_000_000} million pixels"
+    try:
+        with Image.open(path, formats=PICTURE_FORMATS) as opened:
+            large = opened.width * opened.height > MAX_PIXELS   # before anything is decoded
+            if not large:
+                found = ImageOps.exif_transpose(opened)   # loads it
+    except Image.DecompressionBombError:
+        large = True
+    except (OSError, SyntaxError, ValueError):
+        raise ValueError(broken)
+    if large:
+        raise ValueError(huge)
+    profile = found.info.get("icc_profile")
+    if found.mode.startswith("I"):   # 16 bits a sample, which converting would clip to white
+        found = found.point(lambda value: value * (1 / 256)).convert("L")
+    if profile and found.mode in ("RGB", "RGBA", "CMYK"):   # a phone photo's wide colours, a print file's inks
+        try:
+            found = ImageCms.profileToProfile(found, ImageCms.ImageCmsProfile(io.BytesIO(profile)),
+                                              ImageCms.createProfile("sRGB"),
+                                              outputMode="RGB" if found.mode == "CMYK" else found.mode)
+        except (ImageCms.PyCMSError, OSError, ValueError):
+            pass   # a profile that can't be read: the numbers are used as they are
+    if found.mode == "CMYK":
+        found = found.convert("RGB")
+    return found.convert("RGBA")
 
 
 def streams(path: Path) -> Optional[List[str]]:

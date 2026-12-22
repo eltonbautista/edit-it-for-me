@@ -1,7 +1,7 @@
 import { clipName } from '../core/clipName'
 import type { Layer, ReelSettings, RenderStatus, Summary, Transcript } from '../core/types'
 import { parseLayers, parseSettings, parseStatus, parseStyle, parseSummary } from './parse'
-import { WATCHED_FILES, isClipName } from './ProjectStore'
+import { WATCHED_FILES, isClipName, isMediaName } from './ProjectStore'
 import { WriteConflictError } from './ProjectStore'
 import type { ChangeKind, FileRead, LayersRead, ProjectStore, StyleReading } from './ProjectStore'
 import { TranscriptFiles } from './TranscriptFiles'
@@ -132,9 +132,17 @@ export class MemoryStore implements ProjectStore {
   }
 
   async listClips(named: string[] = []): Promise<string[]> {
-    const top = [...this.files.keys()].filter((file) => !file.includes('/') && isClipName(file))
+    return this.list(isClipName, named)
+  }
+
+  async listMedia(named: string[] = []): Promise<string[]> {
+    return this.list(isMediaName, named)
+  }
+
+  private list(wanted: (name: string) => boolean, named: string[]): string[] {
+    const top = [...this.files.keys()].filter((file) => !file.includes('/') && wanted(file))
     const nested = [...new Set(named.map(clipName))].filter(
-      (name): name is string => name !== null && name.includes('/') && isClipName(name.slice(name.lastIndexOf('/') + 1)) && this.files.has(name),
+      (name): name is string => name !== null && name.includes('/') && wanted(name.slice(name.lastIndexOf('/') + 1)) && this.files.has(name),
     )
     return [...top, ...nested].sort()
   }

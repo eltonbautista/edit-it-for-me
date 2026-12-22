@@ -1,14 +1,16 @@
 import { useState } from 'react'
-import type { FormEvent, KeyboardEvent } from 'react'
-import { TITLE_CHARS } from '../core/layers'
+import type { FormEvent, KeyboardEvent, ReactNode } from 'react'
+import { clipName } from '../core/clipName'
+import { isPicture, TITLE_CHARS } from '../core/layers'
 import { cleanText } from '../core/script'
-import type { TitleLayer } from '../core/types'
+import type { MediaLayer, TitleLayer } from '../core/types'
 
-interface LayerEditorProps {
-  /** The title as the box opens; a new one has no text yet. */
-  layer: TitleLayer
+/** What the title box and the B-roll box are given. */
+interface BoxProps<L> {
+  /** The layer as the box opens; a new title has no text yet, and new B-roll no file. */
+  layer: L
   /** What the box holds as it appears. */
-  draft: TitleLayer
+  draft: L
   isNew: boolean
   /** What it sits on, said under the heading. */
   on: string
@@ -16,40 +18,73 @@ interface LayerEditorProps {
   blocked: boolean
   autoFocus: boolean
   /** Tells the caller what is in the box, as it is typed. */
-  onDraft(draft: TitleLayer): void
-  onSave(layer: TitleLayer): void
+  onDraft(draft: L): void
+  onSave(layer: L): void
   onRemove(): void
   onClose(): void
 }
 
-/** The form a title is written in. The caller keeps a copy of what is in it and gives it a `key` for each title. */
-export function LayerEditor({ layer, draft: opened, isNew, on, blocked, autoFocus, onDraft, onSave, onRemove, onClose }: LayerEditorProps) {
+/** The box's own copy of what is in it, told to the caller too. */
+function useDraft<L>(opened: L, onDraft: (draft: L) => void) {
   const [draft, setDraft] = useState(opened)
-  const { text, style } = draft
-  const subtitle = draft.subtitle ?? ''
-  const change = (part: Partial<TitleLayer>) => {
+  const change = (part: Partial<L>) => {
     const next = { ...draft, ...part }
     setDraft(next)
     onDraft(next)
   }
-  const [refused, setRefused] = useState(false)
-  const empty = cleanText(text, TITLE_CHARS) === ''
+  return [draft, change] as const
+}
 
+/** The frame both boxes share: what it sits on, the fields, and Save, Cancel and Remove. Escape closes it. */
+function Box({ what, isNew, on, blocked, onSubmit, onClose, onRemove, children }: {
+  what: string
+  isNew: boolean
+  on: string
+  blocked: boolean
+  onSubmit(): void
+  onClose(): void
+  onRemove(): void
+  children: ReactNode
+}) {
   const submit = (event: FormEvent) => {
     event.preventDefault()
-    if (empty) return setRefused(true)
-    onSave({ ...layer, text: cleanText(text, TITLE_CHARS), subtitle: cleanText(subtitle, TITLE_CHARS) || null, style })
+    onSubmit()
   }
   const onKeyDown = (event: KeyboardEvent<HTMLFormElement>) => {
     if (event.key === 'Escape' && !event.nativeEvent.isComposing) onClose()
   }
-  const name = isNew ? 'Add title' : 'Edit title'
+  const name = `${isNew ? 'Add' : 'Edit'} ${what}`
 
   return (
     <form className="layer-edit" aria-label={name} onSubmit={submit} onKeyDown={onKeyDown}>
       <p className="layer-edit__on">
         <strong>{name}</strong> on {on}
       </p>
+      {children}
+      <div className="layer-edit__actions">
+        <button type="submit" className="btn btn--primary" disabled={blocked}>Save {what}</button>
+        <button type="button" className="btn" onClick={onClose}>Cancel</button>
+        {!isNew && <button type="button" className="btn" disabled={blocked} onClick={onRemove}>Remove {what}</button>}
+      </div>
+    </form>
+  )
+}
+
+/** The form a title is written in. The caller keeps a copy of what is in it and gives it a `key` for each title. */
+export function TitleEditor({ layer, draft: opened, autoFocus, onDraft, onSave, ...box }: BoxProps<TitleLayer>) {
+  const [draft, change] = useDraft(opened, onDraft)
+  const { text, style } = draft
+  const subtitle = draft.subtitle ?? ''
+  const [refused, setRefused] = useState(false)
+  const empty = cleanText(text, TITLE_CHARS) === ''
+
+  const save = () => {
+    if (empty) return setRefused(true)
+    onSave({ ...layer, text: cleanText(text, TITLE_CHARS), subtitle: cleanText(subtitle, TITLE_CHARS) || null, style })
+  }
+
+  return (
+    <Box what="title" {...box} onSubmit={save}>
       <label>
         Title
         <input type="text" autoFocus={autoFocus} maxLength={TITLE_CHARS} value={text} aria-invalid={refused && empty}
@@ -67,11 +102,56 @@ export function LayerEditor({ layer, draft: opened, isNew, on, blocked, autoFocu
           <option value="headline">Headline</option>
         </select>
       </label>
-      <div className="layer-edit__actions">
-        <button type="submit" className="btn btn--primary" disabled={blocked}>Save title</button>
-        <button type="button" className="btn" onClick={onClose}>Cancel</button>
-        {!isNew && <button type="button" className="btn" disabled={blocked} onClick={onRemove}>Remove title</button>}
-      </div>
-    </form>
+    </Box>
+  )
+}
+
+/** The form B-roll is chosen in, from the videos and pictures in the folder. */
+export function MediaEditor({ layer, draft: opened, media, autoFocus, onDraft, onSave, ...box }: BoxProps<MediaLayer> & { media: string[] }) {
+  const [draft, change] = useDraft(opened, onDraft)
+  const chosen = draft.media
+  // the file it names, however layers.json wrote it
+  const name = chosen && (clipName(chosen) ?? chosen)
+  const there = media.includes(name)
+  const [from, setFrom] = useState(String(draft.from))
+  const [refused, setRefused] = useState(false)
+
+  const save = () => {
+    if (!chosen) return setRefused(true)
+    onSave({ ...layer, media: chosen, from: draft.from, placement: draft.placement })
+  }
+
+  return (
+    <Box what="B-roll" {...box} onSubmit={save}>
+      {media.length === 0 && !chosen ? (
+        <p className="layer-edit__none">Put a video or picture in the folder first, then pick it here.</p>
+      ) : (
+        <label className="layer-edit__files">
+          File
+          <select size={6} autoFocus={autoFocus} value={there ? name : chosen} aria-invalid={refused && !chosen}
+            onChange={(event) => change({ media: event.target.value })}>
+            {chosen && !there && <option value={chosen}>{name} (missing)</option>}
+            {media.map((file) => <option key={file} value={file}>{file}</option>)}
+          </select>
+        </label>
+      )}
+      <label>
+        Placement
+        <select value={draft.placement} onChange={(event) => change({ placement: event.target.value as MediaLayer['placement'] })}>
+          <option value="full">Full frame</option>
+          <option value="corner">Corner</option>
+        </select>
+      </label>
+      {chosen && !isPicture(chosen) && (
+        <label>
+          Start at (seconds in)
+          <input type="number" min={0} step="any" value={from}
+            onChange={(event) => {
+              setFrom(event.target.value)
+              change({ from: Math.max(0, Number(event.target.value) || 0) })
+            }} />
+        </label>
+      )}
+    </Box>
   )
 }

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import type { ReactNode } from 'react'
 import { clipName, nameOf } from '../core/clipName'
 import { serializeCuts } from '../core/cutsFile'
+import { mediaNames } from '../core/layers'
 import { DEFAULT_SETTINGS } from '../core/types'
 import type { ReelSettings } from '../core/types'
 import { FsAccessStore, grantPermission, openProjectFolder, reopen } from '../store/FsAccessStore'
@@ -62,6 +63,8 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
 
   /** The clips in the folder, and those the cuts name in its subfolders. */
   const listClips = useCallback((from: ProjectStore) => from.listClips(latest.current.doc.cuts.map((cut) => cut.file)), [])
+  /** What can be B-roll in the folder, and what the layers name in its subfolders. */
+  const listMedia = useCallback((from: ProjectStore) => from.listMedia(mediaNames(latest.current.layers)), [])
 
   // Load the folder, then watch it. The cleanup is Vue's onUnmounted: it runs when `store` changes or we unmount.
   useEffect(() => {
@@ -92,7 +95,7 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
     }
 
     const refreshClips = () => {
-      listClips(store).then((clips) => dispatchLive({ type: 'refreshed', clips }), () => {})
+      Promise.all([listClips(store), listMedia(store)]).then(([clips, media]) => dispatchLive({ type: 'refreshed', clips, media }), () => {})
     }
 
     const onChange = async (kind: ChangeKind) => {
@@ -124,8 +127,8 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
     }
 
     baseDispatch({ type: 'loading' })
-    Promise.all([store.readCuts(), attempt(store.readSettings()), attempt(store.readSummary()), store.listClips(), store.getRenderUrl(), store.readStatus(), attempt(store.readLayers())])
-      .then(([cuts, settings, summary, clips, render, status, layers]) => {
+    Promise.all([store.readCuts(), attempt(store.readSettings()), attempt(store.readSummary()), store.listClips(), store.getRenderUrl(), store.readStatus(), attempt(store.readLayers()), store.listMedia()])
+      .then(([cuts, settings, summary, clips, render, status, layers, media]) => {
         if (cancelled) {
           if (render) URL.revokeObjectURL(render.url)
           return
@@ -138,6 +141,7 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
           settings: settings.value,
           summary: summary.value,
           clips,
+          media,
           renderUrl: render?.url ?? null,
           status,
           settingsError: settings.error,
@@ -163,19 +167,22 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
       clearInterval(clipsTimer)
       window.removeEventListener('focus', refreshClips)
     }
-  }, [store, listClips])
+  }, [store, listClips, listMedia])
 
-  // A clip in a subfolder is only looked for by name, so it is looked for when the cuts name another one.
+  // A clip or B-roll in a subfolder is only looked for by name, so it is looked for when another one is named.
   const nested = useMemo(
-    () => [...new Set(state.doc.cuts.map((cut) => nameOf(cut.file)).filter((name) => name.includes('/')))].sort().join('\n'),
-    [state.doc.cuts],
+    () =>
+      [...new Set([...state.doc.cuts.map((cut) => nameOf(cut.file)), ...mediaNames(state.layers)].filter((name) => name.includes('/')))]
+        .sort()
+        .join('\n'),
+    [state.doc.cuts, state.layers],
   )
   useEffect(() => {
     if (!store || !nested || state.phase !== 'ready') return
-    listClips(store).then((clips) => {
-      if (currentStore.current === store) baseDispatch({ type: 'refreshed', clips })
+    Promise.all([listClips(store), listMedia(store)]).then(([clips, media]) => {
+      if (currentStore.current === store) baseDispatch({ type: 'refreshed', clips, media })
     }, () => {})
-  }, [store, state.phase, nested, listClips])
+  }, [store, state.phase, nested, listClips, listMedia])
 
   // Transcripts load once the project has, and again when the render command says something new (it makes them) or
   // another clip appears. One string for the names, so the effect (like a Vue watch) only runs when they change.

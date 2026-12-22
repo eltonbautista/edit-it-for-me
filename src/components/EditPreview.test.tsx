@@ -1,8 +1,9 @@
-import { act, fireEvent, screen } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { CutPlayerApi } from '../hooks/useCutPlayer'
 import { DEFAULT_SETTINGS } from '../core/types'
-import type { Layer, ReelSettings, TitleLayer, Transcript } from '../core/types'
+import type { Layer, MediaLayer, ReelSettings, TitleLayer, Transcript } from '../core/types'
+import { MemoryStore } from '../store/MemoryStore'
 import { loadedState, renderWithProject } from '../test/renderWithProject'
 import { EditPreview } from './EditPreview'
 
@@ -11,13 +12,14 @@ const transcript: Transcript = {
   words: ['We', 'slip', 'into', 'the', 'dark', 'tunnel.'].map((text, i) => ({ text, start: i * 0.3, end: i * 0.3 + 0.25, speaker: null })),
 }
 
-function show(settings: Partial<ReelSettings> = {}, cuts = 'a.mp4 0 4\n', skipped: string[] = [], layers: Layer[] = []) {
+function show(settings: Partial<ReelSettings> = {}, cuts = 'a.mp4 0 4\n', skipped: string[] = [], layers: Layer[] = [], store: MemoryStore | null = null, playing = false) {
   const listeners = new Set<(at: number) => void>()
+  let now = 0
   const player: CutPlayerApi = {
-    videoRef: () => {}, playing: false, skipped, toggle: vi.fn(), seek: vi.fn(), playAround: vi.fn(), playTake: vi.fn(),
+    videoRef: () => {}, playing, skipped, toggle: vi.fn(), seek: vi.fn(), playAround: vi.fn(), playTake: vi.fn(),
     onTick: (listener) => {
       listeners.add(listener)
-      listener(0)
+      listener(now)
       return () => void listeners.delete(listener)
     },
   }
@@ -30,8 +32,12 @@ function show(settings: Partial<ReelSettings> = {}, cuts = 'a.mp4 0 4\n', skippe
       <EditPreview player={player} />
     </>,
     state,
+    store,
   )
-  return { ...result, player, tick: (at: number) => act(() => listeners.forEach((listener) => listener(at))) }
+  return { ...result, player, tick: (at: number) => act(() => {
+    now = at
+    listeners.forEach((listener) => listener(at))
+  }) }
 }
 const caption = (container: HTMLElement) => container.querySelector('.caption')
 const lines = (container: HTMLElement) => [...container.querySelectorAll('.caption__text > div')].map((line) => line.textContent)
@@ -134,5 +140,86 @@ describe('EditPreview: titles', () => {
     tick(1.2)
     expect(container.querySelector('.title--headline')).toHaveClass('title--moved')
     expect(container.querySelector('.title--lower-third')).not.toHaveClass('title--moved')
+  })
+})
+
+describe('EditPreview: B-roll', () => {
+  const broll = (id: string, start: number, end: number, media: string, more: Partial<MediaLayer> = {}): MediaLayer =>
+    ({ id, file: 'a.mp4', start, end, kind: 'media', media, from: 0, placement: 'full', ...more })
+  const files = { 'b.mp4': 'x', 'c.mp4': 'x', 'd.mp4': 'x', 'logo.png': 'x' }
+  const play = vi.fn(async () => {})
+  const pause = vi.fn()
+  beforeEach(() => {
+    play.mockClear()
+    pause.mockClear()
+    vi.spyOn(HTMLMediaElement.prototype, 'play').mockImplementation(play)
+    vi.spyOn(HTMLMediaElement.prototype, 'pause').mockImplementation(pause)
+    vi.spyOn(HTMLMediaElement.prototype, 'load').mockImplementation(() => {})
+  })
+  afterEach(() => vi.restoreAllMocks())
+
+  const open = (layers: Layer[], settings: Partial<ReelSettings> = {}, playing = false) =>
+    show({ captions: false, ...settings }, 'a.mp4 0 9\n', [], layers, new MemoryStore({ name: 'trip', files }), playing)
+  const items = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>('.broll')]
+  const shown = (container: HTMLElement) => items(container).filter((el) => el.style.visibility !== 'hidden').map((el) => el.dataset.media)
+
+  it('shows it for its moment only, muted and from where it is told to, loading the next one ahead', async () => {
+    const { container, tick } = open([broll('1', 1, 3, 'b.mp4', { from: 2 }), broll('2', 5, 6, 'c.mp4'), broll('3', 7, 8, 'd.mp4')])
+    await waitFor(() => expect(items(container)[0]).toHaveAttribute('src'))
+    expect(items(container).map((el) => el.dataset.media)).toEqual(['b.mp4'])
+    expect(shown(container)).toEqual([])
+    expect((items(container)[0] as HTMLVideoElement).currentTime).toBe(2)
+    tick(2)
+    expect(shown(container)).toEqual(['b.mp4'])
+    const video = items(container)[0] as HTMLVideoElement
+    expect(video.muted).toBe(true)
+    await waitFor(() => expect(video.currentTime).toBe(3))
+    expect(items(container).map((el) => el.dataset.media)).toEqual(['b.mp4', 'c.mp4'])
+    tick(4)
+    expect(shown(container)).toEqual([])
+    expect(items(container).map((el) => el.dataset.media)).toEqual(['c.mp4'])
+    expect(play).not.toHaveBeenCalled()
+  })
+
+  it('plays with the edit', async () => {
+    const { container, tick } = open([broll('1', 0, 3, 'b.mp4')], {}, true)
+    await waitFor(() => expect(items(container)[0]).toHaveAttribute('src'))
+    tick(1)
+    expect(play).toHaveBeenCalled()
+  })
+
+  it('keeps no more than two videos open', async () => {
+    const layers = [broll('1', 0, 3, 'b.mp4'), broll('2', 0, 3, 'c.mp4', { placement: 'corner' }), broll('3', 4, 5, 'd.mp4')]
+    const { container, tick } = open(layers)
+    tick(1)
+    await waitFor(() => expect(items(container)).toHaveLength(2))
+    await new Promise((resolve) => setTimeout(resolve, 20)) // no third one is on its way
+    expect(items(container).map((el) => el.dataset.media)).toEqual(['b.mp4', 'c.mp4'])
+  })
+
+  it('puts a corner picture where the render does', async () => {
+    const { container, tick } = open([broll('1', 0, 3, 'logo.png', { placement: 'corner' })], { aspect: '16:9', resolution: 720 })
+    tick(1)
+    await waitFor(() => expect(items(container)).toHaveLength(1))
+    const picture = items(container)[0] as HTMLImageElement
+    expect(picture.tagName).toBe('IMG')
+    expect(picture.style.visibility).toBe('hidden') // until its shape is known
+    Object.defineProperties(picture, { naturalWidth: { value: 640 }, naturalHeight: { value: 360 } })
+    fireEvent.load(picture)
+    expect(picture.style.visibility).not.toBe('hidden')
+    const { left, top, width, height } = picture.style
+    const wanted = [(844 / 1280) * 100, (452 / 720) * 100, 30, 30]
+    for (const [i, share] of [left, top, width, height].entries()) expect(parseFloat(share)).toBeCloseTo(wanted[i], 2)
+  })
+
+  it('says which can not be played or is not there, and leaves the edit playing', async () => {
+    const { container, tick, player } = open([broll('1', 0, 3, 'b.mp4'), broll('2', 0, 3, 'gone.png', { placement: 'corner' })])
+    tick(1)
+    await waitFor(() => expect(items(container).map((el) => el.dataset.media)).toContain('b.mp4'))
+    fireEvent.error(container.querySelector('.broll[data-media="b.mp4"]')!)
+    await waitFor(() => expect(screen.getByRole('status')).toHaveTextContent(/can't be shown here: .*gone\.png/))
+    expect(screen.getByRole('status')).toHaveTextContent('b.mp4')
+    expect(items(container)).toEqual([])
+    expect(player.toggle).not.toHaveBeenCalled()
   })
 })

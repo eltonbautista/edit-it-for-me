@@ -394,6 +394,16 @@ export function runStoreContract(make: MakeHarness): void {
         expect(await store.listClips(['./sub/b.mp4', 'sub/gone.mp4', '../x/y.mp4', 'a.mp4'])).toEqual(['a.mp4', 'sub/b.mp4'])
       })
 
+      it('lists the videos and pictures that can be B-roll, without the render, the style sheet or exports', async () => {
+        const { store } = await make({
+          'b.MOV': 'x', 'a.png': 'x', 'c.JPG': 'x', 'd.jpeg': 'x', 'e.webp': 'x', 'f.svg': 'x', 'g.gif': 'x', 'song.wav': 'x',
+          '.hidden.png': 'x', 'Reel.mp4': 'x', 'style-sheet.jpg': 'x', 'exports/reel.srt': 'x', 'exports/x.png': 'x', 'sub/h.png': 'x',
+        })
+        expect(await store.listMedia()).toEqual(['a.png', 'b.MOV', 'c.JPG', 'd.jpeg', 'e.webp'])
+        expect(await store.listMedia(['./sub/h.png', 'sub/gone.png', '../x/y.png', 'a.png']))
+          .toEqual(['a.png', 'b.MOV', 'c.JPG', 'd.jpeg', 'e.webp', 'sub/h.png'])
+      })
+
       it('gives an object URL for a clip in the folder and null for one that is not', async () => {
         const { store } = await make({ 'a.mp4': 'video' })
         expect(await store.getClipUrl('a.mp4')).toMatch(/^blob:/)

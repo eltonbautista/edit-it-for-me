@@ -14,7 +14,8 @@ sys.path.insert(0, str(SCRIPT_DIR))
 
 import captions  # noqa: E402
 import layers  # noqa: E402
-from render import Shot, output_format, render_picture  # noqa: E402
+import media  # noqa: E402
+from render import Insert, Shot, corner_box, output_format, render_picture  # noqa: E402
 
 # shared with src/core/layers.test.ts, so the app's preview places titles as the render does
 CASES = json.loads((Path(__file__).parent / "layers_cases.json").read_text(encoding="utf-8"))
@@ -45,6 +46,33 @@ def test_shared_cases_for_which_title_is_on_screen():
              for start, length, p in layers.in_turn([p for p in placed if p.layer["style"] == style])]
     for frame, ids in case["at"]:
         assert [id for start, end, id in found if start <= frame < end] == ids, frame
+
+
+def broll(id="m", start=0.0, end=1.0, name="b.mp4", offset=0, placement="full", file="a.mp4"):
+    return {"id": id, "file": file, "start": start, "end": end, "kind": "media", "media": name, "from": offset,
+            "placement": placement}
+
+
+def test_shared_cases_for_which_broll_is_drawn(tmp_path):
+    case = CASES["inserts"]
+    placed = [layers.Placed(broll(id, name=f"{id}.mp4", offset=offset, placement=placement), start, frames)
+              for id, placement, offset, start, frames in case["placed"]]
+    found = layers.inserts(placed, output_format("16:9", 720, 30), tmp_path, None)
+    assert [[i.src.stem, i.start, i.frames, i.src_start] for i in found] == case["drawn"]
+
+
+@pytest.mark.parametrize("case", CASES["corner"]["cases"], ids=lambda case: case["name"])
+def test_shared_cases_for_the_corner_picture(tmp_path, case):
+    fmt = output_format(case["aspect"], case["resolution"], 30)
+    placed = [layers.Placed(broll(placement="corner"), 0, 30)]
+    if case["lowerThird"]:
+        placed.append(layers.Placed(layer(), 0, 30))
+    avoid = layers.inserts(placed, fmt, tmp_path, case["captions"])[0].avoid
+    x, y, width, height = corner_box(fmt, *case["media"], avoid)
+    assert [x, y, width, height] == case["box"]
+    assert 0 <= x < x + width <= fmt.width and 0 <= y < y + height <= fmt.height
+    for top, bottom in avoid:
+        assert y + height <= top or y >= bottom
 
 
 @pytest.mark.parametrize("case", CASES["wrap"], ids=lambda case: case["text"][:20])

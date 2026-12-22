@@ -25,7 +25,7 @@ from typing import Callable, Dict, List, Optional, Tuple
 
 import media
 from reel_maker import HDR_TRANSFERS, VIDEO_EXTS, run
-from render import replacing
+from render import display_size, replacing
 
 SUMMARY_VERSION = 1
 CACHE_NAME = ".summary-cache.json"
@@ -34,15 +34,6 @@ Transcriber = Callable[[Path], List[dict]]
 
 
 # ---------------------------------------------------------------- probing
-
-def display_size(stream: dict) -> Tuple[int, int]:
-    """Width and height as the clip is shown: phone clips stored sideways carry a rotation flag."""
-    width, height = int(stream["width"]), int(stream["height"])
-    for side_data in stream.get("side_data_list", []):
-        if "rotation" in side_data and abs(int(side_data["rotation"])) % 180 == 90:
-            return height, width
-    return width, height
-
 
 def probe_clip(path: Path) -> dict:
     out = run(["ffprobe", "-v", "error",

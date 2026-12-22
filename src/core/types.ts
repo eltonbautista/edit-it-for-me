@@ -177,8 +177,18 @@ export interface TitleLayer extends LayerBase {
   style: 'lower-third' | 'headline'
 }
 
-/** A title, or a layer of a kind this version does not draw, which is kept as it is. */
-export type Layer = TitleLayer | LayerBase
+/** B-roll: a video or a still picture shown over the moment, while the voice carries on. */
+export interface MediaLayer extends LayerBase {
+  kind: 'media'
+  /** The video or picture, as a path from the project folder. */
+  media: string
+  /** Where in the B-roll it starts, in seconds; a picture has no use for it. */
+  from: number
+  placement: 'full' | 'corner'
+}
+
+/** A title, B-roll, or a layer of a kind this version does not draw, which is kept as it is. */
+export type Layer = TitleLayer | MediaLayer | LayerBase
 
 /** summary.json, written by summarize.py */
 export interface Summary {

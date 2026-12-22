@@ -972,3 +972,55 @@ def test_the_watch_notices_a_changed_layers_file(project):
     before = reel.snapshot(project)
     titles(project, ("a.mp4", 0, 1, "Hello"))
     assert reel.snapshot(project) != before
+
+
+def broll(folder: Path, *found) -> None:
+    (folder / "layers.json").write_text(json.dumps({"version": 1, "layers": [
+        {"id": str(n), "file": file, "start": start, "end": end, "kind": "media", "media": name, "from": 0,
+         "placement": placement} for n, (file, start, end, name, placement) in enumerate(found)]}), encoding="utf-8")
+
+
+def sound_of(path: Path) -> bytes:
+    return subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-vn", "-c:a", "copy", "-f", "adts", "-"],
+                          check=True, capture_output=True).stdout
+
+
+def test_broll_changes_only_the_shots_it_is_on_and_never_the_sound(project):
+    (project / "stills").mkdir()
+    ff("-f", "lavfi", "-i", "color=red:s=200x200", "-frames:v", "1", str(project / "stills" / "logo.png"))
+    reel.run(project)
+    before, sound = shots_of(project), sound_of(project / "reel.mp4")
+    broll(project, ("b.mp4", 1.5, 2.5, "stills/logo.png", "corner"), ("b.mp4", 3, 3.5, "a.mp4", "full"))
+    reel.run(project)
+    assert len(set(before) - set(shots_of(project))) == 1
+    assert sound_of(project / "reel.mp4") == sound
+    (project / "layers.json").unlink()
+    reel.run(project)
+    assert set(shots_of(project)) == set(before)
+
+
+def test_the_watch_notices_a_replaced_picture_in_a_subfolder(project):
+    (project / "stills").mkdir()
+    broll(project, ("a.mp4", 0, 1, "stills/logo.png", "full"))
+    before = reel.snapshot(project)
+    (project / "stills" / "logo.png").write_bytes(b"x")
+    assert reel.snapshot(project) != before
+
+
+def test_missing_broll_stops_before_the_slow_work_and_says_which(project, monkeypatch):
+    monkeypatch.setattr(transcribe, "ensure", lambda *a, **k: pytest.fail("it went on to transcribe"))
+    broll(project, ("a.mp4", 0, 1, "gone.mp4", "full"))
+    with pytest.raises(SystemExit, match="gone.mp4 is not there"):
+        reel.run(project)
+    assert "gone.mp4" in status(project)["message"]
+
+
+@pytest.mark.parametrize("first_cut", ["everything", "highlights"])
+def test_a_first_cut_leaves_the_broll_out(tmp_path, first_cut):
+    for name in ("talk.mp4", "extra.mp4"):
+        ff("-f", "lavfi", "-i", "testsrc2=s=320x240:d=4:r=30", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(tmp_path / name))
+    (tmp_path / "reel.settings.json").write_text(json.dumps({"firstCut": first_cut}))
+    broll(tmp_path, ("talk.mp4", 0, 1, "extra.mp4", "full"))
+    reel.run(tmp_path, {"beatSync": False, "reframe": False}, say=lambda _: None)
+    cuts = (tmp_path / "cuts.txt").read_text()
+    assert "talk.mp4" in cuts and "extra.mp4" not in cuts

@@ -1,3 +1,4 @@
+import { isPicture } from '../core/layers'
 import type { Layer, ReelSettings, RenderStatus, StyleProfile, Summary, Transcript } from '../core/types'
 
 /** What changed on disk. Maps to cuts.txt, layers.json, summary.json, reel.settings.json, reel.mp4 and status.json. */
@@ -14,6 +15,13 @@ export const WATCHED_FILES: Record<ChangeKind, string> = {
 }
 
 export const VIDEO_EXTENSIONS = ['.mp4', '.mov', '.m4v', '.mkv', '.avi', '.webm', '.mts']
+
+/** A video or picture that can be B-roll: not hidden, not the render, not the reference's contact sheet. */
+export function isMediaName(name: string): boolean {
+  const lower = name.toLowerCase()
+  if (name.startsWith('.') || lower === WATCHED_FILES.render || lower === 'style-sheet.jpg') return false
+  return isPicture(lower) || VIDEO_EXTENSIONS.some((end) => lower.endsWith(end))
+}
 
 /** A write was refused because the file is not the version the caller last saw: someone else wrote it. */
 export class WriteConflictError extends Error {
@@ -93,6 +101,8 @@ export interface ProjectStore {
    * Subfolders are not searched: of the files in `named` (the cuts' clips), those in one are added when they are there.
    */
   listClips(named?: string[]): Promise<string[]>
+  /** As listClips, for what can be B-roll: videos and pictures (`named`: the files layers.json shows). */
+  listMedia(named?: string[]): Promise<string[]>
   /** An object URL a <video> can play, or null if the clip is not in the folder. The caller revokes it. */
   getClipUrl(file: string): Promise<string | null>
   /** reel.mp4 as an object URL plus its `modified`, or null when there is no render yet. The caller revokes it. */

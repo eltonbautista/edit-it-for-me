@@ -1,8 +1,10 @@
-import { useEffect, useState } from 'react'
-import { durationOf } from '../core/clipName'
+import { useCallback, useEffect, useState } from 'react'
+import { durationOf, nameOf } from '../core/clipName'
+import { isMedia } from '../core/layers'
 import { editTime } from '../core/playback'
 import type { CutPlayerApi } from '../hooks/useCutPlayer'
 import { useProject } from '../state/useProject'
+import { BrollOverlay } from './BrollOverlay'
 import { CaptionOverlay } from './CaptionOverlay'
 import { TitleOverlay } from './TitleOverlay'
 import { mmss } from './mmss'
@@ -44,18 +46,28 @@ function Transport({ player }: { player: CutPlayerApi }) {
 
 /** The edit as it will play, straight from the source clips: nothing is rendered. */
 export function EditPreview({ player }: { player: CutPlayerApi }) {
-  const { doc, settings } = useProject().state
+  const { doc, settings, layers, media } = useProject().state
+  // B-roll that would not load; looked at again when the files in the folder change
+  const [broken, setBroken] = useState<string[]>([])
+  const [seen, setSeen] = useState(media)
+  if (seen !== media) {
+    setSeen(media)
+    setBroken([])
+  }
+  const onBroken = useCallback((name: string) => setBroken((names) => (names.includes(name) ? names : [...names, name])), [])
 
   if (doc.cuts.length === 0) {
     return <p className="prev__empty">Nothing to play yet. Add a cut, or start the render command below: it writes a first cut from your clips.</p>
   }
   const [across, down] = settings.aspect.split(':').map(Number)
   const skipped = player.skipped.filter((file) => doc.cuts.some((cut) => cut.file === file))
+  const notShown = broken.filter((name) => layers.some((layer) => isMedia(layer) && nameOf(layer.media) === name))
   return (
     <>
-      <div className="prev__frame" style={{ aspectRatio: `${across} / ${down}`, width: `min(100%, ${Math.round((360 * across) / down)}px)` }}
+      <div className={`prev__frame prev__frame--${settings.fit}`} style={{ aspectRatio: `${across} / ${down}`, width: `min(100%, ${Math.round((360 * across) / down)}px)` }}
         onClick={player.toggle}>
         <video ref={player.videoRef} playsInline preload="auto" style={{ objectFit: settings.fit === 'blur' ? 'contain' : 'cover' }} />
+        <BrollOverlay onTick={player.onTick} playing={player.playing} broken={broken} onBroken={onBroken} />
         <TitleOverlay onTick={player.onTick} />
         {settings.captions && <CaptionOverlay onTick={player.onTick} />}
       </div>
@@ -66,6 +78,9 @@ export function EditPreview({ player }: { player: CutPlayerApi }) {
             ? 'Remove pauses is on, so the render will be shorter than this preview.'
             : `The render stops at the ${settings.maxLength} s length cap, so it will be shorter than a longer preview.`}
         </p>
+      )}
+      {notShown.length > 0 && (
+        <p className="shot__warn" role="status">B-roll left out of the preview, as it can't be shown here: {notShown.join(', ')}</p>
       )}
       {skipped.length > 0 && (
         <p className="shot__warn" role="status">Skipped, as it can't be played here: {skipped.join(', ')}</p>

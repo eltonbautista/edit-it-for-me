@@ -1,6 +1,7 @@
 import { clipName } from '../core/clipName'
-import { TITLE_CHARS } from '../core/layers'
+import { isPicture, TITLE_CHARS } from '../core/layers'
 import { DEFAULT_SETTINGS } from '../core/types'
+import { VIDEO_EXTENSIONS } from './ProjectStore'
 import type { Layer, ReelSettings, RenderStatus, StyleBreakdown, StyleProfile, Summary, Transcript, Word } from '../core/types'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -166,6 +167,13 @@ const isTime = (v: unknown): v is number => typeof v === 'number' && Math.abs(v)
 /** A plain name that stays in the project folder. Half a surrogate pair is no name a file can have. */
 const inFolder = (v: unknown) => hasText(v, 500) && !/\0|\p{Surrogate}/u.test(v as string) && clipName(v as string) !== null
 
+/** Whether a layer can show this file as B-roll: a video or a picture in the folder, never the render itself. */
+function isBroll(v: unknown): boolean {
+  if (!inFolder(v)) return false
+  const name = (v as string).toLowerCase()
+  return (isPicture(name) || VIDEO_EXTENSIONS.some((end) => name.endsWith(end))) && clipName(name) !== 'reel.mp4'
+}
+
 /** What is wrong with a layer, or null. _problem in assets/script/layers.py refuses the same ones. */
 function layerProblem(layer: unknown): string | null {
   if (!isRecord(layer)) return 'it is not an object'
@@ -176,6 +184,12 @@ function layerProblem(layer: unknown): string | null {
     return '"start" and "end" must be seconds in the clip, the end after the start'
   }
   if (!hasText(kind, 40)) return '"kind" must say what it is'
+  if (kind === 'media') {
+    const { media, from, placement } = layer
+    if (!isBroll(media)) return '"media" must name a video or a .png, .jpg or .webp picture in the project folder'
+    if (!isTime(from) || from < 0) return '"from" must be seconds into the B-roll, 0 or more'
+    return placement === 'full' || placement === 'corner' ? null : '"placement" must be one of full, corner'
+  }
   if (kind !== 'title') return null
   const { text, subtitle, style } = layer
   if (!hasText(text, TITLE_CHARS) || (text as string).trim() === '') return `"text" must be 1 to ${TITLE_CHARS} characters`

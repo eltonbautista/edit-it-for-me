@@ -1,12 +1,12 @@
 /**
- * Where titles land in the edit, for the preview and the script. A copy of place, in_turn and wrap in
- * assets/script/layers.py: change them together.
+ * Where titles and B-roll land in the edit, for the preview and the script. A copy of place, in_turn, wrap and the
+ * corner picture's place in assets/script/layers.py and render.py: change them together.
  */
 import { wrap } from './captions'
 import { clipName, nameOf } from './clipName'
 import { cutSeconds, locate, printable } from './playback'
 import type { ScriptWord } from './script'
-import type { Cut, Layer, LayerBase, TitleLayer } from './types'
+import type { Cut, Layer, LayerBase, MediaLayer, ReelSettings, TitleLayer } from './types'
 
 /** Characters in a title, and in its second line: MAX_TEXT in layers.py. */
 export const TITLE_CHARS = 100
@@ -18,6 +18,14 @@ const LINE_CHARS = { headline: [20, 32], 'lower-third': [26, 36] } as const
 const SAME_MOMENT_SECONDS = 10
 
 export const isTitle = (layer: Layer): layer is TitleLayer => layer.kind === 'title'
+export const isMedia = (layer: Layer): layer is MediaLayer => layer.kind === 'media'
+
+/** PICTURE_SUFFIXES in media.py: the still pictures that can be B-roll. */
+export const PICTURE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.webp']
+export const isPicture = (name: string) => PICTURE_EXTENSIONS.some((end) => name.toLowerCase().endsWith(end))
+
+/** The B-roll files the layers show. */
+export const mediaNames = (layers: Layer[]) => layers.filter(isMedia).map((layer) => nameOf(layer.media))
 
 /** A stretch of a clip in the edit, in frames at the reel's frame rate. */
 export interface PlacedShot {
@@ -86,9 +94,9 @@ export function place<L extends LayerBase>(layers: L[], shots: PlacedShot[], fps
   })
 }
 
-/** The one of a style shown at a frame: the latest to start, the last in the file among those that start together. */
-function topAt(placed: Placed<TitleLayer>[], frame: number): Placed<TitleLayer> | undefined {
-  let top: Placed<TitleLayer> | undefined
+/** The one of those sharing a place shown at a frame: the latest to start, the last in the file among equals. */
+function topAt<L>(placed: Placed<L>[], frame: number): Placed<L> | undefined {
+  let top: Placed<L> | undefined
   for (const each of placed) {
     if (each.start <= frame && frame < each.start + each.frames && (!top || each.start >= top.start)) top = each
   }
@@ -112,6 +120,68 @@ export function inTurn(placed: Placed<TitleLayer>[]): [number, number, Placed<Ti
 /** The titles on screen at a frame: at most one of each style. */
 export function onScreen(placed: Placed<TitleLayer>[], frame: number): Placed<TitleLayer>[] {
   return (['headline', 'lower-third'] as const).flatMap((style) => topAt(placed.filter((p) => p.layer.style === style), frame) ?? [])
+}
+
+/** The B-roll on screen at a frame, lowest first: at most one full and one in the corner. */
+export function brollAt(placed: Placed<MediaLayer>[], frame: number): Placed<MediaLayer>[] {
+  return (['full', 'corner'] as const).flatMap((placement) => topAt(placed.filter((p) => p.layer.placement === placement), frame) ?? [])
+}
+
+/** Python's round(): halves go to the even number. */
+const roundEven = (x: number) => {
+  const up = Math.round(x)
+  return up - x === 0.5 && up % 2 !== 0 ? up - 1 : up
+}
+
+export interface Size {
+  width: number
+  height: number
+}
+
+/** The render's size in pixels, as output_format in render.py. */
+export function frameSize(aspect: ReelSettings['aspect'], resolution: number): Size {
+  const [across, down] = aspect.split(':').map(Number)
+  const scale = resolution / Math.min(across, down)
+  return { width: roundEven((across * scale) / 2) * 2, height: roundEven((down * scale) / 2) * 2 }
+}
+
+/**
+ * The strips of the frame, as [top, bottom], where text is drawn low enough for a corner picture to meet it: the
+ * captions, and the lower third when the reel has one. As captions.band and layers._title_top measure them.
+ */
+export function keepOff(frame: Size, captionsAt: ReelSettings['captionPosition'] | null, lowerThird: boolean): [number, number][] {
+  const short = Math.min(frame.width, frame.height)
+  const [topEdge, bottomEdge] = frame.height > frame.width ? [0.12, 0.2] : [0.08, 0.08]
+  const captionHeight = roundEven(Math.max(24, short * 0.062) * 1.6) * 2
+  const captionY = (position: ReelSettings['captionPosition']) =>
+    roundEven({ top: frame.height * topEdge, middle: (frame.height - captionHeight) / 2, bottom: frame.height * (1 - bottomEdge) - captionHeight }[position] / 2) * 2
+  const strips: [number, number][] = []
+  if (captionsAt) strips.push([captionY(captionsAt), captionY(captionsAt) + captionHeight])
+  if (lowerThird) {
+    // two lines of each size and the box's padding: _height in layers.py
+    const height = [0.052, 0.036].reduce((sum, size) => sum + 2 * roundEven(roundEven(short * size) * 1.25), 0) + 2 * roundEven(short * 0.015)
+    const above = captionsAt === 'bottom' ? captionY('bottom') - roundEven(short * 0.01) : frame.height * (1 - bottomEdge)
+    const y = Math.floor(Math.trunc(above - height) / 2) * 2
+    strips.push([y, y + height])
+  }
+  return strips
+}
+
+/**
+ * Where a corner picture of this shape goes: at most 30% of the frame each way, at the bottom right, or as far up from
+ * there as it takes to clear the strips in `avoid`. corner_box in render.py.
+ */
+export function cornerBox(frame: Size, width: number, height: number, avoid: [number, number][]) {
+  const scale = Math.min((frame.width * 0.3) / width, (frame.height * 0.3) / height)
+  const [w, h] = [width, height].map((side) => Math.max(2, roundHalfUp((side * scale) / 2) * 2))
+  const margin = roundHalfUp(frame.width * 0.04)
+  const gap = roundHalfUp(Math.min(frame.width, frame.height) * 0.01)
+  let bottom = frame.height - margin
+  for (const [top, end] of [...avoid].sort((a, b) => b[0] - a[0])) {
+    if (bottom > top && bottom - h < end) bottom = top - gap
+  }
+  const even = (x: number) => Math.floor(x / 2) * 2
+  return { x: even(frame.width - margin - w), y: even(Math.max(margin, bottom - h)), width: w, height: h }
 }
 
 /** At most two lines of about `chars`, longer when the text needs it, rather than one very long one. */
@@ -157,14 +227,14 @@ export function momentOf(chosen: ScriptWord[]): Moment | null {
 }
 
 /**
- * The titles to show a chip for before each word of the script, by the word's place: at the first word of each
- * stretch of the script that the title is on.
+ * The layers to show a chip for before each word of the script, by the word's place: at the first word of each
+ * stretch of the script that the layer is on.
  */
-export function chipsFor(titles: TitleLayer[], words: ScriptWord[]): Map<number, TitleLayer[]> {
-  const chips = new Map<number, TitleLayer[]>()
-  if (titles.length === 0) return chips
+export function chipsFor<L extends LayerBase>(layers: L[], words: ScriptWord[]): Map<number, L[]> {
+  const chips = new Map<number, L[]>()
+  if (layers.length === 0) return chips
   const names = words.map((w) => nameOf(w.file))
-  for (const layer of titles) {
+  for (const layer of layers) {
     const name = nameOf(layer.file)
     /** The last word it was on, by its place. */
     let last = -2

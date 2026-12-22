@@ -11,7 +11,7 @@ It reads everything from the folder, so there is nothing to type:
   reel.settings.json   the options set in the app (fit, music, captions, beat sync, reframe, ...)
   cuts.txt             which parts of which clips (made for you from the footage if it is missing)
   narration.txt        optional voiceover, one line per cut, spoken with macOS `say`
-  layers.json          titles and lower thirds, each on a moment of a clip (layers.py; added in the app)
+  layers.json          titles, lower thirds and B-roll, each on a moment of a clip (layers.py; added in the app)
 
 Steps: make a first cut if there is none (every clip whole, or suggested highlights) -> snap cuts to the music's
 beat -> take out pauses -> transcribe the clips and tell the speakers apart (transcribe.py and speakers.py, once
@@ -206,10 +206,12 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
     output = folder / OUTPUT
     reference = s["reference"] if s["reference"] and not style.is_link(s["reference"]) else None
     not_footage = [os.path.normpath(name) for name in (reference, s["music"], s["voiceover"]) if name]
+    overlays = layers.load(folder)   # now, so that a bad file stops the render before the slow work
+    not_footage += layers.media_names(overlays)   # B-roll is laid over the reel, never cut into it
     clips = [] if cuts_file.exists() else suggest.footage(folder, not_footage)
     _check_names(folder, s, clips)
-    overlays = layers.load(folder)   # now, so that a bad file stops the render before the slow work
-    if any(layer["kind"] != "title" for layer in overlays):
+    layers.check_media(folder, overlays)
+    if any(layer["kind"] not in ("title", "media") for layer in overlays):
         say(f"Note: {layers.FILE} has layers of a kind this version does not draw; they are left out")
 
     # 0. the reference: a video whose edit yours should resemble
@@ -354,11 +356,13 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
                 track = captions.caption_track(cues, words, s["captionStyle"], s["captionPosition"], s["captionColor"],
                                                fmt, cache)
             named = [replace(shot, src=Path(transcribe.clip_name(folder, shot.src))) for shot in shots]
-            titles = layers.title_tracks(layers.place(overlays, named, fmt.fps), fmt, s["captionColor"], cache,
-                                         s["captionPosition"] if s["captions"] else None)
+            placed = layers.place(overlays, named, fmt.fps)
+            captions_at = s["captionPosition"] if s["captions"] else None
+            titles = layers.title_tracks(placed, fmt, s["captionColor"], cache, captions_at)
+            inserts = layers.inserts(placed, fmt, folder, captions_at)
             tracks = titles + ([track] if track else [])
             say(f"Rendering {len(segments)} cuts...")
-            video = render.render_picture(shots, fmt, s["fit"], cache, crops, say, tracks)
+            video = render.render_picture(shots, fmt, s["fit"], cache, crops, say, tracks, inserts)
             sources = list(dict.fromkeys(shot.src for shot in shots))
             sounds, uncleaned = _sounds(folder, sources, cache, s["studioSound"], say)
             sound = work / "sound.wav"
@@ -429,6 +433,10 @@ def snapshot(folder: Path) -> Dict[str, Optional[int]]:
     except SystemExit:
         loaded = {}   # a settings file being edited right now may be half-written: the next look will see it whole
     names += [loaded[key] for key in ("music", "voiceover") if loaded.get(key)]
+    try:
+        names += _imports()["layers"].media_names(_imports()["layers"].load(folder))
+    except (SystemExit, OSError):
+        pass   # being written right now, or not valid: the render says so
     ref = loaded.get("reference")
     if ref and not _imports()["style"].is_link(ref):
         names.append(ref)
@@ -475,7 +483,7 @@ def watch(folder: Path, render: Callable[[], Any], interval: float = 1.0, settle
         now = snapshot(folder)
         seen.update(made)
         if now == seen:   # nothing changed while it rendered: wait for something to
-            say("Waiting for changes to cuts.txt, the settings, narration.txt, the titles, the music, the transcripts or the clips "
+            say("Waiting for changes to cuts.txt, the settings, narration.txt, the titles and B-roll, the music, the transcripts or the clips "
                 "(Ctrl+C to stop)")
             while now == seen:
                 sleep(interval)

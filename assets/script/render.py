@@ -14,13 +14,14 @@ import threading
 from bisect import bisect_right
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
 
-from PIL import Image
+from PIL import Image, ImageFilter, ImageOps
 
+import media
 import reel_maker
 
 CACHE = ".reel-cache"   # in the project folder; safe to delete
@@ -29,6 +30,10 @@ HDR_FILTERS = ["zscale=t=linear:npl=100", "format=gbrpf32le", "zscale=p=bt709", 
                "zscale=t=bt709:m=bt709:r=tv", "format=yuv420p"]   # as in reel_maker.build_filters
 # the reel is bt709: a picture that says it uses one of these other colour matrices has its samples converted
 OTHER_MATRICES = {"smpte170m", "bt470bg", "smpte240m", "fcc", "bt2020nc", "bt2020c"}
+TO_BT709 = "scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int"
+CORNER = 0.3          # a corner picture is at most this share of the frame's width, and of its height
+CORNER_MARGIN = 0.04  # from the right and the bottom: a share of the width
+CORNER_GAP = 0.01     # between it and the text it keeps above: a share of the short side
 
 
 @dataclass(frozen=True)
@@ -53,6 +58,26 @@ class Track:
     items: Tuple[Tuple[int, int, Path], ...]   # (first reel frame, frames, png); in order, none overlapping
 
 
+@dataclass(frozen=True)
+class Insert:
+    """B-roll laid over the picture for `frames` reel frames from `start`: a video, or a still picture."""
+    start: int
+    frames: int
+    src: Path
+    src_start: int    # the frame of the B-roll, at the reel's frame rate, that is shown at `start`
+    placement: str    # "full" or "corner"
+    avoid: Tuple[Tuple[int, int], ...] = ()   # (top, bottom) of the strips of the frame a corner picture keeps off
+
+
+def display_size(stream: dict) -> Tuple[int, int]:
+    """Width and height as the clip is shown: phone clips stored sideways carry a rotation flag."""
+    width, height = int(stream["width"]), int(stream["height"])
+    for side_data in stream.get("side_data_list", []):
+        if "rotation" in side_data and abs(int(side_data["rotation"])) % 180 == 90:
+            return height, width
+    return width, height
+
+
 def output_format(aspect: str, resolution: int, fps: int) -> Format:
     """`aspect` like "9:16"; `resolution` is the length of the short side."""
     across, down = (int(part) for part in aspect.split(":"))
@@ -63,6 +88,23 @@ def output_format(aspect: str, resolution: int, fps: int) -> Format:
 def round_half_up(x: float) -> int:
     """Halves go up, including ones that floating point puts a hair under the half."""
     return math.floor(x + 0.5 + 1e-6)
+
+
+def corner_box(fmt: Format, width: float, height: float,
+               avoid: Sequence[Tuple[int, int]] = ()) -> Tuple[int, int, int, int]:
+    """
+    (x, y, width, height) of a corner picture of this shape: at the bottom right, or as far up from there as it takes
+    to clear the strips in `avoid`, where captions and lower thirds are drawn. src/core/layers.ts does the same.
+    """
+    scale = min(fmt.width * CORNER / width, fmt.height * CORNER / height)
+    w, h = (max(2, round_half_up(side * scale / 2) * 2) for side in (width, height))
+    margin = round_half_up(fmt.width * CORNER_MARGIN)
+    gap = round_half_up(min(fmt.width, fmt.height) * CORNER_GAP)
+    bottom = fmt.height - margin
+    for top, end in sorted(avoid, reverse=True):   # the lowest first
+        if bottom > top and bottom - h < end:
+            bottom = top - gap
+    return (fmt.width - margin - w) // 2 * 2, max(margin, bottom - h) // 2 * 2, w, h
 
 
 def follows(before: Shot, after: Shot) -> bool:
@@ -165,25 +207,99 @@ def seek_frame(keys: Optional[Sequence[float]], frame: int, fps: int) -> int:
     return int(keys[before - 2] * fps) if before >= 2 else 0
 
 
+def _fitted(fmt: Format, fit: str) -> str:
+    """The filters that make a picture of any shape the reel's size."""
+    w, h = fmt.width, fmt.height
+    if fit == "blur":
+        return (f"split[a][b];"
+                f"[a]scale={w // 4}:{h // 4}:force_original_aspect_ratio=increase,"
+                f"crop={w // 4}:{h // 4},boxblur=10:2,scale={w}:{h}[bg];"
+                f"[b]scale={w}:{h}:force_original_aspect_ratio=decrease[fg];"
+                f"[bg][fg]overlay=(W-w)/2:(H-h)/2")
+    return f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}"
+
+
 def _filters(shot: Shot, fmt: Format, fit: str, crop: str, tonemap: bool, convert: bool, skip: int) -> str:
     chain = [f"fps={fmt.fps}:start_time=0", "tpad=stop_mode=clone:stop=-1",   # hold the last frame for as long as the shot needs
              f"trim=start_frame={skip}:end_frame={skip + shot.frames}", "setpts=PTS-STARTPTS"]
     if tonemap:
         chain += HDR_FILTERS   # comes out as bt709
     elif convert:
-        chain.append("scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int")
+        chain.append(TO_BT709)
     if crop:
         chain.append(f"crop={crop}")
-    w, h = fmt.width, fmt.height
-    fill = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}"
-    end = "setsar=1,format=yuv420p"
-    if fit == "blur":
-        return (f"{','.join(chain)},split[a][b];"
-                f"[a]scale={w // 4}:{h // 4}:force_original_aspect_ratio=increase,"
-                f"crop={w // 4}:{h // 4},boxblur=10:2,scale={w}:{h}[bg];"
-                f"[b]scale={w}:{h}:force_original_aspect_ratio=decrease[fg];"
-                f"[bg][fg]overlay=(W-w)/2:(H-h)/2,{end}")
-    return ",".join(chain + [fill, end])
+    return f"{','.join(chain)},{_fitted(fmt, fit)},setsar=1,format=yuv420p"
+
+
+@dataclass(frozen=True)
+class _Source:
+    """What has to be known about a B-roll video to lay it over the picture."""
+    width: int          # as shown: turned the way the phone was held, with square pixels
+    height: int
+    last: float         # when its last frame starts
+    hdr: bool
+    convert: bool       # its colours have to be turned into bt709 ones
+
+
+def _source(src: Path) -> _Source:
+    stream = _probe(src, "stream=width,height,sample_aspect_ratio,color_space,color_transfer,pix_fmt:"
+                         "stream_side_data=rotation")["streams"][0]
+    across, down = (int(part) for part in (stream.get("sample_aspect_ratio", "0:1").split(":")))
+    square = {**stream, "width": round_half_up(stream["width"] * across / down) if across else stream["width"]}
+    width, height = display_size(square)
+    # RGB and palette pictures say "gbr" or nothing, and would be turned into bt601 numbers without being told
+    yuv = stream.get("pix_fmt", "").startswith(("yuv", "nv", "p0", "gray"))
+    return _Source(width, height, _last_frame_time(src), stream.get("color_transfer") in reel_maker.HDR_TRANSFERS,
+                   not yuv or stream.get("color_space") in OTHER_MATRICES)
+
+
+def _video_insert(n: int, insert: Insert, source: _Source, fmt: Format, fit: str,
+                  tonemap: bool) -> Tuple[List[str], str, Tuple[int, int]]:
+    """
+    (ffmpeg input, filters that end in [i<n>], where to lay it) for a B-roll video as input number `n`. The seek may
+    land early (-noaccurate_seek keeps the frames before it, timed as negative), so the fps filter knows which frame
+    is showing at the seek point even when that frame started long before.
+    """
+    # past the end the last frame is held: there is no need to seek or count beyond a little past it
+    end = round_half_up(source.last * fmt.fps)
+    first = min(insert.src_start, end + fmt.fps)
+    seek_at = min(seek_frame(keyframes(insert.src), first, fmt.fps), int(source.last * fmt.fps))
+    seek = seek_at / fmt.fps
+    options, retime = from_zero(insert.src, seek)
+    chain = [f"{retime}fps={fmt.fps}:start_time=0", "tpad=stop_mode=clone:stop=-1",
+             f"trim=start_frame={first - seek_at}:end_frame={first - seek_at + insert.frames}", "setpts=PTS-STARTPTS"]
+    if tonemap and source.hdr:
+        chain += HDR_FILTERS
+    elif source.convert:
+        chain.append(TO_BT709)
+    chain.append("scale=trunc(iw*sar/2)*2:ih")   # square pixels, as it is shown
+    if insert.placement == "corner":
+        x, y, width, height = corner_box(fmt, source.width, source.height, insert.avoid)
+        chain.append(f"scale={width}:{height}")
+    else:
+        x, y = 0, 0
+        chain.append(_fitted(fmt, fit))
+    chain += ["setsar=1,format=yuv420p,setparams=colorspace=bt709", f"setpts=PTS+{insert.start}[i{n}]"]
+    inputs = [*options, "-noaccurate_seek", "-ss", f"{seek:.6f}", "-format_whitelist", media.FORMATS,
+              "-i", str(insert.src)]
+    return inputs, f"[{n}:v:0]" + ",".join(chain), (x, y)
+
+
+def _still(insert: Insert, fmt: Format, fit: str) -> Tuple[Image.Image, Tuple[int, int]]:
+    """A B-roll picture at the size it shows, and where to lay it."""
+    found = media.picture(insert.src)
+    if insert.placement == "corner":
+        x, y, width, height = corner_box(fmt, *found.size, insert.avoid)
+        return found.resize((width, height), Image.LANCZOS), (x, y)
+    size = (fmt.width, fmt.height)
+    if fit != "blur":
+        return ImageOps.fit(found, size, Image.LANCZOS), (0, 0)
+    behind = ImageOps.fit(found, (fmt.width // 4, fmt.height // 4))
+    canvas = behind.filter(ImageFilter.BoxBlur(10)).filter(ImageFilter.BoxBlur(10)).resize(size)
+    scale = min(fmt.width / found.width, fmt.height / found.height)
+    front = found.resize((max(1, round(found.width * scale)), max(1, round(found.height * scale))), Image.LANCZOS)
+    canvas.alpha_composite(front, ((fmt.width - front.width) // 2, (fmt.height - front.height) // 2))
+    return canvas, (0, 0)
 
 
 def _quoted(path: Path) -> str:
@@ -271,8 +387,11 @@ class _Encoders:
                 process.kill()
 
 
-def _encode(shot: Shot, fps: int, seek_at: int, last: float, filters: str, tracks: Sequence[Track], output: Path,
+def _encode(shot: Shot, fmt: Format, fit: str, seek_at: int, last: float, filters: str,
+            under: Sequence[Tuple[Insert, Optional[_Source]]], tracks: Sequence[Track], tonemap: bool, output: Path,
             encoders: _Encoders) -> None:
+    """`under` are the shot's B-roll, each with what is known of it (None: a still picture), lowest first."""
+    fps = fmt.fps
     # a shot that starts after the picture ends seeks to just before the last frame, which is then held
     seek = max(0.0, min(seek_at / fps, last - 0.001))
     inputs: List[str] = []
@@ -282,7 +401,22 @@ def _encode(shot: Shot, fps: int, seek_at: int, last: float, filters: str, track
     graph = f"[0:v:0]{retime}{filters},setparams=colorspace=bt709[v0]"
     temporary: List[Path] = []
     try:
-        for n, track in enumerate(tracks, 1):
+        for n, (insert, source) in enumerate(under, 1):
+            if source:
+                options_in, chain, (x, y) = _video_insert(n, insert, source, fmt, fit, tonemap)
+            else:
+                still = output.with_name(f"{output.stem}.{n}.png")
+                temporary.append(still)
+                image, (x, y) = _still(insert, fmt, fit)
+                with replacing(still) as part:
+                    image.save(part, compress_level=1)
+                options_in = ["-f", "image2", "-pattern_type", "none", "-loop", "1", "-framerate", str(fps),
+                              "-i", str(still)]
+                chain = (f"[{n}:v]trim=end_frame={insert.frames},scale=out_color_matrix=bt709:out_range=tv,"
+                         f"format=yuva420p,setpts=PTS+{insert.start}[i{n}]")
+            inputs += options_in
+            graph += f";{chain};[v{n - 1}][i{n}]overlay={x}:{y}:eof_action=pass,format=yuv420p[v{n}]"
+        for n, track in enumerate(tracks, len(under) + 1):
             listing, blank = (output.with_name(f"{output.stem}.{n}.{kind}") for kind in ("txt", "png"))
             temporary += [listing, blank]
             with Image.open(track.items[0][2]) as first, replacing(blank) as part:
@@ -294,7 +428,7 @@ def _encode(shot: Shot, fps: int, seek_at: int, last: float, filters: str, track
         with replacing(output) as part:
             progress = encoders.run(["ffmpeg", "-y", "-v", "error", "-progress", "pipe:1",
                                      *options, "-ss", f"{seek:.6f}", "-i", str(shot.src), *inputs,
-                                     "-filter_complex", graph, "-map", f"[v{len(tracks)}]", "-an",
+                                     "-filter_complex", graph, "-map", f"[v{len(under) + len(tracks)}]", "-an",
                                      "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
                                      "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
                                      "-video_track_timescale", "30000", str(part)])
@@ -308,11 +442,12 @@ def _encode(shot: Shot, fps: int, seek_at: int, last: float, filters: str, track
 
 def render_picture(shots: Sequence[Shot], fmt: Format, fit: str, cache: Path,
                    crops: Mapping[Shot, str] = {}, say: Callable[[str], None] = print,
-                   tracks: Sequence[Track] = ()) -> Path:
+                   tracks: Sequence[Track] = (), inserts: Sequence[Insert] = ()) -> Path:
     """
     The shots, in order, as one silent mp4 inside `cache`. `fit` is "crop" or "blur"; `crops` gives an ffmpeg crop
-    to apply to a shot before it is fitted; `tracks` are drawn over the reel. Each shot gets only its own part of a
-    track, so it is not encoded again when it moves. Shots in the cache that this render does not use are deleted.
+    to apply to a shot before it is fitted; `inserts` are B-roll laid over it, full ones under corner ones, and
+    `tracks` are drawn over those. Each shot gets only its own part of a track or an insert, so it is not encoded
+    again when they change elsewhere. Shots in the cache that this render does not use are deleted.
     """
     cache.mkdir(parents=True, exist_ok=True)
     can_tonemap = reel_maker.has_filter("zscale")
@@ -324,6 +459,7 @@ def render_picture(shots: Sequence[Shot], fmt: Format, fit: str, cache: Path,
         say("warning: HDR clips found but this ffmpeg has no zscale filter; "
             "colours may look washed out. Install a full ffmpeg build to fix.")
 
+    inserts = sorted(inserts, key=lambda insert: insert.placement != "full")   # sorted keeps the order within each
     files: List[Path] = []
     missing = {}
     at = 0   # where the shot starts in the reel, in frames
@@ -331,22 +467,35 @@ def render_picture(shots: Sequence[Shot], fmt: Format, fit: str, cache: Path,
         crop = crops.get(shot, "")
         tonemap = can_tonemap and shot.src in hdr
         over = [part for part in (_slice(track, at, shot.frames) for track in tracks) if part.items]
+        under = []   # the shot's part of each insert, timed from the start of the shot
+        for insert in inserts:
+            begin, end = max(insert.start - at, 0), min(insert.start + insert.frames - at, shot.frames)
+            if begin < end:
+                moving = insert.src.suffix.lower() not in media.PICTURE_SUFFIXES
+                under.append(replace(insert, start=begin, frames=end - begin,
+                                     src_start=insert.src_start + at + begin - insert.start if moving else 0))
         at += shot.frames
         drawn = [(t.x, t.y, [(start, length, png.name) for start, length, png in t.items]) for t in over]
-        name = cache_name("shot", shot.src, VERSION, shot.start, shot.frames, fmt, fit, crop, tonemap, drawn)
+        # the B-roll file's size and time, so that another one put under its name is noticed
+        laid = [(i, i.src.stat().st_size, i.src.stat().st_mtime_ns) for i in under]
+        name = cache_name("shot", shot.src, VERSION, shot.start, shot.frames, fmt, fit, crop, tonemap, drawn,
+                          *([laid] if laid else []))
         path = cache / f"{name}.mp4"
         files.append(path)
         if not path.exists():
             seek_at = seek_frame(keyframes(shot.src), shot.start, fmt.fps)
             filters = _filters(shot, fmt, fit, crop, tonemap, shot.src in other, shot.start - seek_at)
-            missing[path] = (shot, seek_at, filters, over)
+            missing[path] = (shot, seek_at, filters, under, over)
 
+    videos = {i.src for job in missing.values() for i in job[3] if i.src.suffix.lower() not in media.PICTURE_SUFFIXES}
+    sources_of = {src: _source(src) for src in videos}
     ends = {src: _last_frame_time(src) for src in {job[0].src for job in missing.values()}}
     encoders = _Encoders()
     with ThreadPoolExecutor(max_workers=max(1, (os.cpu_count() or 2) // 2)) as pool:
         try:
-            running = {pool.submit(_encode, shot, fmt.fps, seek_at, ends[shot.src], filters, over, path, encoders): shot
-                       for path, (shot, seek_at, filters, over) in missing.items()}
+            running = {pool.submit(_encode, shot, fmt, fit, seek_at, ends[shot.src], filters,
+                                   [(i, sources_of.get(i.src)) for i in under], over, can_tonemap, path, encoders): shot
+                       for path, (shot, seek_at, filters, under, over) in missing.items()}
             for done, future in enumerate(as_completed(running), 1):
                 future.result()
                 say(f"[{done}/{len(running)}] encoded {running[future].src.name}")

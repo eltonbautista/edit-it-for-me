@@ -12,11 +12,14 @@ export interface Gap {
   side?: 'before' | 'after'
 }
 
-/** A title, marked before the paragraph's word number `at`. */
+/** A title or B-roll, marked before the paragraph's word number `at`. */
 export interface Chip {
   at: number
   id: string
   label: string
+  what: string
+  /** The B-roll file it shows is not in the folder. */
+  missing: boolean
 }
 
 export interface ParagraphProps {
@@ -58,12 +61,14 @@ function Paragraph({ id, speaker, words, gaps, chips, selFrom, selTo, caret, blo
         )
       })
 
-  // Like a restore button, a chip says which title it is, and the script handles the click.
+  // Like a restore button, a chip says which layer it is, and the script handles the click.
   const chipButtons = (at: number) =>
     chips
       .filter((chip) => chip.at === at)
-      .map(({ id: layer, label }) => (
-        <button key={layer} type="button" className="chip" data-layer={layer} aria-label={`Title ${label}. Edit or remove`} title="Edit or remove this title">
+      .map(({ id: layer, label, what, missing }) => (
+        <button key={layer} type="button" className={`chip${what === 'Title' ? '' : ' chip--media'}${missing ? ' chip--missing' : ''}`}
+          data-layer={layer} aria-label={`${what} ${label}${missing ? ', file missing' : ''}. Edit or remove`}
+          title={missing ? 'The file is not in the folder' : 'Edit or remove'}>
           {label}
         </button>
       ))
@@ -110,7 +115,7 @@ function same(a: ParagraphProps, b: ParagraphProps): boolean {
   return (
     a.speaker === b.speaker && a.editAt === b.editAt && a.draft === b.draft && a.naming === b.naming && a.selFrom === b.selFrom && a.selTo === b.selTo && a.caret === b.caret && a.blocked === b.blocked &&
     a.words.length === b.words.length && a.words.every((w, i) => w.word === b.words[i].word) &&
-    a.chips.length === b.chips.length && a.chips.every((c, i) => c.at === b.chips[i].at && c.id === b.chips[i].id && c.label === b.chips[i].label) &&
+    a.chips.length === b.chips.length && a.chips.every((c, i) => c.at === b.chips[i].at && c.id === b.chips[i].id && c.label === b.chips[i].label && c.missing === b.chips[i].missing) &&
     a.gaps.length === b.gaps.length && a.gaps.every((g, i) => g.at === b.gaps[i].at && g.cutId === b.gaps[i].cutId && g.side === b.gaps[i].side && g.count === b.gaps[i].count)
   )
 }

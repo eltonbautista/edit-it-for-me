@@ -105,3 +105,21 @@ describe('Shell: a title that is being written', () => {
     expect(dispatch).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'setLayers' }))
   })
 })
+
+describe('Shell: B-roll that is being chosen', () => {
+  it('is still there after a look at the storyboard', async () => {
+    const words = ['one', 'two'].map((text, i) => ({ start: i, end: i + 0.8, text, speaker: null }))
+    const state = { ...loadedState('a.mp4 0 5\n', { clips: ['a.mp4'] }), media: ['b.mp4'], transcripts: { 'a.mp4': { ...transcript, words } } }
+    const user = userEvent.setup()
+    renderWithProject(<Shell />, state)
+    await user.pointer([{ keys: '[MouseLeft>]', target: screen.getByText('one') }, { target: screen.getByText('two') }, { keys: '[/MouseLeft]' }])
+    await user.click(screen.getByRole('button', { name: 'Add B-roll' }))
+    await user.selectOptions(screen.getByRole('listbox', { name: 'File' }), 'b.mp4')
+    await user.click(tab('Storyboard'))
+    const event = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(event)
+    expect(event.defaultPrevented).toBe(true)
+    await user.click(tab('Script'))
+    expect(screen.getByRole('listbox', { name: 'File' })).toHaveValue('b.mp4')
+  })
+})

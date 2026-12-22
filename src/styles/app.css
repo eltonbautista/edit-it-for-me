@@ -124,14 +124,18 @@ input[aria-invalid='true'] { border-color: var(--warn-ink); outline: 2px solid v
 .para__gap { border: 1px dashed var(--t3); border-radius: 6px; background: var(--bg); padding: 0 6px; font: 600 12px/1.6 var(--font-ui); color: var(--t2); vertical-align: 1px; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
-/* titles: a chip before the word each starts at, and the box one is written in */
+/* titles and B-roll: a chip before the word each starts at, and the box one is written in */
 .chip { max-width: 18ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: -3px; margin-right: 4px; border: 1px solid var(--ac); border-radius: 6px; background: var(--acs); padding: 0 6px; font: 600 12px/1.6 var(--font-ui); color: var(--tx); }
 .chip::before { content: 'T  '; font-weight: 800; }
+.chip--media::before { content: '▣  '; }
+.chip--missing { border-style: dashed; text-decoration: line-through; }
 .layer-edit { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; border: 1px solid var(--ink); border-radius: 14px; background: var(--pn); padding: 10px 14px; font: 13px var(--font-ui); }
 .layer-edit__on { flex-basis: 100%; margin: 0; color: var(--t2); }
 .layer-edit__on strong { color: var(--tx); }
 .layer-edit label { display: flex; flex-direction: column; gap: 2px; font-weight: 600; color: var(--t2); flex: 1; min-width: 12ch; }
 .layer-edit input, .layer-edit select { border: 1px solid var(--ln); border-radius: 8px; padding: 6px 10px; font: 14px var(--font-ui); color: var(--tx); background: var(--pn); }
+.layer-edit__files { flex-basis: 100%; }
+.layer-edit__none { flex-basis: 100%; margin: 0; color: var(--t2); }
 .layer-edit__actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .script__unmarked { list-style: none; margin: 0; padding: 8px 12px; border: 1px dashed var(--t3); border-radius: 9px; font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
 .script__unmarked li { display: flex; gap: 8px; align-items: center; }
@@ -184,6 +188,12 @@ input[aria-invalid='true'] { border-color: var(--warn-ink); outline: 2px solid v
 .prev__transport input { flex: 1; min-width: 0; accent-color: var(--ac); }
 .prev__note { margin: 0; font: 12px/1.4 var(--font-ui); color: var(--t2); }
 
+/* B-roll over the edit preview, placed as render.py places it; titles and captions lie over it */
+.broll { position: absolute; display: block; pointer-events: none; }
+.broll--full { inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1; }
+.prev__frame--blur .broll--full { object-fit: contain; background: #111; }
+.broll--corner { z-index: 2; }
+.caption, .title { z-index: 3; }
 /* captions over the edit preview, to the measures of captions.py: sizes follow the frame's short side */
 .caption { position: absolute; left: 5%; right: 5%; padding: 0 0.32em; display: flex; justify-content: center; pointer-events: none;
   font: bold calc(6.2cqmin * var(--shrink, 1)) / 1.25 Arial, Helvetica, sans-serif; color: #fff; text-align: center; white-space: nowrap;

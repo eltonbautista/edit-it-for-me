@@ -34,6 +34,7 @@ The app can't run programs. That is on purpose, so it stays safe and simple. Ins
 
 - **Storyboard shot list** of every cut: edit In/Out times, drag to reorder, split, duplicate, delete, add a cut from the preview's playhead. Warnings for missing clips, cuts past a clip's end, and a running length against an optional cap (30, 60, 90 s).
 - **Titles and lower thirds** tied to the words they sit on. See [Titles](#titles).
+- **B-roll and pictures** over chosen words, while the voice carries on. See [B-roll](#b-roll).
 - **Timeline** under the script or storyboard: every cut with its sound, a playhead, zoom, and edges you drag to trim.
 - **Safe sync with Claude.** Edits are saved to `cuts.txt` shortly after you make them. If Claude rewrites the file while you have unsaved edits, you choose which version to keep, so nothing is overwritten silently. If a line can't be parsed, the app goes read-only and leaves the file alone.
 - **Your file stays yours.** Lines, comments, spacing and line endings you didn't touch are written back exactly as they were.
@@ -143,6 +144,7 @@ If a link can't be downloaded (Instagram and TikTok sometimes refuse, or ask for
 | **Auto-reframe** | Crops a landscape clip to vertical around the faces in it, panning smoothly. Clips with no face keep the usual middle crop. | **Keep faces in frame** |
 | **Captions** | Drawn from the transcripts, so a word you cut is gone and a word you corrected reads right. White outline, a dark box, or each word highlighted as it is said; at the bottom, middle or top. | **Burn in captions** |
 | **Titles** | A name and job at the bottom left (lower third) or a headline near the top, on screen while the words it sits on play. See [Titles](#titles). | **Add title** in the script |
+| **B-roll** | A video or picture from your folder over chosen words, full frame or in a corner, while the voice carries on. See [B-roll](#b-roll). | **Add B-roll** in the script |
 | **Subtitle files** | `exports/reel.srt`, `reel.vtt` and `reel.txt` are written with every render, captions on or off. | automatic |
 | **Narration** | Speaks one line per cut from `narration.txt` with a computer voice (macOS `say`). | `narration.txt` and **Narration voice** |
 | **Recordings** | Uses your own recording for a cut (`@scene2.m4a` in `narration.txt`), or one recording over the whole reel. | **Voiceover file** |
@@ -153,7 +155,7 @@ If a link can't be downloaded (Instagram and TikTok sometimes refuse, or ask for
 
 `reel.py` reads everything from the project folder (`reel.settings.json`, `cuts.txt`, `narration.txt`, `layers.json`), so there are no flags to remember:
 
-- **First cut** when there is no `cuts.txt`: every clip whole, or with `firstCut` set to `highlights` (or a reference to match the pacing of), suggested cuts: scene changes (ffmpeg), minus **junk** (very dark, blurry or shaky stretches), trimmed to the talking in quiet clips, at most 6 s of each shot's sharpest moment. Delete the ones you don't want.
+- **First cut** when there is no `cuts.txt`: every clip whole (B-roll files are left out), or with `firstCut` set to `highlights` (or a reference to match the pacing of), suggested cuts: scene changes (ffmpeg), minus **junk** (very dark, blurry or shaky stretches), trimmed to the talking in quiet clips, at most 6 s of each shot's sharpest moment. Delete the ones you don't want.
 - **Beat sync:** finds the song's beat and moves every cut's end to the nearest beat, in whole frames so it never drifts. Your `cuts.txt` isn't changed; the snapped timings are used for the render only. "Music starts at" picks where in the song to begin (it starts on the first beat after that), so there is no need to trim the song by hand.
 - **Your own cut times:** if the song changes somewhere the steady beat can't see (a new section at 0:12), type those moments into "Cut at song times" (`cutTimes` in the settings, e.g. `0:12, 0:21.5`). Each time is where a cut ends, in the song's own clock, so the cut lands exactly there and beat snapping is skipped. Cuts after the last time keep the length written in `cuts.txt`. Blank means automatic.
 - **Auto-reframe:** a landscape clip is cropped to vertical around the faces in it (OpenCV), panning smoothly as they move. Clips with no face keep the usual middle crop.
@@ -186,6 +188,19 @@ Select words in the script and press **Add title**. Write the title, a second li
 - One whose words are all cut is listed above the script, not shown. Undo or restore the words and it is back.
 - The highlight colour of the captions is its accent. With captions on, the title that wants the same place (a lower third over bottom captions, a headline over top ones) moves next to them, so neither covers the other. Two titles of the same style at once: the later one shows, then the earlier one again.
 - A title goes on one stretch of footage. If you select words that were moved together from different places, it covers the first stretch, and the box says which words.
+
+### B-roll
+
+Put the video or picture in your project folder, select words in the script and press **Add B-roll**. Pick the file, **Full frame** or **Corner**, and for a video where in it to start. The chip before the first word changes or removes it, and it undoes like any edit. A chip that is dashed and struck through names a file that is no longer in the folder.
+
+- You see the B-roll and go on hearing your clip: the B-roll's own sound is not used, and adding it changes nothing in the sound.
+- It follows its words, as a title does. With a word or a pause taken out of the middle it plays on across the join without jumping. A video shorter than its words holds its last frame.
+- **Full frame** covers the picture, cropped or fitted like your clips (the **Fit** option), without following faces.
+- **Corner** is 30% of the frame's width (a tall one: 30% of the height), bottom right, 4% of the width in from both edges. If captions or a lower third would be there, it sits just above them. In a wide or square reel that puts it high up, where a long headline can cross it: the headline is drawn over it.
+- From the bottom up: your clip, full-frame B-roll, corner pictures, titles, captions. Two in the same place at once: the later one shows, then the earlier one again.
+- Videos: `.mp4 .mov .m4v .mkv .avi .webm .mts`. Pictures: `.png .jpg .jpeg .webp`, up to 50 million pixels, shown the way up the camera held them, see-through parts included. An animated picture is still in the render.
+- The preview needs a file your browser can play; the render may manage one it can't. See-through pictures shown full frame with a blurred fit have a dark background in the preview.
+- A missing or damaged file stops the render and is named.
 
 ### Studio Sound
 
@@ -239,7 +254,7 @@ Whatever the voice, it is levelled to sit above the music, and the music dips un
 
 | Field | What it does |
 | --- | --- |
-| **Keep rendering while I edit** | Copy this command and run it once in a terminal. It renders now and again every time you change the cuts, the options, `narration.txt`, the titles, a recording, the reference, a transcript or the clips. |
+| **Keep rendering while I edit** | Copy this command and run it once in a terminal. It renders now and again every time you change the cuts, the options, `narration.txt`, the titles, the B-roll, a recording, the reference, a transcript or the clips. |
 | **Render once** | Copy this command to render a single time and stop. |
 | **Folder path (optional)** | The command finds your folder by name under your home folder. If you have several folders with the same name, paste the full path of the one you want here (`/Users/you/...`). A path with spaces is quoted for you. |
 | **Script path** | Where `reel.py` lives. It is filled in for you; change it only if you moved the repo. |
@@ -317,7 +332,7 @@ Text and number boxes save when you click away (the Reference box also saves on 
 | Panel | What it does |
 | --- | --- |
 | **Clips** | Every video in the folder. Click one to preview the source clip. |
-| **Preview** | **Edit** plays your cuts without rendering, with titles and captions where the render puts them. It is a quick likeness: faces are not followed, a blurred fit shows black bars, and music, narration, pause removal and the length cap are only in the render. **Render** plays the latest `reel.mp4`. **Source clip** has **Set In**, **Set Out** and **Add cut** to build cuts from the playhead. |
+| **Preview** | **Edit** plays your cuts without rendering, with B-roll, titles and captions where the render puts them. It is a quick likeness: faces are not followed, a blurred fit shows black bars, and music, narration, pause removal and the length cap are only in the render. **Render** plays the latest `reel.mp4`. **Source clip** has **Set In**, **Set Out** and **Add cut** to build cuts from the playhead. |
 | **Clean-up** | Filler words, repeats, long pauses and retakes to remove. See [Clean-up](#clean-up). |
 | **Summary notes** | For the selected cut: what was said, and where the picture changes inside it (needs `summary.json`). |
 
@@ -332,7 +347,7 @@ The app and `reel.py` work with these files:
 | `cuts.txt` | Claude, you in the app, or `reel.py` when there is none | Which parts of which clips, in order |
 | `plan.txt` | you, in the app | Your editing plan, for Claude to read |
 | `reel.settings.json` | the app | Your options |
-| `layers.json` | the app, or Claude | Titles and lower thirds, each on a moment of a clip. See [the format](#layersjson-format). The app never writes over a change made elsewhere without asking, and keeps fields it does not know. |
+| `layers.json` | the app, or Claude | Titles, lower thirds and B-roll, each on a moment of a clip. See [the format](#layersjson-format). The app never writes over a change made elsewhere without asking, and keeps fields it does not know. |
 | `narration.txt` | Claude, or you | Optional voiceover: one line per cut (`-` keeps a cut silent, `@file.m4a` uses a recording) |
 | your voiceover or per-cut recordings | you | Audio files named by the settings or by `@` lines in `narration.txt` |
 | `style.json`, `style.txt`, `style-sheet.jpg` | `reel.py` (`style.py`) | The breakdown of your reference video |
@@ -359,11 +374,13 @@ beach day 2.mov   12.5  end
 ```json
 {"version": 1, "layers": [
   {"id": "1", "file": "interview.mp4", "start": 12.4, "end": 16.0,
-   "kind": "title", "text": "Maria Lopez", "subtitle": "Tide researcher", "style": "lower-third"}
+   "kind": "title", "text": "Maria Lopez", "subtitle": "Tide researcher", "style": "lower-third"},
+  {"id": "2", "file": "interview.mp4", "start": 20.0, "end": 26.5,
+   "kind": "media", "media": "b-roll/harbour.mp4", "from": 3.0, "placement": "full"}
 ]}
 ```
 
-`file`, `start` and `end` are a clip in the folder and seconds into it. `style` is `lower-third` or `headline`, `subtitle` may be `null`, and titles hold at most 100 characters a line. A file that isn't valid stops the render with the reason, and the app leaves it alone until it is fixed.
+`file`, `start` and `end` are a clip in the folder and seconds into it. `style` is `lower-third` or `headline`, `subtitle` may be `null`, and titles hold at most 100 characters a line. For B-roll, `media` is a video or picture in the folder, `from` is seconds into it (0 for a picture) and `placement` is `full` or `corner`. A file that isn't valid stops the render with the reason, and the app leaves it alone until it is fixed.
 
 ### `narration.txt` format
 

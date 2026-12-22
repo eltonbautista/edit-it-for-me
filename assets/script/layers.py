@@ -1,9 +1,9 @@
 """
-layers.py - what is laid over the reel, from layers.json: titles and lower thirds.
+layers.py - what is laid over the reel, from layers.json: titles, lower thirds and B-roll.
 
 A layer sits on a moment of a clip, not of the reel, so it follows that footage when the edit moves it and goes when
-it is cut out. The app (or Claude) writes the file; it is only read here. It draws with Pillow, like the captions,
-and render.py lays the images over the shots they fall in. src/core/layers.ts places them the same way for the app's
+it is cut out. The app (or Claude) writes the file; it is only read here. It draws the titles with Pillow, like the
+captions, and render.py lays them and the B-roll over the shots they fall in. src/core/layers.ts places them the same way for the app's
 preview: change them together.
 """
 import hashlib
@@ -17,8 +17,10 @@ from typing import List, Optional, Sequence, Tuple
 from PIL import Image, ImageDraw
 
 import captions
+import media
+import reel_maker
 import settings
-from render import Format, Shot, Track, replacing, round_half_up
+from render import Format, Insert, Shot, Track, replacing, round_half_up
 
 FILE = "layers.json"
 MAX_BYTES = 1_000_000
@@ -26,6 +28,9 @@ MAX_LAYERS = 500
 MAX_TEXT = 100        # characters in a title, and in its second line
 MIN_SECONDS = 0.1     # less than this left of a layer at the edge of a cut is not shown
 STYLES = ("headline", "lower-third")
+PLACEMENTS = ("full", "corner")   # of B-roll, lowest first
+MEDIA_SUFFIXES = (*media.PICTURE_SUFFIXES, *reel_maker.VIDEO_EXTS)
+RENDERED = "reel.mp4"             # never B-roll: each render would change what the next one is made from
 
 # For each style, the size of each line as a share of the frame's short side and how many characters one holds.
 LOOKS = {"headline": ((0.07, 20), (0.04, 32)), "lower-third": ((0.052, 26), (0.036, 36))}
@@ -80,6 +85,15 @@ def _problem(layer: object) -> Optional[str]:
             return f'"subtitle" must be at most {MAX_TEXT} characters, or null'
         if layer.get("style") not in STYLES:
             return f'"style" must be one of {", ".join(STYLES)}'
+    if layer["kind"] == "media":
+        name, offset = layer.get("media"), layer.get("from")
+        if not (_in_folder(name) and name.lower().endswith(MEDIA_SUFFIXES)
+                and posixpath.normpath(name).lower() != RENDERED):
+            return '"media" must name a video or a .png, .jpg or .webp picture in the project folder'
+        if not (settings.is_number(offset) and offset >= 0):
+            return '"from" must be seconds into the B-roll, 0 or more'
+        if layer.get("placement") not in PLACEMENTS:
+            return f'"placement" must be one of {", ".join(PLACEMENTS)}'
     return None
 
 
@@ -105,8 +119,39 @@ def load(folder: Path) -> List[dict]:
         if problem:
             raise SystemExit(f"{FILE}: layer {n}: {problem}")
         ids.add(layer["id"])
-        settings.inside(folder, layer["file"], f"{FILE}, layer {n}")
+        for key in ("file", "media") if layer["kind"] == "media" else ("file",):
+            settings.inside(folder, layer[key], f"{FILE}, layer {n}")
     return found
+
+
+def media_names(found: Sequence[dict]) -> List[str]:
+    """The B-roll files the layers show, as paths from the project folder."""
+    return list(dict.fromkeys(posixpath.normpath(layer["media"]) for layer in found if layer["kind"] == "media"))
+
+
+def check_media(folder: Path, found: Sequence[dict]) -> None:
+    """
+    Stops, naming the file, if B-roll is missing or can't be used: before anything slow, and before ffmpeg or Pillow
+    is given a file a shared project chose.
+    """
+    seen = set()
+    for n, layer in enumerate(found, 1):
+        if layer["kind"] != "media" or layer["media"] in seen:
+            continue
+        name = layer["media"]
+        seen.add(name)
+        where = f"{FILE}, layer {n}"
+        path = settings.inside(folder, name, where)
+        if not path.is_file():
+            raise SystemExit(f"{where}: {name} is not there")
+        if path.suffix.lower() in media.PICTURE_SUFFIXES:
+            try:
+                media.picture(path)
+            except ValueError as err:
+                raise SystemExit(f"{where}: {name} {err}")
+        elif "video" not in (media.streams(path) or []):
+            raise SystemExit(f"{where}: {name} is not a video that can be used. It may be damaged, a playlist, or "
+                             "sound only.")
 
 
 # ---------------------------------------------------------------- where they land
@@ -155,6 +200,28 @@ def in_turn(placed: Sequence[Placed]) -> List[Tuple[int, int, Placed]]:
             out[-1] = (out[-1][0], end - out[-1][0], top)
         else:
             out.append((start, end - start, top))
+    return out
+
+
+def inserts(placed: Sequence[Placed], fmt: Format, folder: Path, captions_at: Optional[str]) -> List[Insert]:
+    """
+    The B-roll for render.py, full ones first. Of two in the same place at once the latest to start is shown, and the
+    one before it comes back, having played on meanwhile.
+    """
+    keep_off = []   # where text is drawn low enough for a corner picture to meet it
+    if captions_at:
+        _, height, _, y = captions.band(fmt, captions_at)
+        keep_off.append((y, y + height))
+    if any(p.layer["kind"] == "title" and p.layer["style"] == "lower-third" and _lines(p.layer) for p in placed):
+        y = _title_top("lower-third", fmt, captions_at)
+        keep_off.append((y, y + _height("lower-third", min(fmt.width, fmt.height))))
+    out: List[Insert] = []
+    for placement in PLACEMENTS:
+        mine = [p for p in placed if p.layer["kind"] == "media" and p.layer["placement"] == placement]
+        for start, frames, p in in_turn(mine):
+            into = round_half_up(p.layer["from"] * fmt.fps) + start - p.start
+            out.append(Insert(start, frames, folder / p.layer["media"], into, placement,
+                              tuple(keep_off) if placement == "corner" else ()))
     return out
 
 
@@ -221,12 +288,32 @@ def _height(style: str, short_side: int) -> int:
     return text + 2 * pad + rule
 
 
+def _title_top(style: str, fmt: Format, captions_at: Optional[str]) -> int:
+    """
+    Where the titles of a style are drawn: a headline near the top, a lower third near the bottom. Where the captions
+    are (`captions_at`, their position), the title that wants the same place moves next to them.
+    """
+    short_side = min(fmt.width, fmt.height)
+    top_edge, bottom_edge = captions.edges(fmt)
+    _, caption_height, _, caption_y = captions.band(fmt, captions_at or "bottom")
+    gap = round(short_side * GAP)
+    if style == "headline":
+        y = fmt.height * top_edge
+        if captions_at == "top":
+            y = caption_y + caption_height + gap
+    else:
+        height = _height(style, short_side)
+        y = fmt.height * (1 - bottom_edge) - height
+        if captions_at == "bottom":
+            y = caption_y - gap - height
+    return int(y) // 2 * 2
+
+
 def title_tracks(placed: Sequence[Placed], fmt: Format, color: str, folder: Path,
                  captions_at: Optional[str] = None) -> List[Track]:
     """
-    The titles as images in `folder`, a track for each style. A headline goes near the top and a lower third near the
-    bottom; where the captions are (`captions_at`, their position), the title that wants the same place moves next
-    to them, so neither ever covers the other. An image is named by what it shows.
+    The titles as images in `folder`, a track for each style, placed by _title_top so that they and the captions
+    never cover each other. An image is named by what it shows.
     """
     short_side = min(fmt.width, fmt.height)
     tracks: List[Track] = []
@@ -235,18 +322,8 @@ def title_tracks(placed: Sequence[Placed], fmt: Format, color: str, folder: Path
         if not mine:
             continue
         folder.mkdir(parents=True, exist_ok=True)
-        width, caption_height, x, caption_y = captions.band(fmt, captions_at or "bottom")
+        width, _, x, _ = captions.band(fmt, captions_at or "bottom")
         height = _height(style, short_side)
-        top_edge, bottom_edge = captions.edges(fmt)
-        gap = round(short_side * GAP)
-        if style == "headline":
-            y = fmt.height * top_edge
-            if captions_at == "top":
-                y = caption_y + caption_height + gap
-        else:
-            y = fmt.height * (1 - bottom_edge) - height
-            if captions_at == "bottom":
-                y = caption_y - gap - height
         items = []
         for start, frames, p in in_turn(mine):
             lines = _lines(p.layer)
@@ -256,5 +333,5 @@ def title_tracks(placed: Sequence[Placed], fmt: Format, color: str, folder: Path
                 with replacing(png) as part:
                     _draw(lines, style, color, short_side, width, height).save(part)
             items.append((start, frames, png))
-        tracks.append(Track(x, int(y) // 2 * 2, tuple(items)))
+        tracks.append(Track(x, _title_top(style, fmt, captions_at), tuple(items)))
     return tracks

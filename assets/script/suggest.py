@@ -22,6 +22,7 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import junk as junk_mod  # noqa: E402
+import layers  # noqa: E402
 import media  # noqa: E402
 import summarize  # noqa: E402
 from reel_maker import VIDEO_EXTS, Segment, probe, speech_ranges  # noqa: E402
@@ -253,7 +254,8 @@ def main(argv: Optional[List[str]] = None) -> None:
     args = p.parse_args(argv)
     if not args.folder.is_dir():
         sys.exit(f"{args.folder} is not a folder")
-    result = suggest_folder(args.folder, args.target)
+    broll = layers.media_names(layers.load(args.folder))   # laid over the reel, so never a cut of it
+    result = suggest_folder(args.folder, args.target, exclude=broll)
     if not result.picks:
         sys.exit("Nothing to suggest: every part of every clip was flagged. Lower the bar or pick cuts by hand.")
     text = format_cuts(result)

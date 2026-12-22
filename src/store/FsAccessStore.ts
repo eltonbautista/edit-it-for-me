@@ -1,6 +1,6 @@
 import type { Layer, ReelSettings, RenderStatus, Summary, Transcript } from '../core/types'
 import { parseLayers, parseSettings, parseStatus, parseStyle, parseSummary } from './parse'
-import { WATCHED_FILES, WriteConflictError, isClipName } from './ProjectStore'
+import { WATCHED_FILES, WriteConflictError, isClipName, isMediaName } from './ProjectStore'
 import type { ChangeKind, FileRead, LayersRead, ProjectStore, StyleReading } from './ProjectStore'
 import { TranscriptFiles } from './TranscriptFiles'
 import { clipName } from '../core/clipName'
@@ -123,12 +123,21 @@ export class FsAccessStore implements ProjectStore {
   }
 
   async listClips(named: string[] = []): Promise<string[]> {
+    return this.list(isClipName, named)
+  }
+
+  async listMedia(named: string[] = []): Promise<string[]> {
+    return this.list(isMediaName, named)
+  }
+
+  /** The files of a kind: those in the folder itself, and the `named` ones that are in a subfolder. */
+  private async list(wanted: (name: string) => boolean, named: string[]): Promise<string[]> {
     const names: string[] = []
     for await (const entry of this.handle.values()) {
-      if (entry.kind === 'file' && isClipName(entry.name)) names.push(entry.name)
+      if (entry.kind === 'file' && wanted(entry.name)) names.push(entry.name)
     }
     for (const name of new Set(named.map(clipName))) {
-      if (name?.includes('/') && isClipName(name.slice(name.lastIndexOf('/') + 1)) && (await this.openNested(name))) names.push(name)
+      if (name?.includes('/') && wanted(name.slice(name.lastIndexOf('/') + 1)) && (await this.openNested(name))) names.push(name)
     }
     return names.sort()
   }
