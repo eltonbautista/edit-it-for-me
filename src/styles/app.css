@@ -124,10 +124,36 @@ input[aria-invalid='true'] { border-color: var(--warn-ink); outline: 2px solid v
 .para__gap { border: 1px dashed var(--t3); border-radius: 6px; background: var(--bg); padding: 0 6px; font: 600 12px/1.6 var(--font-ui); color: var(--t2); vertical-align: 1px; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
+/* timeline: the edit as a strip, kept at the foot of the window under the script or storyboard */
+.timeline { position: sticky; bottom: 0; z-index: 3; margin-top: auto; padding: 6px 24px 10px; background: var(--bg); border-top: 1px solid var(--ln); font: 12px var(--font-ui); color: var(--t2); }
+/* two lines tall always, so the strip does not grow when the time shows and the help wraps */
+.timeline__bar { display: flex; align-items: center; gap: 12px; min-height: 33px; margin-bottom: 4px; }
+.timeline__help { flex: 1; min-width: 0; margin: 0; line-height: 1.35; }
+.timeline__readout { font-weight: 700; color: var(--tx); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.timeline__zoom { display: flex; align-items: center; gap: 6px; font-weight: 600; }
+.timeline__zoom input { width: 96px; accent-color: var(--ac); }
+.timeline__scroll { overflow: auto hidden; border: 1px solid var(--ln); border-radius: 10px; background: var(--pn); }
+.timeline__track { position: relative; min-width: 100%; overflow: clip; cursor: pointer; user-select: none; touch-action: pan-x; }
+.timeline__canvas { position: sticky; left: 0; display: block; }
+.timeline__playhead { position: absolute; top: 0; bottom: 0; left: -1px; width: 2px; background: var(--ac); pointer-events: none; z-index: 2; }
+.timeline__change { position: absolute; top: 0; bottom: 0; background: var(--acs); opacity: 0.7; pointer-events: none; }
+/* an edge's handle lies inside its block: two cuts meet, and each keeps its own side */
+.timeline__edge { position: absolute; top: 0; bottom: 0; cursor: ew-resize; touch-action: none; }
+.timeline__edge--end { transform: translateX(-100%); }
+.timeline__edge::after { content: ''; position: absolute; top: 18px; bottom: 6px; width: 3px; border-radius: 2px; background: var(--t3); }
+.timeline__edge--start::after { left: 1px; }
+.timeline__edge--end::after { right: 1px; }
+.timeline__edge:hover::after, .timeline__edge--drag::after { top: 0; bottom: 0; background: var(--ink); }
+.timeline__edge:focus-visible { outline: 2px solid var(--ink); outline-offset: -2px; }
+.timeline__edge[aria-disabled='true'] { cursor: pointer; }
+.timeline__edge[aria-disabled='true']::after { opacity: 0.35; }
+/* what scrolls into view must not end up under the timeline */
+#tab-panel :is(.w, button, input) { scroll-margin-bottom: 130px; }
+
 /* project layout: board + right column */
 .project { display: grid; grid-template-columns: 1fr 312px; grid-template-rows: 72px 1fr; min-height: 100vh; }
 .project .main__head { grid-column: 1 / -1; }
-.project__board { min-width: 0; }
+.project__board { min-width: 0; display: flex; flex-direction: column; }
 .aside { border-left: 1px solid var(--ln); padding: 16px; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; }
 .aside__head { font-size: 14px; font-weight: 700; margin-bottom: 8px; }
 

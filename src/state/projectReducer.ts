@@ -68,7 +68,11 @@ export type ProjectAction =
     }
   /** cuts.txt as someone else left it; modified null (and text '') means it was deleted. */
   | { type: 'externalCuts'; text: string; modified: number | null }
-  | { type: 'edit'; edit: EditOp }
+  /**
+   * `on`: the cut list the edit was worked out from; if another is there by now, or a conflict, nothing happens.
+   * `again`: carries on the edit before, as a held key does, so that one undo takes both.
+   */
+  | { type: 'edit'; edit: EditOp; on?: Cut[]; again?: boolean }
   | { type: 'undo' }
   | { type: 'redo' }
   /** The user's correction to a transcript. */
@@ -256,6 +260,7 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
 
     case 'edit': {
       if (state.readOnly) return state
+      if (action.on && (action.on !== state.doc.cuts || state.conflict)) return state
       let cuts: Cut[]
       try {
         cuts = applyEdit(state.doc.cuts, action.edit, state.durations)
@@ -266,7 +271,8 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
       if (sameCuts(cuts, state.doc.cuts)) return state // e.g. a row dropped where it was: no undo step, no write
       const next = withCuts(state, cuts)
       if (action.edit.op === 'add') next.selectedId = action.edit.cut.id
-      return { ...next, past: [...state.past, state.doc.cuts].slice(-HISTORY_STEPS), future: [] }
+      const past = action.again && state.past.length > 0 ? state.past : [...state.past, state.doc.cuts].slice(-HISTORY_STEPS)
+      return { ...next, past, future: [] }
     }
 
     case 'undo': {

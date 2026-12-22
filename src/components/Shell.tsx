@@ -25,6 +25,7 @@ import { SaveErrorBanner } from './SaveErrorBanner'
 import { ScriptView } from './ScriptView'
 import { ShotList } from './ShotList'
 import { StatusLine } from './StatusLine'
+import { Timeline } from './Timeline'
 import { Welcome } from './Welcome'
 
 const TABS = ['Script', 'Storyboard'] as const
@@ -44,10 +45,11 @@ function Project() {
   const [previewClip, setPreviewClip] = useState<string | null>(null)
   const [previewView, setPreviewView] = useState<PreviewView>('edit')
   const player = useCutPlayer(state.doc.cuts)
-  const seekWord = (word: ScriptWord) => {
+  const seekTo = (cutIndex: number, time: number) => {
     setPreviewView('edit')
-    player.seek(editTime(state.doc.cuts, state.durations, word.cutIndex, word.word.start))
+    player.seek(editTime(state.doc.cuts, state.durations, cutIndex, time))
   }
+  const seekWord = (word: ScriptWord) => seekTo(word.cutIndex, word.word.start)
   const playSuggestion = ({ cutIndex, from, to }: Suggestion, take?: Take) => {
     setPreviewView('edit')
     if (take) player.playTake(take)
@@ -96,6 +98,7 @@ function Project() {
         <div id="tab-panel" role="tabpanel" aria-labelledby={`tab-${tab}`} onFocus={() => setChosen(tab)}>
           {tab === 'Script' ? <PlayingScript onTick={player.onTick} onSeek={seekWord} clipboardRef={clipboardRef} /> : <ShotList />}
         </div>
+        <Timeline playing={player.playing} onTick={player.onTick} onSeek={seekTo} />
       </div>
       <aside className="aside">
         <PhonePreview clip={previewClip} view={previewView} onView={setPreviewView} player={player} />

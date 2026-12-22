@@ -59,6 +59,25 @@ describe('loading', () => {
 })
 
 describe('edit', () => {
+  it('worked out from a list that is no longer shown, or during a conflict, does nothing', () => {
+    const state = loaded(two)
+    const trim: ProjectAction = { type: 'edit', edit: { op: 'trim', index: 0, patch: { end: 1.5 } }, on: state.doc.cuts }
+    expect(projectReducer(state, trim).doc.cuts[0].end).toBe(1.5)
+    const other = projectReducer(state, { type: 'externalCuts', text: 'b.mp4 3 4\na.mp4 1 2\n', modified: 200 })
+    expect(projectReducer(other, trim)).toBe(other)
+    const conflicted = { ...state, conflict: { diskText: '', diskModified: null } }
+    expect(projectReducer(conflicted, trim)).toBe(conflicted)
+  })
+
+  it('that carries on the last one is undone with it, or is its own step after an outside change', () => {
+    const end = (to: number, again: boolean): ProjectAction => ({ type: 'edit', edit: { op: 'trim', index: 0, patch: { end: to } }, again })
+    let state = [end(1.9, false), end(1.8, true)].reduce(projectReducer, loaded(two))
+    expect(state.past).toHaveLength(1)
+    expect(projectReducer(state, { type: 'undo' }).doc.cuts[0].end).toBe(2)
+    state = projectReducer(loaded(two), end(1.8, true))
+    expect(state.past).toHaveLength(1)
+  })
+
   it('marks the doc dirty and applies the operation', () => {
     const state = projectReducer(loaded(two), { type: 'edit', edit: { op: 'move', from: 0, to: 1 } })
     expect(state.doc.cuts.map((c) => c.file)).toEqual(['b.mp4', 'a.mp4'])

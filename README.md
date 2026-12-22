@@ -33,6 +33,7 @@ The app can't run programs. That is on purpose, so it stays safe and simple. Ins
 ## What the app does
 
 - **Storyboard shot list** of every cut: edit In/Out times, drag to reorder, split, duplicate, delete, add a cut from the preview's playhead. Warnings for missing clips, cuts past a clip's end, and a running length against an optional cap (30, 60, 90 s).
+- **Timeline** under the script or storyboard: every cut with its sound, a playhead, zoom, and edges you drag to trim.
 - **Safe sync with Claude.** Edits are saved to `cuts.txt` shortly after you make them. If Claude rewrites the file while you have unsaved edits, you choose which version to keep, so nothing is overwritten silently. If a line can't be parsed, the app goes read-only and leaves the file alone.
 - **Your file stays yours.** Lines, comments, spacing and line endings you didn't touch are written back exactly as they were.
 - **Preview** of the edit as you change it, played straight from your clips without rendering (with captions, in the reel's shape), of the latest `reel.mp4`, or of any source clip.
@@ -84,7 +85,7 @@ The first time, with no `cuts.txt` in the folder, it writes one with every clip 
 
 **Step 4. (Optional) Write a plan.** In the **Editing plan** box, say what you want in your own words: "open on the dark tunnel for about 10 seconds, then the other scenes, 35 seconds in all, cut to the beat of the song from 0:20". It saves to `plan.txt`. Then tell Claude: *"Read plan.txt and write cuts.txt."* Claude works from a short text summary of your clips (`python3 assets/script/summarize.py /path/to/clips` makes it), so no tokens go on watching footage. You can skip this and edit the cuts yourself instead.
 
-**Step 5. Adjust the cuts.** In the **Storyboard**, each row is one cut. Change its **In** and **Out** times, drag rows to reorder, or open the **⋯** menu to **Split**, **Duplicate** or **Delete**. The preview's **Edit** tab plays your cuts at once (Space plays or pauses; click a word in the script to jump to it). Its **Source clip** tab has **Set In**, **Set Out** and **Add cut** buttons that use the playhead. Your changes are saved to `cuts.txt` a moment after you make them, and Claude's changes appear in the app within a couple of seconds.
+**Step 5. Adjust the cuts.** In the **Storyboard**, each row is one cut. Change its **In** and **Out** times, drag rows to reorder, or open the **⋯** menu to **Split**, **Duplicate** or **Delete**. The preview's **Edit** tab plays your cuts at once (Space plays or pauses; click a word in the script to jump to it). Its **Source clip** tab has **Set In**, **Set Out** and **Add cut** buttons that use the playhead. To trim by ear and eye, drag a cut's edge in the [timeline](#timeline). Your changes are saved to `cuts.txt` a moment after you make them, and Claude's changes appear in the app within a couple of seconds.
 
 **Step 6. Choose your options.** In the **Options** panel set the music, captions, voice and so on ([every field is explained below](#5-every-field-explained)). They save to `reel.settings.json`.
 
@@ -245,6 +246,18 @@ Whatever the voice, it is levelled to sit above the music, and the music dips un
 | **In** / **Out** | Where the cut starts and ends in its clip. Seconds, `mm:ss` or `hh:mm:ss`; `end` means the end of the clip. |
 | **⋯ menu** | **Split** a cut at the playhead, **Duplicate** it, or **Delete** it. Drag a row to reorder. |
 | **Length cap** (Options) | The running total is shown against this cap (30, 60 or 90 s), with warnings for missing clips and cuts past a clip's end. |
+
+### Timeline
+
+The strip at the foot of the window shows the edit from start to end: one block for each cut, with its sound, and a line where playback is. Click in it to jump there. The waveform comes from the clip's transcript, so it appears once the render command has transcribed the clip.
+
+| Control | What it does |
+| --- | --- |
+| **Zoom** | From the whole edit on screen (left) to 200 pixels a second (right). |
+| **A cut's edge** | Drag it to trim. The new time shows above the strip, and nothing changes until you let go; press Escape to cancel. One undo takes the whole drag back. An edge stops at its clip's start or end, and a cut can't become shorter than 0.06 s. |
+| **Keyboard** | Tab reaches one edge. **←** and **→** move it one frame (at the **Frame rate** option; holding the key is one undo step), **↑** and **↓** go to the other edges, **Home** and **End** to the first and last. Space still plays and pauses. |
+
+An edge is dimmed and can't be moved while its clip is missing, while the clip's length is not yet known, or while the app is asking whether to reload or keep your version. On a block too narrow to take hold of, zoom in.
 
 ### Reference
 

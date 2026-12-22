@@ -130,6 +130,30 @@ try {
   await word('nine').click()
   await page.locator('[data-w][aria-current]', { hasText: 'nine' }).waitFor()
 
+  // trim the second cut by dragging its end a second to the left, then undo
+  const edge = (name) => page.getByRole('slider', { name, exact: true })
+  const perSecond = (await page.locator('.timeline__track').boundingBox()).width / 4.5
+  const handle = await edge('Cut 2 end').boundingBox()
+  const grab = { x: handle.x + handle.width / 2, y: handle.y + handle.height / 2 }
+  await page.mouse.move(grab.x, grab.y)
+  await page.mouse.down()
+  await page.mouse.move(grab.x - perSecond, grab.y, { steps: 5 })
+  assert.equal(await readCuts(), cut, 'nothing is written during a drag')
+  assert.equal(await page.evaluate(() => window.scrollY), 0, 'taking hold of an edge does not scroll the page')
+  await page.mouse.up()
+  await savedCuts((cuts) => /^talk\.mp4 0:03\.45 0:0(4\.99|5\.00|5\.01)$/m.test(cuts))
+  await page.keyboard.press('ControlOrMeta+z')
+  await savedCuts((cuts) => cuts === cut)
+  // one frame back by keyboard, and Space on an edge still plays
+  await edge('Cut 2 end').press('ArrowLeft')
+  await savedCuts((cuts) => cuts.endsWith('talk.mp4 0:03.45 0:05.967\n'))
+  await page.keyboard.press('Space')
+  await page.getByRole('button', { name: 'Pause', exact: true }).waitFor()
+  await page.keyboard.press('Space')
+  await page.keyboard.press('ControlOrMeta+z')
+  await savedCuts((cuts) => cuts === cut)
+  await word('nine').click()
+
   // correct a word: the transcript on disk changes, the cuts don't
   await word('nine').dblclick()
   await page.getByRole('textbox', { name: 'Correct the word nine' }).fill('Kampot')
@@ -147,7 +171,7 @@ try {
   assert.equal(await readCuts(), cut, 'a correction leaves the cuts alone')
   await page.screenshot({ path: SCREENSHOT })
   assert.deepEqual(errors, [], 'no console errors')
-  console.log(`ok: script, delete, undo, playback and correction work (${((Date.now() - started) / 1000).toFixed(1)} s). Screenshot: ${SCREENSHOT}`)
+  console.log(`ok: script, delete, undo, playback, timeline trim and correction work (${((Date.now() - started) / 1000).toFixed(1)} s). Screenshot: ${SCREENSHOT}`)
 } finally {
   await browser?.close()
   server?.close()

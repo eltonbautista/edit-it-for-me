@@ -13,3 +13,6 @@ URL.revokeObjectURL = () => {}
 HTMLMediaElement.prototype.play = () => Promise.resolve()
 HTMLMediaElement.prototype.pause = () => {}
 HTMLMediaElement.prototype.load = () => {}
+
+// jsdom draws nothing: the timeline's canvas has no context to draw on.
+HTMLCanvasElement.prototype.getContext = () => null
