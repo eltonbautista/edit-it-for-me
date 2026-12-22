@@ -65,14 +65,19 @@ try {
     }
   }, { cuts: CUTS, transcript: JSON.stringify(transcript) })
 
+  // null while the app is replacing the file: the browser refuses to read what was there before
   const readCuts = () => page.evaluate(async () => {
     const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle('interview')
-    return (await (await folder.getFileHandle('cuts.txt')).getFile()).text()
+    const file = await (await folder.getFileHandle('cuts.txt')).getFile()
+    return file.text().catch((error) => {
+      if (error.name !== 'NotReadableError') throw error
+      return null
+    })
   })
   const savedCuts = async (wanted) => {
     let cuts = ''
     for (let tries = 0; tries < 100; tries++) {
-      cuts = await readCuts()
+      cuts = (await readCuts()) ?? cuts
       if (wanted(cuts)) return cuts
       await page.waitForTimeout(50)
     }
@@ -133,7 +138,11 @@ try {
     const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle('interview')
     const transcripts = await folder.getDirectoryHandle('transcripts')
     const file = await (await transcripts.getFileHandle('talk.mp4.json')).getFile()
-    return JSON.parse(await file.text()).words[8].text === 'Kampot'
+    const text = await file.text().catch((error) => {
+      if (error.name !== 'NotReadableError') throw error
+      return null // being replaced: look again
+    })
+    return text !== null && JSON.parse(text).words[8].text === 'Kampot'
   })
   assert.equal(await readCuts(), cut, 'a correction leaves the cuts alone')
   await page.screenshot({ path: SCREENSHOT })

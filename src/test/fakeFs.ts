@@ -29,7 +29,14 @@ export class FakeFileHandle {
   async getFile(): Promise<File> {
     const entry = this.dir.entryOf(this.name)
     if (!entry) throw new DOMException('The file is gone', 'NotFoundError')
-    return new File([entry.text], this.name, { lastModified: entry.lastModified })
+    const file = new File([entry.text], this.name, { lastModified: entry.lastModified })
+    // Like Chrome: a File can't be read once the file on disk is no longer the one it was taken from.
+    file.text = async () => {
+      if (this.dir.entryOf(this.name) !== entry) throw new DOMException('The file could not be read', 'NotReadableError')
+      return entry.text
+    }
+    this.dir.replaceIfAsked(this.name)
+    return file
   }
 
   /** Like the real thing, nothing changes on disk until close(). */
@@ -57,6 +64,7 @@ export class FakeDirectoryHandle {
   readonly requestCalls: unknown[] = []
   private readonly files = new Map<string, Entry>()
   private readonly folders = new Map<string, FakeDirectoryHandle>()
+  private readonly replacing = new Map<string, string[]>()
 
   constructor(name: string, files: Record<string, string> = {}) {
     this.name = name
@@ -72,6 +80,17 @@ export class FakeDirectoryHandle {
   externalDelete(path: string): void {
     const { folder, name } = this.locate(path)
     folder.files.delete(name)
+  }
+
+  /** Test helper: each text replaces the file just after it is next opened, before what was opened can be read. */
+  replaceWhileRead(path: string, ...texts: string[]): void {
+    const { folder, name } = this.locate(path)
+    folder.replacing.set(name, texts)
+  }
+
+  replaceIfAsked(file: string): void {
+    const text = this.replacing.get(file)?.shift()
+    if (text !== undefined) this.setEntry(file, text)
   }
 
   entryOf(file: string): Entry | undefined {

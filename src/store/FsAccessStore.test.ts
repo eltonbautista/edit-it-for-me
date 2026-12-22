@@ -32,6 +32,43 @@ describe('FsAccessStore', () => {
   })
 })
 
+describe('a file replaced while it is being read (the render command or an editor saving)', () => {
+  const settings = (fit: string) => JSON.stringify({ fit })
+  const transcript = (text: string) =>
+    JSON.stringify({ version: 1, clip: 'a.mp4', size: 1, language: null, peaks: [], words: [{ start: 0, end: 1, text, speaker: null }] })
+  const status = (message: string) => JSON.stringify({ state: 'working', message, updated: 1 })
+
+  const reads: [string, string, string, (store: FsAccessStore) => Promise<unknown>][] = [
+    ['cuts.txt', 'a.mp4 0 1\n', 'a.mp4 0 2\n', async (store) => (await store.readCuts())?.text],
+    ['plan.txt', 'old', 'new', async (store) => (await store.readPlan())?.text],
+    ['reel.settings.json', settings('crop'), settings('blur'), async (store) => (await store.readSettings())?.fit],
+    ['status.json', status('old'), status('new'), async (store) => (await store.readStatus())?.message],
+    ['transcripts/a.mp4.json', transcript('old'), transcript('new'), async (store) => (await store.readTranscripts(['a.mp4']))['a.mp4']?.words[0].text],
+  ]
+  const wanted: Record<string, string> = { 'cuts.txt': 'a.mp4 0 2\n', 'reel.settings.json': 'blur' }
+
+  it.each(reads)('reads the new %s instead of failing', async (path, before, after, read) => {
+    const dir = new FakeDirectoryHandle('trip')
+    dir.externalWrite(path, before)
+    dir.replaceWhileRead(path, after)
+    expect(await read(new FsAccessStore(asHandle(dir)))).toBe(wanted[path] ?? 'new')
+  })
+
+  it('gives the time of the version it read, so the next save is not refused', async () => {
+    const dir = new FakeDirectoryHandle('trip', { 'cuts.txt': 'a.mp4 0 1\n' })
+    dir.replaceWhileRead('cuts.txt', 'a.mp4 0 2\n')
+    const store = new FsAccessStore(asHandle(dir))
+    const read = await store.readCuts()
+    await expect(store.writeCuts('a.mp4 0 3\n', read!.modified)).resolves.toBeGreaterThan(read!.modified)
+  })
+
+  it('gives up, saying so, on a file that never holds still', async () => {
+    const dir = new FakeDirectoryHandle('trip', { 'cuts.txt': '' })
+    dir.replaceWhileRead('cuts.txt', ...Array.from({ length: 20 }, (_, i) => String(i)))
+    await expect(new FsAccessStore(asHandle(dir)).readCuts()).rejects.toThrow('could not be read')
+  })
+})
+
 describe('openProjectFolder', () => {
   it('asks the browser for a read-write folder and returns a store for it', async () => {
     const dir = new FakeDirectoryHandle('trip')

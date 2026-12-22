@@ -9,6 +9,9 @@ const READ_WRITE = { mode: 'readwrite' } as const
 /** The user's editing plan for Claude. Not a watched file: only the app writes it. */
 const PLAN_FILE = 'plan.txt'
 
+/** How often a file is opened again when it is replaced while being read. */
+const TRIES = 5
+
 /** What each watcher last saw: file name -> lastModified (null = missing). Undefined until its first poll. */
 type Seen = Map<string, number | null>
 
@@ -35,8 +38,7 @@ export class FsAccessStore implements ProjectStore {
   }
 
   async readCuts(): Promise<FileRead | null> {
-    const file = await this.getFile(WATCHED_FILES.cuts)
-    return file ? { text: await file.text(), modified: file.lastModified } : null
+    return this.readFile(WATCHED_FILES.cuts)
   }
 
   async writeCuts(text: string, expectedModified?: number | null): Promise<number> {
@@ -48,13 +50,13 @@ export class FsAccessStore implements ProjectStore {
   }
 
   async readSummary(): Promise<Summary | null> {
-    const file = await this.getFile(WATCHED_FILES.summary)
-    return file ? parseSummary(await file.text()) : null
+    const file = await this.readFile(WATCHED_FILES.summary)
+    return file ? parseSummary(file.text) : null
   }
 
   async readSettings(): Promise<ReelSettings | null> {
-    const file = await this.getFile(WATCHED_FILES.settings)
-    return file ? parseSettings(await file.text()) : null
+    const file = await this.readFile(WATCHED_FILES.settings)
+    return file ? parseSettings(file.text) : null
   }
 
   async writeSettings(settings: ReelSettings): Promise<void> {
@@ -63,10 +65,10 @@ export class FsAccessStore implements ProjectStore {
 
   async readStatus(): Promise<RenderStatus | null> {
     try {
-      const file = await this.getFile(WATCHED_FILES.status)
-      return file ? parseStatus(await file.text()) : null
+      const file = await this.readFile(WATCHED_FILES.status)
+      return file ? parseStatus(file.text) : null
     } catch {
-      return null // e.g. replaced while being read: the next write is seen by the watch
+      return null // the next write is seen by the watch
     }
   }
 
@@ -79,8 +81,7 @@ export class FsAccessStore implements ProjectStore {
   }
 
   async readPlan(): Promise<FileRead | null> {
-    const file = await this.getFile(PLAN_FILE)
-    return file ? { text: await file.text(), modified: file.lastModified } : null
+    return this.readFile(PLAN_FILE)
   }
 
   async writePlan(text: string): Promise<number> {
@@ -88,10 +89,10 @@ export class FsAccessStore implements ProjectStore {
   }
 
   async readStyle(): Promise<StyleReading | null> {
-    const file = await this.getFile('style.json')
+    const file = await this.readFile('style.json')
     if (!file) return null
     const sheet = await this.getFile('style-sheet.jpg')
-    return { profile: parseStyle(await file.text()), modified: file.lastModified, sheetUrl: sheet ? URL.createObjectURL(sheet) : null }
+    return { profile: parseStyle(file.text), modified: file.modified, sheetUrl: sheet ? URL.createObjectURL(sheet) : null }
   }
 
   async listClips(): Promise<string[]> {
@@ -142,6 +143,22 @@ export class FsAccessStore implements ProjectStore {
     }
   }
 
+  /**
+   * The text of a file and the time of the version read; null if there is none. The browser refuses to read a File
+   * that has been replaced since it was opened (the render command and editors save that way), so it is opened again.
+   */
+  private async readFile(path: string): Promise<FileRead | null> {
+    for (let tries = 1; ; tries++) {
+      const file = await this.getFile(path)
+      if (!file) return null
+      try {
+        return { text: await file.text(), modified: file.lastModified }
+      } catch (error) {
+        if (tries === TRIES || !(error instanceof DOMException && error.name === 'NotReadableError')) throw error
+      }
+    }
+  }
+
   /** The file at a name or "/" path, or null if it does not exist. Any other error is a real problem and propagates. */
   private async getFile(path: string): Promise<File | null> {
     try {
@@ -167,7 +184,7 @@ export class FsAccessStore implements ProjectStore {
     try {
       const { folder, name } = await this.folderOf(path)
       const file = await (await folder.getFileHandle(name)).getFile()
-      return { modified: file.lastModified, text: () => file.text() }
+      return { modified: file.lastModified, text: async () => (await this.readFile(path))?.text ?? '' }
     } catch (error) {
       // TypeMismatch: a file where a folder should be, or the reverse. TypeError: a name the browser does not allow.
       if (error instanceof TypeError) return null
