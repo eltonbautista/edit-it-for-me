@@ -12,9 +12,9 @@ It reads everything from the folder, so there is nothing to type:
   narration.txt        optional voiceover, one line per cut, spoken with macOS `say`
 
 Steps: make a first cut if there is none (every clip whole, or suggested highlights) -> snap cuts to the music's
-beat -> take out pauses -> follow faces in landscape clips -> render (render.py, soundtrack.py) -> burn captions ->
-mix music and narration -> reel.mp4. Your cuts.txt is never changed by the beat snapping: the snapped timings are
-used for the render only.
+beat -> take out pauses -> transcribe the clips (transcribe.py, once each) -> follow faces in landscape clips ->
+render (render.py, soundtrack.py) -> burn captions -> mix music and narration -> reel.mp4. Your cuts.txt is never
+changed by the beat snapping: the snapped timings are used for the render only.
 .reel-cache/ keeps what has been encoded and decoded, so the next render only does what changed.
 status.json says what the render is doing, for the app.
 """
@@ -35,7 +35,6 @@ from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_DIR = SCRIPT_DIR.parent.parent
 WORK = ".reel-work"
-CACHE = ".reel-cache"
 OUTPUT = "reel.mp4"
 STATUS = "status.json"   # not in WATCHED: every render writes it, so --watch would set itself off
 HEARTBEAT = 60.0         # seconds; the app takes a "working" older than ten minutes for a command that has gone
@@ -54,7 +53,7 @@ def _imports():
     """The heavy modules, imported only when a reel is made (so the re-exec above can happen first)."""
     sys.path.insert(0, str(SCRIPT_DIR))
     try:
-        import audiomix, beats, captions, narrate, reframe, render, settings, soundtrack, style, suggest  # noqa: F401
+        import audiomix, beats, captions, narrate, reframe, render, settings, soundtrack, style, suggest, transcribe  # noqa: F401
         import reel_maker, summarize  # noqa: F401
     except ImportError as err:
         sys.exit(f"Missing {err.name}. One-time setup: python3 -m venv .venv && .venv/bin/pip install -r assets/script/requirements.txt")
@@ -177,7 +176,7 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
           transcriber: Optional[Callable]) -> Path:
     m = _imports()
     audiomix, beats, captions, narrate, reframe = m["audiomix"], m["beats"], m["captions"], m["narrate"], m["reframe"]
-    style, render, soundtrack = m["style"], m["render"], m["soundtrack"]
+    style, render, soundtrack, transcribe = m["style"], m["render"], m["soundtrack"], m["transcribe"]
     settings, suggest, reel_maker, summarize = m["settings"], m["suggest"], m["reel_maker"], m["summarize"]
     started = time.time()
 
@@ -200,14 +199,16 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
             say("Reference: " + style.headline(found))
 
     # 1. cuts
-    if not cuts_file.exists() and s["firstCut"] == "everything":
+    follow_reference = profile is not None and bool(s["matchPacing"])
+    # whole clips reshaped to a reference's rhythm make a poor reel, so following one always starts from highlights
+    if not cuts_file.exists() and s["firstCut"] == "everything" and not follow_reference:
         say("No cuts.txt yet: starting with every clip, whole")
         _replace_text(cuts_file, _every_clip(folder, clips, say))
     elif not cuts_file.exists():
         say("No cuts.txt yet: suggesting cuts from the footage (scene changes, minus dark, blurry and shaky parts)")
         low, high = suggest.MIN_LENGTH, suggest.MAX_LENGTH
         target = s["maxLength"]
-        if profile is not None and s["matchPacing"]:
+        if follow_reference:
             try:
                 low, high, ref_length = style.suggest_range(profile)
                 target = target if target is not None else ref_length
@@ -224,7 +225,6 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
     _check_cuts(folder)   # again: it may have been rewritten while the reference was fetched
     segments = reel_maker.load_segments(folder, cuts_file, output)
     lengths = [seg.length for seg in segments]
-    follow_reference = profile is not None and bool(s["matchPacing"])
     if follow_reference:
         caps = [seg.info.duration - seg.start for seg in segments]
         lengths = style.pace_lengths(lengths, profile, fmt.fps, caps)
@@ -293,6 +293,10 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
             if name and not (folder / name).is_file():
                 sys.exit(f"narration.txt points at the recording {folder / name}, which is not there")
 
+    # 5. who says what when: slow the first time, so only after everything that could stop the render
+    listen = transcriber or transcribe.whisper(s["language"])
+    transcribe.ensure(folder, list(dict.fromkeys(seg.src for seg in segments)), s["language"], listen, say)
+
     work = folder / WORK
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir()
@@ -300,9 +304,9 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
         shots = render.make_shots([piece for cut in pieces for piece in cut], fmt.fps)
         if s["maxLength"]:
             shots = _trimmed(shots, round(s["maxLength"] * fmt.fps))
-        cache = folder / CACHE
+        cache = folder / render.CACHE
         try:
-            # 5. follow faces in landscape clips, then render the picture and the clips' own sound
+            # 6. follow faces in landscape clips, then render the picture and the clips' own sound
             crops = {}
             probed = {src: summarize.probe_clip(src) for src in {shot.src for shot in shots}}
             sizes = {src: (info["width"], info["height"]) for src, info in probed.items()}   # as displayed
@@ -324,18 +328,18 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
         except RuntimeError as err:
             sys.exit(f"The render failed:\n{str(err)[-1200:]}")
 
-        # 6. captions
+        # 7. captions
         if s["captions"]:
             say("Listening for speech to caption...")
-            transcribe = transcriber or captions.make_transcriber()
+            hear = transcriber or captions.make_transcriber()
             captioned = work / "captioned.mp4"
             # the picture is silent, so Whisper listens to the sound that goes with it
-            made = captions.caption_video(video, captioned, (fmt.width, fmt.height), lambda _: transcribe(sound))
+            made = captions.caption_video(video, captioned, (fmt.width, fmt.height), lambda _: hear(sound))
             say(f"{len(made)} caption(s) burned in" if made else "No believable speech, so no captions")
             if made:
                 video = captioned
 
-        # 7. narration voices
+        # 8. narration voices
         if spoken:
             say(f"Adding {len(spoken)} narration line(s)...")
             for n, (text, start, room) in enumerate(spoken, 1):
@@ -354,7 +358,7 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
             say(f"Laying {recording.name} over the reel at {float(s['voiceoverStart']):g} s")
             voices.append((recording, float(s["voiceoverStart"])))
 
-        # 8. the soundtrack
+        # 9. the soundtrack
         music_file = None
         if music is not None:
             music_file = work / "music.wav"

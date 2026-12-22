@@ -17,6 +17,7 @@ from typing import Callable, Iterator, List, Mapping, Sequence, Tuple
 
 import reel_maker
 
+CACHE = ".reel-cache"   # in the project folder; safe to delete
 VERSION = 2   # raise when the way a shot is encoded changes, so cached shots are made again
 HDR_FILTERS = ["zscale=t=linear:npl=100", "format=gbrpf32le", "zscale=p=bt709", "tonemap=hable:desat=0",
                "zscale=t=bt709:m=bt709:r=tv", "format=yuv420p"]   # as in reel_maker.build_filters
@@ -77,7 +78,12 @@ def cache_name(prefix: str, src: Path, *made_with: object) -> str:
 def replacing(path: Path) -> Iterator[Path]:
     """A temporary name to write to, moved to `path` only if the writing succeeds: no half-written files."""
     part = path.with_name(f"{path.stem}.part{path.suffix}")
-    yield part
+    try:
+        yield part
+    except BaseException:   # Ctrl+C included
+        if part.exists():
+            part.unlink()
+        raise
     os.replace(part, path)
 
 

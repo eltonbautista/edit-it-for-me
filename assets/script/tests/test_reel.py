@@ -13,10 +13,17 @@ SCRIPT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPT_DIR))
 
 import reel  # noqa: E402
+import transcribe  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
 
 PERIOD = 0.8
+
+
+@pytest.fixture(autouse=True)
+def no_whisper(monkeypatch):
+    """Every render transcribes its clips; a stand-in that hears nothing keeps real Whisper out of these tests."""
+    monkeypatch.setattr(transcribe, "whisper", lambda language: lambda wav: [])
 
 
 def ff(*args):
@@ -86,7 +93,7 @@ def test_the_users_cuts_file_is_never_changed_and_nothing_is_left_behind(project
     there = {path.name for path in project.iterdir()}
     reel.run(project, say=lambda _: None)
     assert (project / "cuts.txt").read_text() == before
-    assert {path.name for path in project.iterdir()} - there == {"reel.mp4", ".reel-cache", "status.json"}
+    assert {path.name for path in project.iterdir()} - there == {"reel.mp4", ".reel-cache", "status.json", "transcripts"}
 
 
 def test_without_beat_sync_the_cuts_are_left_as_written(project):
@@ -120,14 +127,15 @@ def test_a_missing_music_file_is_reported_before_anything_is_rendered(project):
 def test_captions_from_a_stand_in_transcriber_are_burned_in(project):
     heard = []
 
-    def transcribe(path):
-        heard.append(level(path, 0.5, 2))
+    def listen(path):
+        if path.name == "sound.wav":                                 # the reel's sound, not a clip being transcribed
+            heard.append(level(path, 0.5, 2))
         return [{"start": 0.5, "end": 2.0, "text": "Hello there", "no_speech_prob": 0.0, "avg_logprob": -0.2,
                  "compression_ratio": 1.0, "words": [{"start": 0.5, "end": 1.2, "word": " Hello"}, {"start": 1.2, "end": 2.0, "word": " there"}]}]
     log, say = messages()
     plain = reel.run(project, {"beatSync": False}, say=say)
     shutil.copy(plain, project / "plain.mp4")
-    reel.run(project, {"beatSync": False, "captions": True}, say=say, transcriber=transcribe)
+    reel.run(project, {"beatSync": False, "captions": True}, say=say, transcriber=listen)
     assert any("caption(s) burned in" in m for m in log)
     assert heard and heard[0] > -60                                  # it was given the reel's sound to listen to
 
@@ -533,6 +541,27 @@ def test_a_clip_that_cuts_txt_would_read_as_a_comment_is_left_out_and_said_so(tm
     reel.run(tmp_path, say=say)
     assert "#2 take" not in (tmp_path / "cuts.txt").read_text()
     assert any("#2 take.mp4" in m and "rename" in m for m in log)
+
+
+def test_following_a_reference_a_first_cut_is_highlights_even_when_set_to_everything(with_reference):
+    (with_reference / "cuts.txt").unlink()
+    (with_reference / "reel.settings.json").write_text(json.dumps({"reference": "ref.mp4", "beatSync": False, "firstCut": "everything"}))
+    reel.run(with_reference, say=lambda _: None)
+    assert (with_reference / "cuts.txt").read_text().startswith("# Suggested by suggest.py")
+
+
+# ---------------------------------------------------------------- transcripts
+
+def test_the_clips_in_the_cuts_are_transcribed_before_rendering_and_only_once(project):
+    shutil.copy(project / "a.mp4", project / "unused.mp4")
+    log, say = messages()
+    reel.run(project, {"beatSync": False}, say=say)
+    assert sorted(path.name for path in (project / "transcripts").iterdir()) == ["a.mp4.json", "b.mp4.json"]
+    assert [m for m in log if m.startswith("Transcribing")] == ["Transcribing 1 of 2: a.mp4", "Transcribing 2 of 2: b.mp4"]
+    assert log.index("Transcribing 2 of 2: b.mp4") < log.index("Rendering 3 cuts...")
+    log.clear()
+    reel.run(project, {"beatSync": False}, say=say)
+    assert not any(m.startswith("Transcribing") for m in log)
 
 
 # ---------------------------------------------------------------- nothing outside the folder

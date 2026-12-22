@@ -165,7 +165,7 @@ def group_words(words: Sequence[Word], max_chars: int = MAX_CHARS, max_lines: in
 
 # ---------------------------------------------------------------- Whisper
 
-def whisper_segments(path: Path, model_name: str, language: Optional[str]) -> List[dict]:
+def whisper_segments(path: Path, model_name: str, language: Optional[str], prompt: Optional[str] = None) -> List[dict]:
     """Runs Whisper (faster-whisper, on this machine) in THIS process. make_transcriber() runs it in a child instead."""
     try:
         from faster_whisper import WhisperModel
@@ -176,8 +176,9 @@ def whisper_segments(path: Path, model_name: str, language: Optional[str]) -> Li
     except Exception:
         print(f"Downloading the Whisper '{model_name}' model (once; it is kept for next time)...", file=sys.stderr)
         model = WhisperModel(model_name, compute_type="int8")
+    # hotwords, not initial_prompt: without conditioning on earlier text, initial_prompt only reaches the first 30 s
     segments, info = model.transcribe(str(path), language=language, word_timestamps=True, vad_filter=True,
-                                      condition_on_previous_text=False)
+                                      condition_on_previous_text=False, hotwords=prompt)
     if language is None and info.language_probability < LANGUAGE_MIN:
         return []   # Whisper could not even tell what language it is: there is no speech to caption
     return [{"start": s.start, "end": s.end, "text": s.text, "no_speech_prob": s.no_speech_prob,
@@ -186,7 +187,8 @@ def whisper_segments(path: Path, model_name: str, language: Optional[str]) -> Li
             for s in segments]
 
 
-def make_transcriber(model_name: str = "small", language: Optional[str] = None) -> Transcriber:
+def make_transcriber(model_name: str = "small", language: Optional[str] = None,
+                     prompt: Optional[str] = None) -> Transcriber:
     """
     Whisper in a child process. OpenCV (used by reframe.py and junk.py) and Whisper's audio library each bundle
     the same macOS framework, and loading both in one process can crash it, so they never share one.
@@ -195,6 +197,8 @@ def make_transcriber(model_name: str = "small", language: Optional[str] = None) 
         cmd = [sys.executable, str(Path(__file__).resolve()), "--segments-json", str(path), "--model", model_name]
         if language:
             cmd += ["--language", language]
+        if prompt:
+            cmd += ["--prompt", prompt]
         env = dict(os.environ, PYTHONWARNINGS="ignore", CT2_VERBOSE="0")
         result = subprocess.run(cmd, capture_output=True, text=True, env=env)
         if result.returncode:
@@ -286,9 +290,10 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     p.add_argument("--language", help="e.g. en (default: Whisper decides, and no captions if it is unsure)")
     p.add_argument("--model", default="small", help="Whisper model size (default small)")
     p.add_argument("--segments-json", action="store_true", help=argparse.SUPPRESS)   # used by make_transcriber
+    p.add_argument("--prompt", help=argparse.SUPPRESS)   # used by make_transcriber
     args = p.parse_args(argv)
     if args.segments_json:
-        print(json.dumps(whisper_segments(args.video, args.model, args.language)))
+        print(json.dumps(whisper_segments(args.video, args.model, args.language, args.prompt)))
         return
     if not args.video.exists():
         sys.exit(f"{args.video} not found")

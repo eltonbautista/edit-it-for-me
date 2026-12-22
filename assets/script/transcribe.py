@@ -1,0 +1,167 @@
+"""
+transcribe.py - when each word is said, for every clip in the edit.
+
+transcripts/<clip name>.json holds the words of one clip, timed from the clip's start, and its loudness for the
+waveform. It is made once: after that it belongs to the app, which keeps the user's corrections in it, so it is only
+made again when the clip's size changes. A clip in a subfolder has its transcript in the same subfolder of
+transcripts/, so two clips with the same file name stay apart.
+"""
+import json
+import os
+import tempfile
+import wave
+from pathlib import Path
+from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
+
+import numpy as np
+
+import captions
+import settings
+import soundtrack
+from render import CACHE, replacing
+
+FOLDER = "transcripts"
+VERSION = 1
+MODEL = "small"
+# Whisper tends to tidy "um" and "uh" away; a prompt that has them encourages it to keep them.
+FILLERS = "Um, uh, so, like, you know, hmm. I, I was, uh, thinking, um, that..."
+
+WINDOW = soundtrack.RATE // 100   # samples in the 10 ms one loudness value covers
+PER_PEAK = 5                      # loudness windows in one waveform peak: 20 a second
+CHUNK = WINDOW * 1000             # samples read at a time, so an hour of sound is never all in memory
+QUIET_AT = 0.35                   # of the way from the clip's quiet level (p10) to its loud level (p90)
+QUIET_RUN = 15                    # windows of quiet (0.15 s) before a word's end is trimmed
+SHORTEST = 0.08                   # seconds a trimmed word keeps
+
+Word = Dict[str, Any]
+
+
+def whisper(language: Optional[str]) -> captions.Transcriber:
+    """Whisper set up for transcripts. The filler prompt is English, so only English (or unknown) speech gets it."""
+    return captions.make_transcriber(MODEL, language, FILLERS if language in (None, "en") else None)
+
+
+def tighten(words: List[Word], loudness: np.ndarray) -> List[Word]:
+    """
+    Whisper stretches words over the silence next to them, so quiet is trimmed off both ends of each word.
+    `loudness` is in dB, one value per 10 ms. A word with nothing loud in it is left alone: there is nothing to go by.
+    """
+    if not loudness.size:
+        return words
+    low, high = np.percentile(loudness, [10, 90])
+    threshold = low + QUIET_AT * (high - low)
+    out = []
+    for word in words:
+        start, end = word["start"], word["end"]
+        first, last = round(start * 100), round(end * 100)
+        loud = np.flatnonzero(loudness[first:last] >= threshold)
+        if loud.size:
+            if loud[0] >= QUIET_RUN:
+                start = round(min((first + loud[0]) / 100, end - SHORTEST), 3)
+            if last - first - 1 - loud[-1] >= QUIET_RUN:
+                end = round(max((first + loud[-1] + 1) / 100, start + SHORTEST), 3)
+        out.append({**word, "start": float(start), "end": float(end)})
+    return out
+
+
+def _clip_name(folder: Path, clip: Path) -> str:
+    """The clip's path from the project folder, however cuts.txt wrote it ("./a.mp4" and "a.mp4" are one clip)."""
+    name = os.path.relpath(clip, folder)
+    if name.split(os.sep)[0] == "..":   # a full path that reaches the folder by another route
+        name = str(clip.resolve().relative_to(folder.resolve()))
+    return Path(name).as_posix()
+
+
+def _path(folder: Path, name: str) -> Path:
+    return settings.inside(folder, f"{FOLDER}/{name}.json", f"the transcript of {name}")
+
+
+def _read(path: Path) -> Optional[dict]:
+    """The transcript in `path`, or None when it is not one (edited by hand into something else, say)."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        whole = (data["version"] == VERSION and isinstance(data["size"], int)
+                 and all(isinstance(w["text"], str) and w["start"] <= w["end"] for w in data["words"]))
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    return data if whole else None
+
+
+def load(folder: Path, clip: str) -> Optional[dict]:
+    """The transcript of `clip` (as cuts.txt names it); None if missing, unreadable or for another clip size."""
+    src = settings.inside(folder, clip, "a transcript's clip")
+    data = _read(_path(folder, _clip_name(folder, src)))
+    return data if data and src.is_file() and data["size"] == src.stat().st_size else None
+
+
+def _listen_to(pcm: Path, wav: Path) -> Tuple[np.ndarray, List[int]]:
+    """
+    Writes the mono wav Whisper listens to, timed from the clip's start like the picture. Returns the loudness in dB
+    per 10 ms and the waveform peaks, 0..100 with the clip's loudest at 100.
+    """
+    samples = soundtrack.samples(pcm)
+    loudness: List[float] = []
+    highest: List[float] = []
+    with wave.open(str(wav), "wb") as out:
+        out.setnchannels(1)
+        out.setsampwidth(2)
+        out.setframerate(soundtrack.RATE)
+        for at in range(0, len(samples), CHUNK):
+            mono = samples[at:at + CHUNK].mean(axis=1, dtype=np.float32)
+            out.writeframes(mono.astype(np.int16).tobytes())
+            whole = np.pad(mono, (0, -len(mono) % WINDOW)).reshape(-1, WINDOW)
+            rms = np.sqrt(np.mean(np.square(whole / 32768), axis=1))
+            loudness += (20 * np.log10(np.maximum(rms, 1 / 32768))).tolist()
+            highest += np.abs(whole).max(axis=1).tolist()
+    peaks = [max(highest[i:i + PER_PEAK]) for i in range(0, len(highest), PER_PEAK)]
+    loudest = max(peaks, default=0) or 1
+    return np.array(loudness), [round(100 * peak / loudest) for peak in peaks]
+
+
+def _transcribe(folder: Path, clip: Path, name: str, language: Optional[str], transcriber: captions.Transcriber) -> dict:
+    pcm = soundtrack.clip_sound(clip, folder / CACHE)
+    words: List[Word] = []
+    peaks: List[int] = []
+    if pcm.stat().st_size:   # a clip with no sound has nothing to hear
+        with tempfile.TemporaryDirectory() as tmp:
+            wav = Path(tmp) / "clip.wav"
+            loudness, peaks = _listen_to(pcm, wav)
+            heard = captions.words_of(transcriber(wav))
+        words = tighten([{"start": round(w.start, 3), "end": round(w.end, 3), "text": w.text, "speaker": None}
+                         for w in heard], loudness)
+    return {"version": VERSION, "clip": name, "size": clip.stat().st_size, "language": language,
+            "words": words, "peaks": peaks}
+
+
+def ensure(folder: Path, clips: Sequence[Path], language: Optional[str], transcriber: captions.Transcriber,
+           say: Callable[[str], None]) -> Dict[str, dict]:
+    """
+    The transcripts of `clips` by clip name, making the ones that are missing or were made from a clip of another
+    size. A clip Whisper fails on is said and left out. Stops, rather than overwrite it, on a transcript it can't
+    read: it may hold the user's corrections.
+    """
+    out: Dict[str, dict] = {}
+    missing: Dict[str, Tuple[Path, Path]] = {}
+    for clip in clips:
+        name = _clip_name(folder, clip)
+        path = _path(folder, name)
+        data = _read(path) if path.exists() else None
+        if path.exists() and data is None:
+            raise SystemExit(f"{FOLDER}/{name}.json can't be read, so it has been left alone. Put it right, "
+                             "or delete it to transcribe the clip again.")
+        if data and data["size"] == clip.stat().st_size:
+            out[name] = data
+        else:
+            missing[name] = (clip, path)
+    for n, (name, (clip, path)) in enumerate(missing.items(), 1):
+        say(f"Transcribing {n} of {len(missing)}: {name}")
+        try:
+            data = _transcribe(folder, clip, name, language, transcriber)
+        except RuntimeError as err:
+            say(f"Note: no transcript for {name}: {str(err).strip().splitlines()[-1]}")
+            continue
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with replacing(path) as part, part.open("w", encoding="utf-8") as written:
+            json.dump(data, written, ensure_ascii=False)
+        out[name] = data
+    return out

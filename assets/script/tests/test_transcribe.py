@@ -1,0 +1,219 @@
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+SCRIPT_DIR = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SCRIPT_DIR))
+
+import captions  # noqa: E402
+import transcribe  # noqa: E402
+
+pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
+
+
+def make_clip(path: Path, sound: str = "sine=frequency=300:duration=2") -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    args = ["-f", "lavfi", "-i", "color=c=gray:s=160x120:r=30:d=2"]
+    if sound:
+        args += ["-f", "lavfi", "-i", sound, "-c:a", "aac", "-shortest"]
+    subprocess.run(["ffmpeg", "-y", "-v", "error", *args, "-c:v", "libx264", "-pix_fmt", "yuv420p", str(path)],
+                   check=True, capture_output=True)
+    return path
+
+
+def heard(*words):
+    """A stand-in for Whisper that hears `words` as (start, end, text), and remembers what it was given."""
+    calls = []
+
+    def listen(wav):
+        calls.append(wav.stat().st_size)
+        if not words:
+            return []
+        return [{"start": words[0][0], "end": words[-1][1], "text": " ".join(w[2] for w in words),
+                 "words": [{"start": a, "end": b, "word": f" {t}"} for a, b, t in words]}]
+
+    listen.calls = calls
+    return listen
+
+
+def quiet(_):
+    pass
+
+
+def saved(folder: Path, name: str) -> dict:
+    return json.loads((folder / "transcripts" / f"{name}.json").read_text(encoding="utf-8"))
+
+
+# ---------------------------------------------------------------- tightening
+
+def loudness_with_speech(*spans, seconds=7.0):
+    out = np.full(round(seconds * 100), -60.0)
+    for start, end in spans:
+        out[round(start * 100):round(end * 100)] = -20.0
+    return out
+
+
+def word(start, end, text="and,"):
+    return {"start": start, "end": end, "text": text, "speaker": None}
+
+
+def test_a_word_stretched_over_a_pause_is_tightened():
+    loudness = loudness_with_speech((0.0, 4.4), (6.0, 6.3))
+    (got,) = transcribe.tighten([word(4.46, 6.24)], loudness)
+    assert got["start"] == pytest.approx(6.0, abs=0.03) and got["end"] == 6.24
+    (got,) = transcribe.tighten([word(6.0, 6.9)], loudness)
+    assert got["start"] == 6.0 and got["end"] == pytest.approx(6.3, abs=0.03)
+
+
+def test_tightening_leaves_short_gaps_and_keeps_a_word_long_enough():
+    loudness = loudness_with_speech((0.0, 4.4), (5.0, 5.02))
+    assert transcribe.tighten([word(4.3, 4.5)], loudness) == [word(4.3, 4.5)]          # 0.1 s of quiet is part of speech
+    (got,) = transcribe.tighten([word(4.6, 5.02)], loudness)
+    assert got["start"] == pytest.approx(4.94) and got["end"] == 5.02                  # not cut down to 0.02 s
+
+
+def test_a_word_with_nothing_loud_in_it_is_left_where_whisper_put_it():
+    loudness = loudness_with_speech((0.0, 4.4))
+    assert transcribe.tighten([word(5.0, 5.6, "um")], loudness) == [word(5.0, 5.6, "um")]
+
+
+# ---------------------------------------------------------------- one file per clip
+
+def test_a_transcript_holds_the_words_and_twenty_peaks_a_second(tmp_path):
+    clip = make_clip(tmp_path / "a.mp4", "aevalsrc=0.5*sin(1884*t)*gt(t\\,1):d=2")
+    said = []
+    got = transcribe.ensure(tmp_path, [clip], "en", heard((1.0, 1.5, "Hello")), said.append)
+    data = saved(tmp_path, "a.mp4")
+    assert got == {"a.mp4": data}
+    assert {k: data[k] for k in ("version", "clip", "size", "language")} == {
+        "version": 1, "clip": "a.mp4", "size": clip.stat().st_size, "language": "en"}
+    assert data["words"] == [word(1.0, 1.5, "Hello")]
+    assert len(data["peaks"]) == pytest.approx(40, abs=1)
+    assert max(data["peaks"][:18]) <= 2 and min(data["peaks"][22:38]) >= 90 and max(data["peaks"]) == 100
+    assert said == ["Transcribing 1 of 1: a.mp4"]
+
+
+def test_a_transcript_is_made_once_and_the_users_corrections_survive(tmp_path):
+    clips = [make_clip(tmp_path / "a.mp4"), make_clip(tmp_path / "b.mp4")]
+    transcribe.ensure(tmp_path, clips[:1], None, heard((0.0, 0.5, "Helo")), quiet)
+    path = tmp_path / "transcripts" / "a.mp4.json"
+    path.write_text(path.read_text().replace("Helo", "Hello"))
+    listen, said = heard((0.0, 0.5, "Helo")), []
+    got = transcribe.ensure(tmp_path, clips, None, listen, said.append)
+    assert got["a.mp4"]["words"][0]["text"] == "Hello" and "Hello" in path.read_text()
+    assert len(listen.calls) == 1 and said == ["Transcribing 1 of 1: b.mp4"]
+
+
+def test_a_changed_clip_is_transcribed_again(tmp_path):
+    clip = make_clip(tmp_path / "a.mp4")
+    transcribe.ensure(tmp_path, [clip], None, heard((0.0, 0.5, "old")), quiet)
+    make_clip(clip, "sine=frequency=900:duration=1")
+    assert transcribe.load(tmp_path, "a.mp4") is None
+    transcribe.ensure(tmp_path, [clip], None, heard((0.0, 0.5, "new")), quiet)
+    assert transcribe.load(tmp_path, "a.mp4")["words"][0]["text"] == "new"
+
+
+@pytest.mark.parametrize("sound", ["sine=frequency=300:duration=2", ""])
+def test_a_clip_without_speech_gets_an_empty_word_list(tmp_path, sound):
+    clip = make_clip(tmp_path / "a.mp4", sound)
+    listen = heard()
+    transcribe.ensure(tmp_path, [clip], None, listen, quiet)
+    assert saved(tmp_path, "a.mp4")["words"] == []
+    assert len(listen.calls) == (1 if sound else 0)          # Whisper is not asked about a clip with no sound
+
+
+def test_odd_file_names_work(tmp_path):
+    names = ["Zoë's take #2.mp4", "b.mp4", "sub/b.mp4"]
+    clips = [make_clip(tmp_path / name) for name in names]
+    got = transcribe.ensure(tmp_path, clips, None, heard(), quiet)
+    assert list(got) == names
+    for name in names:
+        assert saved(tmp_path, name)["clip"] == name and transcribe.load(tmp_path, name) == got[name]
+    assert transcribe.load(tmp_path, "./b.mp4") == got["b.mp4"]
+    listen = heard()
+    transcribe.ensure(tmp_path, [tmp_path / "sub" / ".." / "b.mp4"], None, listen, quiet)   # the same clip, written another way
+    assert listen.calls == []
+    alias = tmp_path.parent / f"{tmp_path.name}-alias"
+    alias.symlink_to(tmp_path)
+    assert list(transcribe.ensure(tmp_path, [alias / "b.mp4"], None, listen, quiet)) == ["b.mp4"]   # a full path through a link
+    assert listen.calls == []
+
+
+@pytest.mark.parametrize("text", ["not json {", "[]", '{"version": 1, "size": 1}'])
+def test_a_transcript_that_cannot_be_read_stops_and_is_left_alone(tmp_path, text):
+    clip = make_clip(tmp_path / "a.mp4")
+    (tmp_path / "transcripts").mkdir()
+    path = tmp_path / "transcripts" / "a.mp4.json"
+    path.write_text(text)
+    assert transcribe.load(tmp_path, "a.mp4") is None
+    with pytest.raises(SystemExit, match="transcripts/a.mp4.json can't be read"):
+        transcribe.ensure(tmp_path, [clip], None, heard(), quiet)
+    assert path.read_text() == text
+
+
+def test_a_transcripts_folder_that_leads_elsewhere_is_refused(tmp_path):
+    folder, elsewhere = tmp_path / "project", tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    clip = make_clip(folder / "a.mp4")
+    (folder / "transcripts").symlink_to(elsewhere)
+    with pytest.raises(SystemExit, match="outside the project folder"):
+        transcribe.ensure(folder, [clip], None, heard(), quiet)
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_an_interrupted_write_leaves_no_partial_file(tmp_path, monkeypatch):
+    clip = make_clip(tmp_path / "a.mp4")
+
+    def interrupted(data, out, **_):
+        out.write('{"version": 1, "wor')
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(transcribe.json, "dump", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        transcribe.ensure(tmp_path, [clip], None, heard(), quiet)
+    assert list((tmp_path / "transcripts").iterdir()) == []
+
+
+def test_a_clip_whisper_fails_on_is_said_and_the_others_are_still_transcribed(tmp_path):
+    clips = [make_clip(tmp_path / "a.mp4"), make_clip(tmp_path / "b.mp4")]
+    listen, said = heard(), []
+
+    def fail_first(wav):
+        if not said[1:]:
+            raise RuntimeError("Whisper failed:\nTraceback...\nValueError: no such language")
+        return listen(wav)
+
+    got = transcribe.ensure(tmp_path, clips, "xx", fail_first, said.append)
+    assert list(got) == ["b.mp4"] and not (tmp_path / "transcripts" / "a.mp4.json").exists()
+    assert "Note: no transcript for a.mp4: ValueError: no such language" in said
+
+
+@pytest.mark.parametrize("language, prompted", [(None, True), ("en", True), ("fr", False)])
+def test_the_filler_prompt_is_only_for_english(monkeypatch, language, prompted):
+    asked = []
+    monkeypatch.setattr(captions, "make_transcriber", lambda *args: asked.append(args))
+    transcribe.whisper(language)
+    assert asked == [("small", language, transcribe.FILLERS if prompted else None)]
+
+
+# ---------------------------------------------------------------- real Whisper
+
+def _model_cached() -> bool:
+    return any(Path.home().glob(".cache/huggingface/hub/models--Systran--faster-whisper-small"))
+
+
+@pytest.mark.skipif(not (shutil.which("say") and _model_cached()), reason="needs macOS say and the cached Whisper model")
+def test_real_whisper_keeps_fillers(tmp_path):
+    speech = tmp_path / "speech.aiff"
+    subprocess.run(["say", "-v", "Samantha", "-o", str(speech), "So, um, I started the company in, uh, twenty nineteen"], check=True)
+    clip = tmp_path / "talk.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=c=gray:s=160x120:r=30:d=8", "-i", str(speech),
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(clip)], check=True, capture_output=True)
+    words = transcribe.ensure(tmp_path, [clip], "en", transcribe.whisper("en"), quiet)["talk.mp4"]["words"]
+    said = [w["text"].strip(",.…").lower() for w in words]
+    assert "um" in said and "uh" in said
