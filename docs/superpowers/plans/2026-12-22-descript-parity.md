@@ -165,7 +165,7 @@ writeTranscript(transcript: Transcript): Promise<void>
 // EditOp: { op: 'set'; cuts: Cut[] }     ProjectAction: { type: 'undo' } | { type: 'redo' } | { type: 'setTranscript'; transcript: Transcript }
 ```
 
-**Decisions:** transcripts load with the project and again when `status` changes. `setTranscript` saves like settings do and reports a failure the same way. History holds 100 steps; an edit clears `future`; `cuts.txt` changed by someone else clears both. Cmd/Ctrl+Z and Shift+Cmd/Ctrl+Z work anywhere except in a text field. Store file names may contain one folder (`transcripts/a.json`); reject `..`.
+**Decisions:** transcripts load with the project and again when `status` changes. `setTranscript` saves like settings do and reports a failure the same way. History holds 100 steps; an edit clears `future`; `cuts.txt` changed by someone else clears both. Cmd/Ctrl+Z and Shift+Cmd/Ctrl+Z work anywhere except in a text field. Transcript files mirror the clip's place: `sub/b.mp4` is in `transcripts/sub/b.mp4.json`, and its `clip` field is the path from the project folder with `/` and no leading `./`; look clips up by that same normalised name. So store file names may contain folders; reject `..`, empty parts and absolute paths.
 
 - [ ] **Tests:** contract: round trip, missing folder, broken JSON left out, `..` refused; reducer: undo, redo, edit after undo, cap of 100, outside change clears history, undo marks dirty; keys ignored inside inputs.
 - [ ] **Implement**, checks, commit `feat: load transcripts, undo and redo`, push.
