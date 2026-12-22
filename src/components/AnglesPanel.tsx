@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { nameOf } from '../core/clipName'
-import { MAX_CAMERAS, speakersIn, suggestMain } from '../core/cameras'
+import { clearNames, MAX_CAMERAS, speakersIn, suggestMain } from '../core/cameras'
 import { lookup } from '../core/lookup'
 import type { CameraAngle, ReelSettings } from '../core/types'
 import { useProject } from '../state/useProject'
@@ -22,6 +22,10 @@ export function AnglesPanel() {
   /** What was chosen before a camera was unticked: who was on each, and which was the main one. */
   const [known, setKnown] = useState<ReadonlyMap<string, string | null>>(new Map())
   const [picked, setPicked] = useState<string | null>(null)
+  /** Who was on each camera while a clip was the main one, so that changing back restores it. */
+  const [namedIn, setNamedIn] = useState<ReadonlyMap<string, ReadonlyMap<string, string | null>>>(new Map())
+  /** What the last change of main camera cleared, in words. */
+  const [cleared, setCleared] = useState('')
 
   const ticked = on ? settings.angles : few
   const chosen = ticked.map((angle) => nameOf(angle.file))
@@ -30,8 +34,28 @@ export function AnglesPanel() {
   if (files.length < 2) return null
 
   const update = (patch: Partial<ReelSettings>) => dispatch({ type: 'setSettings', settings: { ...settings, ...patch } })
+  /** `next`, with its speakers read in its main clip's script when that is no longer `from`, the one they are from. */
+  const renamed = (next: CameraAngle[], from: string | null) => {
+    const to = nameOf(next[0].file)
+    if (from === null || to === from) return next
+    const before = namedIn.get(to)
+    const read = clearNames(next, lookup(transcripts, to))
+    const result = next.map((angle, i) => {
+      const speaker = before?.get(nameOf(angle.file))
+      return speaker === undefined ? read[i] : { ...angle, speaker }
+    })
+    setNamedIn(new Map(namedIn).set(from, new Map(ticked.map((angle) => [nameOf(angle.file), angle.speaker]))))
+    setKnown(new Map(result.map((angle) => [nameOf(angle.file), angle.speaker])))
+    const lost = next.filter((angle, i) => angle.speaker !== null && result[i].speaker === null)
+    if (lost.length) {
+      const list = lost.map((angle) => `${nameOf(angle.file)} (${angle.speaker})`).join(' and ')
+      setCleared(`Cleared who is on ${list}: those names were from ${from}'s script.`)
+    }
+    return result
+  }
   const save = (next: CameraAngle[]) => {
-    if (next.length > 1) return update({ angles: next })
+    setCleared('')
+    if (next.length > 1) return update({ angles: renamed(next, on ? chosen[0] : picked) })
     setFew(next)
     if (on) update({ angles: [] })
   }
@@ -80,7 +104,7 @@ export function AnglesPanel() {
               <select aria-label="Main camera" value={main}
                 onChange={(event) => {
                   setPicked(event.target.value)
-                  update({ angles: first(settings.angles, event.target.value) })
+                  save(first(settings.angles, event.target.value))
                 }}>
                 {chosen.map((file) => <option key={file} value={file}>{file}</option>)}
               </select>
@@ -101,7 +125,7 @@ export function AnglesPanel() {
                   <span>Who is on {file}</span>
                   <select aria-label={`Who is on ${file}`} value={angle.speaker ?? ''}
                     onChange={(event) =>
-                      update({ angles: settings.angles.map((a) => (a === angle ? { ...a, speaker: event.target.value || null } : a)) })}>
+                      save(settings.angles.map((a) => (a === angle ? { ...a, speaker: event.target.value || null } : a)))}>
                     <option value="">Nobody chosen</option>
                     {speakers.map((name) => <option key={name} value={name}>{name}</option>)}
                     {angle.speaker !== null && !speakers.includes(angle.speaker) && <option value={angle.speaker}>{angle.speaker}</option>}
@@ -112,6 +136,7 @@ export function AnglesPanel() {
             <p className="opt__hint">
               {transcript ? `The names are those in ${main}'s script.` : `The speakers can be chosen once ${main} is transcribed.`}
             </p>
+            {cleared && <p className="opt__problem" role="status">{cleared}</p>}
             {unknown.map((name) => <p key={name} className="opt__problem">No word in {main} is by {name}.</p>)}
             {twice.map((name) => <p key={name} className="opt__problem">Two cameras show {name}: only the first is used for them.</p>)}
 

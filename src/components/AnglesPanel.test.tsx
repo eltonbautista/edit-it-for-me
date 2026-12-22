@@ -82,8 +82,7 @@ describe('AnglesPanel', () => {
   })
 
   it('turns off below two cameras and keeps the other choices', async () => {
-    const { user } = setup({}, two)
-    await user.selectOptions(main(), 'guest.mp4')
+    const { user } = setup({}, { angles: [two.angles[1], two.angles[0]] })
     await user.click(tick('host.mp4'))
     expect(state.settings.angles).toEqual([])
     expect(tick('guest.mp4')).toBeChecked()
@@ -93,9 +92,54 @@ describe('AnglesPanel', () => {
   })
 
   it('changes which camera is the main one', async () => {
-    const { user } = setup({}, two)
+    const { user } = setup({}, { angles: two.angles.map((a) => ({ ...a, speaker: null })) })
     await user.selectOptions(main(), 'guest.mp4')
-    expect(state.settings.angles).toEqual([two.angles[1], two.angles[0]])
+    expect(state.settings.angles.map((a) => a.file)).toEqual(['guest.mp4', 'host.mp4'])
+    expect(panel()).not.toHaveTextContent('Cleared')
+  })
+
+  const withGuest = { ...transcripts, 'guest.mp4': transcript('guest.mp4', 'Speaker 1', 'Speaker 2', 'Bo') }
+
+  it('clears automatic names when another camera becomes the main one, and says so', async () => {
+    const { user } = setup({ transcripts: withGuest }, two)
+    await user.selectOptions(main(), 'guest.mp4')
+    expect(state.settings.angles).toEqual([{ file: 'guest.mp4', speaker: null }, { file: 'host.mp4', speaker: null }])
+    expect(panel()).toHaveTextContent(
+      "Cleared who is on guest.mp4 (Speaker 2) and host.mp4 (Speaker 1): those names were from host.mp4's script.")
+  })
+
+  it('keeps a typed name the new main clip has, and clears one it lacks', async () => {
+    const angles = [{ file: 'host.mp4', speaker: 'Bo' }, { file: 'guest.mp4', speaker: 'Ana' }]
+    const { user } = setup({ transcripts: withGuest }, { angles })
+    await user.selectOptions(main(), 'guest.mp4')
+    expect(state.settings.angles).toEqual([{ file: 'guest.mp4', speaker: null }, { file: 'host.mp4', speaker: 'Bo' }])
+    expect(panel()).toHaveTextContent('Cleared who is on guest.mp4 (Ana)')
+  })
+
+  it('keeps typed names while the new main clip is not transcribed', async () => {
+    const angles = [{ file: 'host.mp4', speaker: 'Speaker 1' }, { file: 'guest.mp4', speaker: 'Ana' }]
+    const { user } = setup({}, { angles })
+    await user.selectOptions(main(), 'guest.mp4')
+    expect(state.settings.angles).toEqual([{ file: 'guest.mp4', speaker: 'Ana' }, { file: 'host.mp4', speaker: null }])
+  })
+
+  it('brings the names back when the main camera is changed back', async () => {
+    const { user } = setup({ transcripts: withGuest }, two)
+    await user.selectOptions(main(), 'guest.mp4')
+    await user.selectOptions(who('guest.mp4'), 'Bo')
+    await user.selectOptions(main(), 'host.mp4')
+    expect(state.settings.angles).toEqual(two.angles)
+    expect(panel()).not.toHaveTextContent('Cleared')
+    await user.selectOptions(main(), 'guest.mp4')
+    expect(state.settings.angles[0]).toEqual({ file: 'guest.mp4', speaker: 'Bo' })
+  })
+
+  it('clears them too when unticking the main camera makes another one the main one', async () => {
+    const angles = [...two.angles, { file: 'wide.mp4', speaker: null }]
+    const { user } = setup({ transcripts: withGuest }, { angles })
+    await user.click(tick('host.mp4'))
+    expect(state.settings.angles).toEqual([{ file: 'guest.mp4', speaker: null }, { file: 'wide.mp4', speaker: null }])
+    expect(panel()).toHaveTextContent('Cleared who is on guest.mp4 (Speaker 2)')
   })
 
   it('offers the speakers of the main clip for each camera', async () => {
