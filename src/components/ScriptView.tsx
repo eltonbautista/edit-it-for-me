@@ -1,0 +1,204 @@
+import { useLayoutEffect, useMemo, useRef } from 'react'
+import type { KeyboardEvent, MouseEvent, RefObject } from 'react'
+import { clipName } from '../core/clipName'
+import { hiddenAfter, insertCuts, paragraphs, removeWords, restoreAfter, scriptWords, takeWords } from '../core/script'
+import type { ScriptWord, Transcripts } from '../core/script'
+import type { Cut } from '../core/types'
+import { useWordSelection } from '../hooks/useWordSelection'
+import { useProject } from '../state/useProject'
+import { ScriptParagraph } from './ScriptParagraph'
+import type { Gap } from './ScriptParagraph'
+
+type Block =
+  | { key: string; file: string }
+  /** `first`: where the paragraph's first word is in the whole script. */
+  | { key: string; speaker: string | null; words: ScriptWord[]; first: number; gaps: Gap[] }
+
+/** What the script shows, top to bottom: paragraphs, and a named block wherever a clip has no words to show. */
+function layout(cuts: Cut[], words: ScriptWord[], transcripts: Transcripts): Block[] {
+  const blocks: Block[] = []
+  const gaps: { after: number; cutId: string; count: number }[] = []
+  const seen = new Map<string, number>()
+  let done = 0
+  let next = 0
+
+  // Paragraph keys name the first word's place in its clip, not its cut, so splitting a cut doesn't remount them.
+  const addParagraphs = () => {
+    for (const { speaker, words: inside } of paragraphs(words.slice(done, next))) {
+      const id = `${clipName(inside[0].file)}:${inside[0].index}`
+      const copy = seen.get(id) ?? 0
+      seen.set(id, copy + 1)
+      blocks.push({ key: `${id}#${copy}`, speaker, words: inside, first: done, gaps: [] })
+      done += inside.length
+    }
+  }
+
+  cuts.forEach((cut, i) => {
+    const name = clipName(cut.file)
+    if (name === null || !transcripts[name]?.words.length) {
+      addParagraphs()
+      const previous = blocks.at(-1)
+      const repeated = previous && 'file' in previous && clipName(previous.file) === name
+      if (!repeated) blocks.push({ key: cut.id, file: cut.file })
+    }
+    while (words[next]?.cutIndex === i) next++
+    const count = hiddenAfter(cuts, i, transcripts).length
+    if (count > 0) gaps.push({ after: next, cutId: cut.id, count })
+  })
+  addParagraphs()
+
+  for (const { after, cutId, count } of gaps) {
+    const home = blocks.find((b) => 'words' in b && (after === 0 || (after > b.first && after <= b.first + b.words.length)))
+    if (home && 'words' in home) home.gaps.push({ at: after - home.first, cutId, count })
+  }
+  return blocks
+}
+
+const sameFootage = (a: Cut[], b: Cut[]) =>
+  a.length === b.length && a.every((cut, i) => cut.file === b[i].file && cut.start === b[i].start && cut.end === b[i].end)
+
+interface ScriptViewProps {
+  /** Show this word in the player. */
+  onSeek(word: ScriptWord): void
+  /** The key of the word being spoken. */
+  currentKey: string | null
+  /** The footage last cut or copied. Held by the caller, so it outlives a visit to the storyboard. */
+  clipboardRef: RefObject<Cut[]>
+}
+
+/** The edit as a document: deleting, moving and restoring words changes which footage plays. */
+export function ScriptView({ onSeek, currentKey, clipboardRef }: ScriptViewProps) {
+  const { state, dispatch } = useProject()
+  const { doc, transcripts, readOnly, conflict } = state
+  const cuts = doc.cuts
+  const blocked = readOnly || conflict !== null
+
+  // useMemo is Vue's computed(): worked out again only when the cuts or the transcripts change.
+  const words = useMemo(() => scriptWords(cuts, transcripts), [cuts, transcripts])
+  const blocks = useMemo(() => layout(cuts, words, transcripts), [cuts, words, transcripts])
+  const { from, to, selected, place, handlers } = useWordSelection(words)
+  const root = useRef<HTMLDivElement>(null)
+
+  // The spoken word changes several times a second, so it is marked on the element itself and nothing re-renders.
+  useLayoutEffect(() => {
+    const at = words.findIndex((w) => w.key === currentKey)
+    const span = at < 0 ? undefined : root.current?.querySelectorAll('[data-w]')[at]
+    span?.setAttribute('aria-current', 'true')
+    return () => span?.removeAttribute('aria-current')
+  }, [currentKey, words])
+
+  const set = (next: Cut[]) => dispatch({ type: 'edit', edit: { op: 'set', cuts: next } })
+
+  const remove = (targets: ScriptWord[], at: number) => {
+    set(removeWords(cuts, targets, transcripts))
+    place(at)
+  }
+
+  const copy = () => {
+    const pieces = takeWords(cuts, selected, transcripts)
+    if (pieces.length === 0) return false
+    clipboardRef.current = pieces
+    // The text is for pasting elsewhere; if the browser refuses, the footage is still copied for here.
+    navigator.clipboard?.writeText(selected.map((w) => w.word.text).join(' ')).catch(console.error)
+    return true
+  }
+
+  /** Puts the copied footage in at the cursor, or in place of the selection. */
+  const paste = () => {
+    const pieces = clipboardRef.current
+    if (pieces.length === 0 || from < 0 || sameFootage(pieces, takeWords(cuts, selected, transcripts))) return
+    const base = selected.length ? removeWords(cuts, selected, transcripts) : cuts
+    try {
+      set(insertCuts(base, pieces, words[to] ?? null, transcripts))
+    } catch (error) {
+      if (error instanceof RangeError) return // the word to paste before went out with the selection
+      throw error
+    }
+    place(from + scriptWords(pieces, transcripts).length)
+  }
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.target !== event.currentTarget) return // a restore button keeps its own keys
+    const key = (event.metaKey || event.ctrlKey) && !event.altKey ? `mod+${event.key.toLowerCase()}` : event.key
+    if (key === 'Delete' || key === 'Backspace') {
+      event.preventDefault()
+      const at = selected.length || key === 'Delete' ? from : from - 1
+      const targets = selected.length ? selected : words.slice(at, at + 1)
+      if (!blocked && at >= 0 && targets.length) remove(targets, at)
+    } else if (key === 'mod+c' || key === 'mod+x') {
+      event.preventDefault()
+      if (key === 'mod+x' && blocked) return
+      if (selected.length && copy() && key === 'mod+x') remove(selected, from)
+    } else if (key === 'mod+v') {
+      event.preventDefault()
+      if (!blocked) paste()
+    } else if (key === 'Enter') {
+      if (words[from]) onSeek(words[from])
+    } else {
+      handlers.onKeyDown(event)
+    }
+  }
+
+  const onClick = (event: MouseEvent<HTMLDivElement>) => {
+    const target = event.target as Element
+    const cutId = target.closest('[data-restore]')?.getAttribute('data-restore')
+    if (cutId) {
+      set(restoreAfter(cuts, cuts.findIndex((cut) => cut.id === cutId)))
+      root.current?.focus({ preventScroll: true }) // the button that had the focus is gone
+    } else if (!event.shiftKey && from === to && words[from] && target.closest('[data-w]')) {
+      onSeek(words[from])
+    }
+  }
+
+  const count = selected.length
+  const announcement = count
+    ? `${count} ${count === 1 ? 'word' : 'words'} selected`
+    : from < 0 ? '' : words[from] ? `Cursor before ${words[from].word.text}` : 'Cursor at the end'
+
+  return (
+    <section className="script">
+      {Object.keys(transcripts).length === 0 && <p className="board__empty">Start the render command to transcribe your clips.</p>}
+      {cuts.length === 0 && <p className="board__empty">No cuts yet. Ask Claude to write cuts.txt, or add a cut in the storyboard.</p>}
+      {words.length > 0 && (
+        <p className="script__hint" id="script-keys">
+          Drag to select. Delete removes. ⌘/Ctrl with X, C or V moves or copies. Enter jumps to the word at the cursor.
+        </p>
+      )}
+      <div
+        ref={root}
+        className="script__text"
+        role="application"
+        aria-label="Script"
+        aria-describedby={words.length > 0 ? 'script-keys' : undefined}
+        tabIndex={0}
+        onMouseDown={handlers.onMouseDown}
+        onMouseOver={handlers.onMouseOver}
+        onKeyDown={onKeyDown}
+        onClick={onClick}
+      >
+        {blocks.map((block) => {
+          if ('file' in block) {
+            return <div key={block.key} className="script__clip">{block.file} <span>no transcript</span></div>
+          }
+          const length = block.words.length
+          const local = (at: number) => Math.min(Math.max(at - block.first, 0), length)
+          // the cursor between two paragraphs belongs to the second; only the very end belongs to the last
+          const here = from === to && from >= block.first && (from < block.first + length || from === words.length)
+          return (
+            <ScriptParagraph
+              key={block.key}
+              speaker={block.speaker}
+              words={block.words}
+              gaps={block.gaps}
+              selFrom={local(from)}
+              selTo={local(to)}
+              caret={here ? from - block.first : -1}
+              blocked={blocked}
+            />
+          )
+        })}
+      </div>
+      <p className="visually-hidden" aria-live="polite">{announcement}</p>
+    </section>
+  )
+}

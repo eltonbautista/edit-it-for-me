@@ -46,20 +46,22 @@ interface Timeline {
   index: number[]
 }
 
-/** The timeline of a cut's clip, or null when it has no transcript. Each clip is sorted only once. */
+/** Sorted once per list of words: a correction makes a new list, so an entry never goes stale. */
+const sorted = new WeakMap<Word[], Timeline>()
+
+/** The timeline of a cut's clip, or null when it has no transcript. */
 function timelines(transcripts: Transcripts): (file: string) => Timeline | null {
-  const made = new Map<string, Timeline>()
   return (file) => {
     const name = clipName(file)
-    const transcript = name === null ? undefined : transcripts[name]
-    if (name === null || !transcript) return null
-    let timeline = made.get(name)
+    const words = name === null ? undefined : transcripts[name]?.words
+    if (!words) return null
+    let timeline = sorted.get(words)
     if (!timeline) {
-      const sorted = transcript.words
+      const order = words
         .map((word, index) => ({ word, index, mid: (word.start + word.end) / 2 }))
         .sort((a, b) => a.mid - b.mid)
-      timeline = { words: sorted.map((s) => s.word), mids: sorted.map((s) => s.mid), index: sorted.map((s) => s.index) }
-      made.set(name, timeline)
+      timeline = { words: order.map((o) => o.word), mids: order.map((o) => o.mid), index: order.map((o) => o.index) }
+      sorted.set(words, timeline)
     }
     return timeline
   }

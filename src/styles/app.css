@@ -84,6 +84,30 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 .menu button { border: 0; background: transparent; text-align: left; padding: 8px 10px; border-radius: 7px; font: 600 13px var(--font-ui); }
 .menu button:hover:not(:disabled) { background: var(--bg); }
 
+/* script and storyboard tabs */
+.tabs { display: flex; gap: 4px; margin: 14px 24px 0; border-bottom: 1px solid var(--ln); }
+.tabs__tab { border: 0; border-bottom: 3px solid transparent; background: none; padding: 6px 12px; font: 600 14px var(--font-ui); color: var(--t2); }
+.tabs__tab[aria-selected='true'] { border-bottom-color: var(--ac); color: var(--tx); font-weight: 800; }
+
+/* script: the edit, read like a document */
+.script { padding: 18px 24px 40px; max-width: calc(68ch + 48px); font: 17px/1.8 var(--font-ui); display: flex; flex-direction: column; gap: 10px; }
+.script__hint { margin: 0; font-size: 12px; line-height: 1.5; color: var(--t2); }
+.script__text { background: var(--pn); border: 1px solid var(--ln); border-radius: 14px; padding: 20px 24px; cursor: text; user-select: none; }
+.script__text:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.script__clip { margin: 0 0 14px; padding: 8px 12px; border: 1px dashed var(--t3); border-radius: 9px; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
+.script__clip span { font-weight: 400; color: var(--t2); }
+/* off-screen paragraphs are not laid out, which keeps an hour of talk quick */
+.para { content-visibility: auto; contain-intrinsic-size: auto 110px; padding: 0 2px 14px; }
+.para__who { font-size: 12px; font-weight: 700; letter-spacing: 0.04em; color: var(--t3); }
+.para__text { margin: 0; overflow-wrap: anywhere; }
+/* selected, under the cursor and being spoken each differ by shape as well as colour */
+.w--sel { background: var(--acs); text-decoration: underline 2px var(--ac); text-underline-offset: 5px; }
+.w--caret { box-shadow: -2px 0 0 var(--ink); }
+.w--caret-end { box-shadow: 2px 0 0 var(--ink); }
+.w[aria-current] { outline: 2px solid var(--ink); border-radius: 3px; }
+.para__gap { border: 1px dashed var(--t3); border-radius: 6px; background: var(--bg); padding: 0 6px; font: 600 12px/1.6 var(--font-ui); color: var(--t2); vertical-align: 1px; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
 /* project layout: board + right column */
 .project { display: grid; grid-template-columns: 1fr 312px; grid-template-rows: 72px 1fr; min-height: 100vh; }
 .project .main__head { grid-column: 1 / -1; }
