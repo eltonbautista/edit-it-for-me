@@ -9,8 +9,9 @@ Design: `docs/superpowers/specs/2026-12-08-edit-it-for-me-design.md`
 Plan: `docs/superpowers/plans/2026-12-08-edit-it-for-me.md`
 Mockup (option B was chosen): `assets/reel-studio-3-directions.html`
 Scripts: `assets/script/reel_maker.py` (do not modify), `assets/script/summarize.py`, and the pipeline built around them:
-`reel.py` (orchestrator), `suggest.py`, `junk.py`, `beats.py`, `reframe.py`, `captions.py`, `audiomix.py`, `narrate.py`, `style.py` (takes a reference video apart), `settings.py`.
-`reel.py` renders with `reel_maker.py` without music, then does captions and the whole mix itself; it reads `reel.settings.json`,
+`reel.py` (orchestrator), `render.py`, `soundtrack.py`, `suggest.py`, `junk.py`, `beats.py`, `reframe.py`, `captions.py`, `audiomix.py`, `narrate.py`, `style.py` (takes a reference video apart), `settings.py`.
+`reel.py` renders frame-exact itself (`render.py` for the picture, `soundtrack.py` for the sound; `reel_maker.py` supplies only the
+`cuts.txt` reader and the pause finder), then does captions and the whole mix; it keeps `.reel-cache/` in the project folder; it reads `reel.settings.json`,
 so `assets/script/settings.py` and `ReelSettings` in `src/core/types.ts` must keep the same keys and defaults (a pytest checks it).
 
 ## Commands

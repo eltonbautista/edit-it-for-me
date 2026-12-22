@@ -11,9 +11,10 @@ It reads everything from the folder, so there is nothing to type:
   cuts.txt             which parts of which clips (made for you from the footage if it is missing)
   narration.txt        optional voiceover, one line per cut, spoken with macOS `say`
 
-Steps: suggest cuts if there are none -> snap cuts to the music's beat -> follow faces in landscape clips ->
-render (reel_maker.py) -> burn captions -> mix music and narration -> reel.mp4. Your cuts.txt is never changed
-by the beat snapping: the snapped timings are used for the render only.
+Steps: suggest cuts if there are none -> snap cuts to the music's beat -> take out pauses -> follow faces in
+landscape clips -> render (render.py, soundtrack.py) -> burn captions -> mix music and narration -> reel.mp4. Your
+cuts.txt is never changed by the beat snapping: the snapped timings are used for the render only.
+.reel-cache/ keeps what has been encoded and decoded, so the next render only does what changed.
 """
 import argparse
 import os
@@ -21,12 +22,15 @@ import shutil
 import subprocess
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Sequence
 
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_DIR = SCRIPT_DIR.parent.parent
 WORK = ".reel-work"
+CACHE = ".reel-cache"
 OUTPUT = "reel.mp4"
 WATCHED = ("cuts.txt", "reel.settings.json", "narration.txt")   # plus the music and voiceover files named in the settings
 
@@ -43,42 +47,22 @@ def _imports():
     """The heavy modules, imported only when a reel is made (so the re-exec above can happen first)."""
     sys.path.insert(0, str(SCRIPT_DIR))
     try:
-        import audiomix, beats, captions, narrate, reframe, settings, style, suggest  # noqa: F401
+        import audiomix, beats, captions, narrate, reframe, render, settings, soundtrack, style, suggest  # noqa: F401
         import reel_maker, summarize  # noqa: F401
     except ImportError as err:
         sys.exit(f"Missing {err.name}. One-time setup: python3 -m venv .venv && .venv/bin/pip install -r assets/script/requirements.txt")
     return sys.modules
 
 
-def _cut_line(name: str, start: float, end: Optional[float]) -> str:
-    return f"{name} {start:.3f} {end:.3f}" if end is not None else f"{name} {start:.3f} end"
-
-
-VIDEO_START = 0.0214   # reel_maker's pictures start this late in every file it writes (measured)
-
-
-def picture_delay(video: Path, lengths: Sequence[float]) -> float:
-    """
-    How far behind the plan the cuts actually land in the rendered picture, in seconds: found by looking for the
-    hard cuts between different clips near where they should be. With none to look at, the constant start delay.
-    """
-    planned, t = [], 0.0
-    for length in lengths[:-1]:
-        t += length
-        planned.append(t)
-    cmd = ["ffmpeg", "-hide_banner", "-nostats", "-i", str(video), "-an",
-           "-vf", "scale=96:-2,select='gt(scene,0.25)',showinfo", "-f", "null", "-"]
-    err = subprocess.run(cmd, capture_output=True, text=True).stderr
-    found = [float(line.split("pts_time:")[1].split()[0]) for line in err.splitlines() if "pts_time:" in line]
-    offsets = []
-    for p in planned:
-        near = [f - p for f in found if abs(f - p) <= 0.25]
-        if near:
-            offsets.append(min(near, key=abs))
-    if not offsets:
-        return VIDEO_START
-    offsets.sort()
-    return max(0.0, min(0.12, offsets[len(offsets) // 2]))
+def _trimmed(shots: Sequence, frames: int) -> List:
+    """The shots, cut off after `frames` frames."""
+    out = []
+    for shot in shots:
+        if frames <= 0:
+            break
+        out.append(replace(shot, frames=min(shot.frames, frames)))
+        frames -= shot.frames
+    return out
 
 
 def run(folder: Path, overrides: Optional[Dict[str, Any]] = None, say: Callable[[str], None] = print,
@@ -86,7 +70,7 @@ def run(folder: Path, overrides: Optional[Dict[str, Any]] = None, say: Callable[
     """Makes FOLDER/reel.mp4. `transcriber` replaces Whisper (for tests)."""
     m = _imports()
     audiomix, beats, captions, narrate, reframe = m["audiomix"], m["beats"], m["captions"], m["narrate"], m["reframe"]
-    style = m["style"]
+    style, render, soundtrack = m["style"], m["render"], m["soundtrack"]
     settings, suggest, reel_maker, summarize = m["settings"], m["suggest"], m["reel_maker"], m["summarize"]
     started = time.time()
 
@@ -126,7 +110,6 @@ def run(folder: Path, overrides: Optional[Dict[str, Any]] = None, say: Callable[
         say(f"Wrote cuts.txt with {len(found.picks)} cuts: delete the ones you don't want")
 
     segments = reel_maker.load_segments(folder, cuts_file, output)
-    starts = [seg.start for seg in segments]
     lengths = [seg.length for seg in segments]
     follow_reference = profile is not None and bool(s["matchPacing"])
     if follow_reference:
@@ -163,7 +146,22 @@ def run(folder: Path, overrides: Optional[Dict[str, Any]] = None, say: Callable[
                 say("No clear beat in the music: the cuts are left as written")
         music = song
 
-    # 3. narration: check it fits before spending time rendering
+    # 3. the pieces of footage each cut plays, without its pauses when those are to go
+    pieces = [[(seg.src, seg.start, length)] for seg, length in zip(segments, lengths)]
+    if s["removeSilence"]:
+        def spoken_parts(seg, length):
+            if not seg.info.has_audio:
+                return [(seg.src, seg.start, length)]
+            cut = reel_maker.Segment(seg.src, seg.start, seg.start + length, seg.info)
+            return [(seg.src, seg.start + a, b - a)
+                    for a, b in reel_maker.speech_ranges(cut, float(s["silenceDb"]), float(s["minSilence"]))]
+
+        with ThreadPoolExecutor() as pool:
+            pieces = list(pool.map(spoken_parts, segments, lengths))
+    fps = reel_maker.FPS
+    lengths = [sum(shot.frames for shot in render.make_shots(cut, fps)) / fps for cut in pieces]   # as they will play
+
+    # 4. narration: check it fits before spending time rendering
     voices: List = []
     narration_file = folder / "narration.txt"
     spoken = None
@@ -182,53 +180,45 @@ def run(folder: Path, overrides: Optional[Dict[str, Any]] = None, say: Callable[
                 sys.exit("narration.txt has a line that is just '@': write the recording's file name after it, like @scene2.m4a")
             if name and not (folder / name).is_file():
                 sys.exit(f"narration.txt points at the recording {folder / name}, which is not there")
-        if s["removeSilence"]:
-            say("Note: with 'remove pauses' on, narration timing follows the cuts as written, so it may drift")
 
     work = folder / WORK
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir()
     try:
-        # 4. follow faces in landscape clips
-        names = [Path(os.path.relpath(seg.src, folder)).as_posix() for seg in segments]
-        new_starts: List[float] = list(starts)
-        ends: List[Optional[float]] = [starts[i] + lengths[i] for i in range(len(segments))]
-        if s["reframe"]:
-            for i, seg in enumerate(segments):
-                info = summarize.probe_clip(seg.src)
-                display = (info["width"], info["height"])
-                if not reframe.needs_reframe(*display):
-                    continue
-                dst = work / f"cut{i:02d}.mp4"
-                if reframe.reframe_cut(seg.src, starts[i], ends[i], dst, display):
-                    say(f"Following the face in {seg.src.name} ({starts[i]:.1f}-{ends[i]:.1f} s)")
-                    names[i], new_starts[i], ends[i] = Path(os.path.relpath(dst, folder)).as_posix(), 0.0, None
-
-        # 5. render the picture and the clips' own sound
-        final_cuts = work / "cuts.txt"
-        final_cuts.write_text("\n".join(_cut_line(n, a, b) for n, a, b in zip(names, new_starts, ends)) + "\n", encoding="utf-8")
-        base = work / "base.mp4"
-        cmd = [sys.executable, str(SCRIPT_DIR / "reel_maker.py"), str(folder), "-o", str(base), "--cuts", str(final_cuts),
-               "--fit", s["fit"]]
-        if s["removeSilence"]:
-            cmd += ["--remove-silence", "--silence-db", str(s["silenceDb"]), "--min-silence", str(s["minSilence"])]
-        if not s["normalize"]:
-            cmd += ["--no-normalize"]
-        if s["maxLength"] is not None:
-            cmd += ["--max-length", str(s["maxLength"])]
-        say(f"Rendering {len(segments)} cuts...")
-        result = subprocess.run(cmd, capture_output=True, text=True)
-        if result.returncode:
-            sys.exit(f"The render failed:\n{(result.stderr or result.stdout).strip()[-1200:]}")
-        video = base
-        delay = picture_delay(base, lengths) if (music is not None or spoken or recording) else 0.0
+        shots = render.make_shots([piece for cut in pieces for piece in cut], fps)
+        if s["maxLength"]:
+            shots = _trimmed(shots, round(s["maxLength"] * fps))
+        cache = folder / CACHE
+        fmt = render.Format(reel_maker.W, reel_maker.H, fps)
+        try:
+            # 5. follow faces in landscape clips, then render the picture and the clips' own sound
+            crops = {}
+            if s["reframe"]:
+                sizes = {src: summarize.probe_clip(src) for src in {shot.src for shot in shots}}
+                for shot in shots:
+                    start, end = shot.start / fps, (shot.start + shot.frames) / fps
+                    display = (sizes[shot.src]["width"], sizes[shot.src]["height"])
+                    crop = reframe.crop_filter(shot.src, start, end, display, fmt.width / fmt.height, cache=cache)
+                    if crop:
+                        say(f"Following the face in {shot.src.name} ({start:.1f}-{end:.1f} s)")
+                        crops[shot] = crop
+            say(f"Rendering {len(segments)} cuts...")
+            video = render.render_picture(shots, fmt, s["fit"], cache, crops, say)
+            sounds = {src: soundtrack.clip_sound(src, cache) for src in {shot.src for shot in shots}}
+            sound = work / "sound.wav"
+            soundtrack.assemble(shots, fps, sounds, sound)
+            for unused in set(cache.glob("sound-*")) - set(sounds.values()):   # decoded sound is big: 690 MB an hour
+                unused.unlink()
+        except RuntimeError as err:
+            sys.exit(f"The render failed:\n{str(err)[-1200:]}")
 
         # 6. captions
         if s["captions"]:
             say("Listening for speech to caption...")
             transcribe = transcriber or captions.make_transcriber()
             captioned = work / "captioned.mp4"
-            made = captions.caption_video(base, captioned, (reel_maker.W, reel_maker.H), transcribe)
+            # the picture is silent, so Whisper listens to the sound that goes with it
+            made = captions.caption_video(video, captioned, (fmt.width, fmt.height), lambda _: transcribe(sound))
             say(f"{len(made)} caption(s) burned in" if made else "No believable speech, so no captions")
             if made:
                 video = captioned
@@ -242,15 +232,15 @@ def run(folder: Path, overrides: Optional[Dict[str, Any]] = None, say: Callable[
                     length = audiomix.duration(folder / name)
                     if length > room:
                         say(f"Note: {name} runs {length:.1f} s but its cut has {room:.1f} s: it will carry on into the next cut")
-                    voices.append((folder / name, start + delay))
+                    voices.append((folder / name, start))
                     continue
                 dst = work / f"line{n}.aiff"
                 narrate.speak_to_fit(n, text, room, dst, s["voice"], 175)
-                voices.append((dst, start + delay))
+                voices.append((dst, start))
 
         if recording is not None:
             say(f"Laying {recording.name} over the reel at {float(s['voiceoverStart']):g} s")
-            voices.append((recording, float(s["voiceoverStart"]) + delay))
+            voices.append((recording, float(s["voiceoverStart"])))
 
         # 8. the soundtrack
         music_file = None
@@ -261,8 +251,8 @@ def run(folder: Path, overrides: Optional[Dict[str, Any]] = None, say: Callable[
                             "-vn", "-c:a", "pcm_s16le", str(music_file)], check=True)
         say("Mixing the sound...")
         final = work / "final.mp4"
-        audiomix.mix(video, final, music=music_file, music_volume=float(s["musicVolume"]), duck=bool(s["duck"]), voices=voices,
-                     music_delay=delay)
+        audiomix.mix(video, sound, final, music=music_file, music_volume=float(s["musicVolume"]), duck=bool(s["duck"]),
+                     voices=voices, normalize=bool(s["normalize"]))
         os.replace(final, output)   # the app never sees a half-written reel
     finally:
         shutil.rmtree(work, ignore_errors=True)

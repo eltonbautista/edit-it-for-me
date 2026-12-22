@@ -1,11 +1,12 @@
 """
 reframe.py - keep the person in frame when a landscape clip is cropped to vertical.
 
-reel_maker.py crops to the middle of the picture. For a clip that is wider than 9:16 this module finds the
-faces over the cut (OpenCV, 2 samples a second), smooths where the crop should be, and writes a copy of that
-cut already cropped to 9:16 around them. reel_maker.py then renders the copy, where its own crop changes nothing.
-A cut with no face in it is left alone (the middle crop stays).
+Fitting a clip that is wider than the reel throws away its sides. This module finds the faces over a shot (OpenCV,
+2 samples a second), smooths where the crop should be and gives ffmpeg's crop filter for it, which render.py applies
+before fitting. A shot with no face in it is left alone (the middle crop stays).
 """
+import json
+import math
 import subprocess
 from pathlib import Path
 from typing import Callable, List, Optional, Sequence, Tuple
@@ -13,25 +14,29 @@ from typing import Callable, List, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
+from render import cache_name, replacing
+
 ASPECT = 9 / 16
 SAMPLE_FPS = 2
 STEP = 1.0                # seconds between the crop positions the path is made of
 DETECT_WIDTH = 640        # frames are looked at this wide
 MAX_PAN = 0.35            # the crop never moves faster than this fraction of its own width per second
 MIN_FACE = 0.04           # a face must be at least this fraction of the picture's height
+MARGIN = 5                # seconds either side of a shot that its path also looks at, so cuts close together agree
+FACES_VERSION = 1         # raise when the way faces are found changes, so cached positions are looked for again
 
 Sample = Tuple[float, Optional[float]]   # (seconds into the cut, face centre x as a fraction of the picture width, or None)
 Detector = Callable[[np.ndarray], Optional[float]]
 
 
-def needs_reframe(width: int, height: int) -> bool:
-    """Wider than 9:16 by enough that cropping throws away a real part of the picture."""
-    return width / height > ASPECT * 1.15
+def needs_reframe(width: int, height: int, aspect: float = ASPECT) -> bool:
+    """Wider than the reel by enough that cropping throws away a real part of the picture."""
+    return width / height > aspect * 1.15
 
 
-def crop_width(width: int, height: int) -> int:
-    """Width of the 9:16 window at full height (even, never wider than the picture)."""
-    return min(width, int(round(height * ASPECT / 2)) * 2)
+def crop_width(width: int, height: int, aspect: float = ASPECT) -> int:
+    """Width of the reel-shaped window at full height (even, never wider than the picture)."""
+    return min(width, int(round(height * aspect / 2)) * 2)
 
 
 # ---------------------------------------------------------------- finding the faces
@@ -103,59 +108,67 @@ def crop_path(samples: Sequence[Sample], duration: float, frame_w: int, crop_w: 
 
 
 def x_expression(path: Sequence[Tuple[float, float]]) -> str:
-    """An ffmpeg expression in t for the crop's left edge, moving in straight lines between the path's points."""
-    if len(path) == 1:
-        return f"{path[0][1]:.1f}"
-    expr = f"{path[-1][1]:.1f}"
-    for (t0, x0), (t1, x1) in reversed(list(zip(path, path[1:]))):
-        expr = f"if(lt(t,{t1:.3f}),lerp({x0:.1f},{x1:.1f},(t-{t0:.3f})/{t1 - t0:.3f}),{expr})"
-    return expr
-
-
-# ---------------------------------------------------------------- writing the cropped cut
-
-def color_tags(path: Path) -> List[str]:
-    """ffmpeg options that keep the source's colour description, so an HDR clip is still read as HDR afterwards."""
-    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
-                          "stream=color_primaries,color_transfer,color_space,pix_fmt", "-of", "default=nw=1", str(path)],
-                         capture_output=True, text=True).stdout
-    fields = dict(line.split("=", 1) for line in out.splitlines() if "=" in line)
-    args: List[str] = []
-    for key, flag in (("color_primaries", "-color_primaries"), ("color_transfer", "-color_trc"), ("color_space", "-colorspace")):
-        if fields.get(key) and fields[key] != "unknown":
-            args += [flag, fields[key]]
-    ten_bit = "10" in fields.get("pix_fmt", "")
-    return args + (["-pix_fmt", "yuv420p10le", "-profile:v", "high10"] if ten_bit else ["-pix_fmt", "yuv420p"])
-
-
-def reframe_cut(src: Path, start: float, end: Optional[float], dst: Path, display: Tuple[int, int],
-                detect: Detector = face_centre) -> bool:
     """
-    Writes dst: the cut [start, end] of src cropped to 9:16 around the faces in it. False (and no file) when the
-    cut needs no reframing or has no face in it.
+    An ffmpeg expression in t for the crop's left edge, moving in straight lines between the path's points. The tests
+    on t are nested as a balanced tree, because ffmpeg refuses an expression nested more than about 100 deep.
+    """
+    pieces = [f"lerp({x0:.1f},{x1:.1f},(t-{t0:.3f})/{t1 - t0:.3f})" for (t0, x0), (t1, x1) in zip(path, path[1:])]
+    pieces.append(f"{path[-1][1]:.1f}")   # holds after the last point
+
+    def choose(first: int, last: int) -> str:
+        if last - first == 1:
+            return pieces[first]
+        middle = (first + last) // 2
+        return f"if(lt(t,{path[middle][0]:.3f}),{choose(first, middle)},{choose(middle, last)})"
+
+    return choose(0, len(pieces))
+
+
+# ---------------------------------------------------------------- the crop for a shot
+
+def _face_positions(src: Path, first: int, last: int, display: Tuple[int, int], detect: Detector,
+                    cache: Optional[Path]) -> List[Sample]:
+    """
+    Samples `first` to `last` of the clip's own timeline (sample n is at n / SAMPLE_FPS seconds), timed from the
+    first one. With a cache folder, only moments that no earlier shot or render looked at are looked at now.
+    """
+    known = {}
+    store = None
+    if cache is not None:
+        cache.mkdir(parents=True, exist_ok=True)
+        store = cache / f"{cache_name('faces', src, FACES_VERSION, display)}.json"
+        if store.exists():
+            known = {int(n): centre for n, centre in json.loads(store.read_text(encoding="utf-8")).items()}
+    missing = [n for n in range(first, last) if n not in known]
+    if missing:
+        start = missing[0] / SAMPLE_FPS
+        found = sample_faces(src, start, (missing[-1] + 1) / SAMPLE_FPS, display, detect)
+        known.update(dict.fromkeys(missing))   # past the end of the picture there is no face to find
+        known.update({missing[0] + i: centre for i, (_, centre) in enumerate(found)})
+        if store is not None:
+            with replacing(store) as part:
+                part.write_text(json.dumps(known), encoding="utf-8")
+    return [((n - first) / SAMPLE_FPS, known[n]) for n in range(first, last)]
+
+
+def crop_filter(src: Path, start: float, end: float, display: Tuple[int, int], aspect: float,
+                detect: Detector = face_centre, cache: Optional[Path] = None) -> Optional[str]:
+    """
+    "w:h:x='...':y=0" for ffmpeg's crop, following the faces from `start` to `end` of the clip, with t counted from
+    `start`. None when the picture needs no reframing or no face is seen. `cache` keeps the face positions.
     """
     w, h = display
-    if not needs_reframe(w, h):
-        return False
-    length = (end if end is not None else _duration(src)) - start
-    samples = sample_faces(src, start, end, display, detect)
-    cw = crop_width(w, h)
-    path = crop_path(samples, length, w, cw)
-    if path is None:
-        return False
-    cmd = ["ffmpeg", "-y", "-v", "error", "-ss", f"{start:.3f}"]
-    if end is not None:
-        cmd += ["-to", f"{end:.3f}"]
-    cmd += ["-i", str(src), "-vf", f"crop={cw}:{h}:x='{x_expression(path)}':y=0",
-            "-c:v", "libx264", "-preset", "veryfast", "-crf", "15", *color_tags(src),
-            "-c:a", "aac", "-b:a", "192k", str(dst)]
-    result = subprocess.run(cmd, capture_output=True, text=True)
-    if result.returncode:
-        raise RuntimeError(f"reframing {src.name} failed:\n{result.stderr.strip()[-600:]}")
-    return True
-
-
-def _duration(path: Path) -> float:
-    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
-                         check=True, capture_output=True, text=True).stdout
-    return float(out.strip())
+    if not needs_reframe(w, h, aspect):
+        return None
+    begin = max(0, math.floor(start) - MARGIN)   # whole seconds, so that every shot's path has the same points
+    until = math.ceil(end) + MARGIN
+    samples = _face_positions(src, begin * SAMPLE_FPS, until * SAMPLE_FPS, display, detect, cache)
+    if not any(c is not None and start - STEP / 2 <= begin + t <= end + STEP / 2 for t, c in samples):
+        return None
+    cw = crop_width(w, h, aspect)
+    path = crop_path(samples, until - begin, w, cw)
+    assert path is not None   # a face was just seen
+    path = [(t + begin - start, x) for t, x in path]
+    path = [point for i, point in enumerate(path)   # only the points around the shot itself
+            if (i + 1 == len(path) or path[i + 1][0] > 0) and (i == 0 or path[i - 1][0] < end - start)]
+    return f"{cw}:{h}:x='{x_expression(path)}':y=0"

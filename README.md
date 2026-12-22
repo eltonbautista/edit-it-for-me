@@ -138,7 +138,7 @@ If a link can't be downloaded (Instagram and TikTok sometimes refuse, or ask for
 | **Captions** | Whisper transcribes what is said and burns subtitles in. Every line is checked first (confidence, repeats, stray characters) so wind and engine noise don't become words. A clip with no real speech gets no captions. | **Burn in captions** |
 | **Narration** | Speaks one line per cut from `narration.txt` with a computer voice (macOS `say`). | `narration.txt` and **Narration voice** |
 | **Recordings** | Uses your own recording for a cut (`@scene2.m4a` in `narration.txt`), or one recording over the whole reel. | **Voiceover file** |
-| **The mix** | Blends the clips' sound, the song (fades in and out, optional lowering under speech) and the voice, levelled so each can be heard, and timed to where the cuts really land. | The audio options |
+| **The mix** | Blends the clips' sound, the song (fades in and out, optional lowering under speech) and the voice, levelled so each can be heard. The picture lands exactly where planned, so everything stays in time. | The audio options |
 
 ### In detail
 
@@ -153,7 +153,7 @@ If a link can't be downloaded (Instagram and TikTok sometimes refuse, or ask for
 - **Make it like this one (reference):** paste a YouTube, Instagram or TikTok link, or save a video in the folder and type its name, in the **Reference** box. `style.py` takes it apart on your computer: shot lengths and whether it speeds up, the music's tempo and whether the cuts land on the beat, loudness, brightness, how much moves, and one picture of twelve frames. The download (low resolution) is deleted as soon as it is measured; only `style.json`, `style.txt` and `style-sheet.jpg` stay, and `style.txt` is a few lines, so showing it to Claude costs a few hundred tokens instead of tens of thousands for frames. With **Match its pacing** on, your cuts are reshaped to its rhythm (same total length, same shape: slow start, quick middle...), a missing `cuts.txt` is suggested with its shot lengths and length, and if the reference clearly ignores the beat your cuts are not snapped to the song's beat either. Your `cuts.txt` is never rewritten. Instagram and TikTok sometimes refuse downloads: the box then shows the reason, and saving the video into the folder works every time.
 - **A recording per cut:** in `narration.txt`, write `@scene2.m4a` instead of a sentence and that file is used for the cut, starting 0.3 s in. Spoken lines and recordings can be mixed in one file. A recording longer than its cut gets a warning and carries on into the next cut.
 - **Your own voice, or another AI voice:** put a recording in the folder (a voice memo, or a file made by any other text-to-speech tool) and name it in "Voiceover file" (`voiceover`), with "Voiceover starts at" for where it begins in the reel. It replaces `narration.txt`, is levelled, and the music dips under it.
-- **The mix:** the clips' sound, the song (fade in and out, optional ducking) and the voice, levelled so each can be heard. Music and voice are timed against where the cuts really land in the picture.
+- **The mix:** the clips' sound, the song (fade in and out, optional ducking) and the voice, levelled so each can be heard. Every cut lands on its planned frame, so music and voice stay in time.
 
 Everything runs on your machine. Nothing is uploaded, and the app itself still never renders or calls an LLM.
 
@@ -262,6 +262,7 @@ The app and `reel.py` work with these files:
 | `style.json`, `style.txt`, `style-sheet.jpg` | `reel.py` (`style.py`) | The breakdown of your reference video |
 | `summary.txt`, `summary.json` | `summarize.py` | What's in each clip |
 | `reel.mp4` | `reel.py` | The latest render |
+| `.reel-cache/` | `reel.py` | Encoded shots, decoded sound and face positions, so a re-render only does what changed. Safe to delete. |
 | `.analysis-cache.json`, `.summary-cache.json` | the scripts | Hidden caches so a second run is fast |
 
 ### `cuts.txt` format
@@ -322,8 +323,8 @@ src/core        cuts.txt parser/serializer, cut operations, time helpers, comman
 src/store       ProjectStore interface, in-memory and File System Access stores, recent folders
 src/state       reducer and provider: sync, debounced saves, conflicts
 src/components  the Storyboard UI
-assets/script   reel.py (the one command), reel_maker.py (the renderer, unmodified), suggest.py, junk.py, beats.py,
-                reframe.py, captions.py, audiomix.py, narrate.py, style.py, summarize.py, settings.py
+assets/script   reel.py (the one command), render.py and soundtrack.py (frame-exact picture and sound),
+                reel_maker.py (the standalone tool, unmodified), suggest.py, junk.py, beats.py, reframe.py, captions.py, audiomix.py, narrate.py, style.py, summarize.py, settings.py
 docs/superpowers/  design spec and implementation plan
 ```
 

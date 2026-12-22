@@ -1,3 +1,4 @@
+import re
 import shutil
 import subprocess
 import sys
@@ -131,29 +132,57 @@ def test_the_real_face_detector_finds_the_face(walker):
     assert centres[0] < 0.4 and centres[-1] > 0.6      # it walks left to right
 
 
+def crop_of(filter_):
+    """(width, height, the crop's left edge as a function of t) from crop_filter's "w:h:x='...':y=0"."""
+    w, h, expr = re.fullmatch(r"(\d+):(\d+):x='(.*)':y=0", filter_).groups()
+    code = compile(expr.replace("if(", "if_("), "crop", "eval")
+    helpers = {"if_": lambda c, a, b: a if c else b, "lt": lambda a, b: a < b, "lerp": lambda a, b, f: a + (b - a) * f}
+    return int(w), int(h), lambda t: eval(code, dict(helpers, t=t))
+
+
 @needs_ffmpeg
 def test_reframing_keeps_a_walking_face_in_the_vertical_crop(tmp_path, walker):
+    filter_ = reframe.crop_filter(walker, 0.0, 6.0, (1280, 720), 9 / 16)
+    assert crop_of(filter_)[:2] == (404, 720)
     out = tmp_path / "vertical.mp4"
-    assert reframe.reframe_cut(walker, 0.0, 6.0, out, (1280, 720)) is True
-    size = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
-                           "-of", "csv=p=0", str(out)], capture_output=True, text=True).stdout.strip()
-    assert size == "404,720"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(walker), "-vf", f"crop={filter_}", "-c:v", "libx264",
+                    "-pix_fmt", "yuv420p", str(out)], check=True, capture_output=True)
     inside = reframe.sample_faces(out, 0.0, None, (404, 720))
     seen = [c for _, c in inside if c is not None]
     assert len(seen) >= len(inside) * 0.7              # the face is still in the picture throughout
-    # and a plain middle crop would have lost it at the start and the end
-    middle = reframe.sample_faces(walker, 0.0, None, (1280, 720), detect=lambda g: None)
-    assert all(c is None for _, c in middle)
 
 
 @needs_ffmpeg
-def test_a_cut_without_a_face_or_already_vertical_is_not_touched(tmp_path, walker):
-    assert reframe.reframe_cut(walker, 0.0, 2.0, tmp_path / "a.mp4", (1280, 720), detect=lambda g: None) is False
-    assert not (tmp_path / "a.mp4").exists()
-    assert reframe.reframe_cut(walker, 0.0, 2.0, tmp_path / "b.mp4", (1080, 1920)) is False
-    assert not (tmp_path / "b.mp4").exists()
+def test_a_cut_without_a_face_or_already_vertical_is_not_touched(walker):
+    assert reframe.crop_filter(walker, 0.0, 2.0, (1280, 720), 9 / 16, detect=lambda g: None) is None
+    assert reframe.crop_filter(walker, 0.0, 2.0, (1080, 1920), 9 / 16) is None
+    assert reframe.crop_filter(walker, 0.0, 2.0, (1280, 720), 16 / 9) is None
 
 
-def test_colour_tags_are_read_from_the_source(tmp_path, walker):
-    tags = reframe.color_tags(walker)
-    assert "-pix_fmt" in tags and tags[tags.index("-pix_fmt") + 1] == "yuv420p"
+@needs_ffmpeg
+def test_two_neighbouring_cuts_of_one_shot_share_the_crop(tmp_path, walker):
+    before = crop_of(reframe.crop_filter(walker, 0.0, 2.6, (1280, 720), 9 / 16, cache=tmp_path))[2]
+    after = crop_of(reframe.crop_filter(walker, 2.6, 6.0, (1280, 720), 9 / 16, cache=tmp_path))[2]
+    assert abs(before(2.6) - after(0.0)) < 2           # both say the same about that moment of the clip
+    assert after(2.0) > after(0.0) + 100               # and t counts from the cut's own start: it is still following
+
+
+@needs_ffmpeg
+def test_faces_already_looked_for_are_not_looked_for_again(tmp_path, walker):
+    looked = []
+
+    def detect(_):
+        looked.append(1)
+        return 0.5
+
+    first = reframe.crop_filter(walker, 0.0, 6.0, (1280, 720), 9 / 16, detect=detect, cache=tmp_path)
+    count = len(looked)
+    assert count and reframe.crop_filter(walker, 0.0, 6.0, (1280, 720), 9 / 16, detect=detect, cache=tmp_path) == first
+    assert len(looked) == count
+
+
+@needs_ffmpeg
+def test_a_long_shot_gives_an_expression_ffmpeg_accepts():
+    expr = reframe.x_expression([(float(t), float(t % 7)) for t in range(3600)])   # an hour, a position a second
+    subprocess.run(["ffmpeg", "-v", "error", "-f", "lavfi", "-i", "testsrc2=d=0.2:s=640x360", "-vf",
+                    f"crop=202:360:x='{expr}':y=0", "-f", "null", "-"], check=True, capture_output=True)

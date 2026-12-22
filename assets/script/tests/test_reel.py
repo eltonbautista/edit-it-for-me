@@ -81,9 +81,10 @@ def test_one_call_makes_the_reel_with_music_and_cuts_on_the_beat(project):
 
 def test_the_users_cuts_file_is_never_changed_and_nothing_is_left_behind(project):
     before = (project / "cuts.txt").read_text()
+    there = {path.name for path in project.iterdir()}
     reel.run(project, say=lambda _: None)
     assert (project / "cuts.txt").read_text() == before
-    assert not (project / ".reel-work").exists()
+    assert {path.name for path in project.iterdir()} - there == {"reel.mp4", ".reel-cache"}
 
 
 def test_without_beat_sync_the_cuts_are_left_as_written(project):
@@ -115,7 +116,10 @@ def test_a_missing_music_file_is_reported_before_anything_is_rendered(project):
 
 
 def test_captions_from_a_stand_in_transcriber_are_burned_in(project):
-    def transcribe(_):
+    heard = []
+
+    def transcribe(path):
+        heard.append(level(path, 0.5, 2))
         return [{"start": 0.5, "end": 2.0, "text": "Hello there", "no_speech_prob": 0.0, "avg_logprob": -0.2,
                  "compression_ratio": 1.0, "words": [{"start": 0.5, "end": 1.2, "word": " Hello"}, {"start": 1.2, "end": 2.0, "word": " there"}]}]
     log, say = messages()
@@ -123,6 +127,7 @@ def test_captions_from_a_stand_in_transcriber_are_burned_in(project):
     shutil.copy(plain, project / "plain.mp4")
     reel.run(project, {"beatSync": False, "captions": True}, say=say, transcriber=transcribe)
     assert any("caption(s) burned in" in m for m in log)
+    assert heard and heard[0] > -60                                  # it was given the reel's sound to listen to
 
     def frame(path):
         raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", "1.0", "-i", str(path), "-frames:v", "1", "-f", "rawvideo",
@@ -381,37 +386,71 @@ def test_a_failing_render_does_not_end_the_watch(project):
     assert any("Render failed: boom" in m for m in log) and any("Not rendered: still broken" in m for m in log)
 
 
-# ---------------------------------------------------------------- picture delay
+# ---------------------------------------------------------------- exact timing
 
-def colour_reel(tmp_path, boundaries, late=0.0):
-    """A 320x240 video with hard colour changes at `boundaries` seconds (+ late), 30 fps."""
-    colours = ["red", "green", "blue", "yellow", "white"]
-    parts, last = [], 0.0
-    for i, b in enumerate(boundaries + [boundaries[-1] + 2]):
-        end = b + (late if i < len(boundaries) else 0)
-        parts.append(f"color=c={colours[i % 5]}:s=320x240:d={end - last:.3f}:r=30")
-        last = end
-    inputs = []
-    for p in parts:
-        inputs += ["-f", "lavfi", "-i", p]
-    concat = "".join(f"[{i}:v]" for i in range(len(parts))) + f"concat=n={len(parts)}:v=1:a=0[v]"
-    out = tmp_path / "colours.mp4"
-    ff(*inputs, "-filter_complex", concat, "-map", "[v]", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(out))
-    return out
+def solid_clip(path: Path, color: str, sound: str = "sine=frequency=200:duration=6") -> None:
+    ff("-f", "lavfi", "-i", f"color=c={color}:s=360x640:r=30:d=6", "-f", "lavfi", "-i", sound,
+       "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(path))
 
 
-def test_the_picture_delay_is_measured_from_where_the_cuts_really_land(tmp_path):
-    video = colour_reel(tmp_path, [3.0, 6.0, 9.0], late=0.06)
-    delay = reel.picture_delay(video, [3.0, 3.0, 3.0, 2.0])
-    assert delay == pytest.approx(0.06, abs=0.04)
+def colour_changes(video: Path):
+    """The frames at which a red-and-blue reel changes colour."""
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(video), "-vf", "scale=1:1", "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                         capture_output=True, check=True).stdout
+    red = [raw[i] > raw[i + 2] for i in range(0, len(raw), 3)]
+    return [i for i in range(1, len(red)) if red[i] != red[i - 1]], len(red)
 
 
-def test_with_no_visible_cuts_the_constant_start_delay_is_used(tmp_path):
-    ff("-f", "lavfi", "-i", "color=c=red:s=320x240:d=6:r=30", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(tmp_path / "flat.mp4"))
-    assert reel.picture_delay(tmp_path / "flat.mp4", [3.0, 3.0]) == reel.VIDEO_START
+def test_cuts_land_on_the_planned_frame(tmp_path):
+    solid_clip(tmp_path / "red.mp4", "red")
+    solid_clip(tmp_path / "blue.mp4", "blue")
+    cuts = [(("red.mp4", "blue.mp4")[i % 2], 0.1 + 0.21 * i, 0.31 + 0.017 * (i % 5)) for i in range(20)]
+    (tmp_path / "cuts.txt").write_text("".join(f"{name} {start:.3f} {start + length:.3f}\n" for name, start, length in cuts))
+    reel.run(tmp_path, say=lambda _: None)
+
+    changes, frames = colour_changes(tmp_path / "reel.mp4")
+    planned = [round(30 * sum(length for _, _, length in cuts[:i + 1])) for i in range(len(cuts))]
+    assert len(changes) == len(cuts) - 1
+    assert all(abs(found - at) <= 1 for found, at in zip(changes + [frames], planned))
 
 
-def test_the_music_is_delayed_to_match_the_late_picture():
-    from audiomix import build_graph
-    assert "adelay=60:all=1,volume=" in build_graph(0, True, 0.5, False, 8.0, 1.5, music_delay_ms=60)
-    assert "adelay" not in build_graph(0, True, 0.5, False, 8.0, 1.5)
+def test_remove_pauses_keeps_narration_on_its_cut(tmp_path):
+    solid_clip(tmp_path / "red.mp4", "red", "aevalsrc=0.02*sin(1256*t)*(lt(t\\,1)+gt(t\\,4)):d=6")   # 3 s of silence
+    solid_clip(tmp_path / "blue.mp4", "blue", "anullsrc=r=48000:cl=mono:d=6")
+    ff("-f", "lavfi", "-i", "sine=frequency=500:duration=1", str(tmp_path / "beep.wav"))
+    (tmp_path / "cuts.txt").write_text("red.mp4 0 6\nblue.mp4 0 3\n")
+    (tmp_path / "narration.txt").write_text("-\n@beep.wav\n")
+    (tmp_path / "reel.settings.json").write_text(json.dumps({"removeSilence": True, "normalize": False}))
+    reel.run(tmp_path, say=lambda _: None)
+
+    (change,), _ = colour_changes(tmp_path / "reel.mp4")
+    assert 3.0 < change / 30 < 4.0                                   # the pause is gone from the first cut
+    out = tmp_path / "reel.mp4"
+    assert level_at(out, change / 30 + 0.4, 0.8, 500) > level_at(out, change / 30 - 0.5, 0.7, 500) + 20
+    assert level_at(out, change / 30 + 0.4, 0.8, 500) > level_at(out, change / 30 + 1.6, 1.0, 500) + 20
+
+
+def test_max_length_trims_the_last_shot(project):
+    reel.run(project, {"beatSync": False, "maxLength": 5.0}, say=lambda _: None)
+    assert duration(project / "reel.mp4") == pytest.approx(5.0, abs=0.05)
+
+
+def test_sounds_and_shots_a_render_no_longer_uses_are_deleted(project):
+    reel.run(project, {"beatSync": False}, say=lambda _: None)
+    cache = project / ".reel-cache"
+    assert len(list(cache.glob("sound-*"))) == 2 and len(list(cache.glob("shot-*"))) == 3
+    (project / "cuts.txt").write_text("a.mp4 0 3.3\n")
+    reel.run(project, {"beatSync": False}, say=lambda _: None)
+    assert len(list(cache.glob("sound-*"))) == 1 and len(list(cache.glob("shot-*"))) == 1
+
+
+def test_a_clip_that_cannot_be_rendered_says_why(project, monkeypatch):
+    import render
+
+    def broken(*_args, **_kwargs):
+        raise RuntimeError("ffmpeg failed: boom")
+
+    monkeypatch.setattr(render, "render_picture", broken)
+    with pytest.raises(SystemExit, match="The render failed:\n.*boom"):
+        reel.run(project, say=lambda _: None)
+    assert not (project / ".reel-work").exists()
