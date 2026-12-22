@@ -35,6 +35,13 @@ def video_duration(path: Path) -> float:
         return duration(path)
 
 
+def silent(path: Path) -> bool:
+    """True when every sample is zero. There is no loudness to even out then, and loudnorm makes NaN of a short stretch."""
+    err = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(path), "-vn", "-af", "volumedetect", "-f", "null", "-"],
+                         capture_output=True, text=True).stderr
+    return "max_volume: -91.0 dB" in err   # its reading of nothing at all; one step above silence is -90.3
+
+
 def build_graph(n_voices: int, music: bool, music_volume: float, duck: bool, length: float, fade_out: float,
                 normalize: bool = True) -> str:
     """The -filter_complex for: input 0 = the picture, 1 = the bed (the clips' sound), 2 = music (if any), then voices."""
@@ -78,6 +85,7 @@ def mix(picture: Path, bed: Path, output: Path, music: Optional[Path] = None, mu
         duck: bool = True, voices: Sequence[Voice] = (), fade_out: float = FADE_OUT, normalize: bool = True) -> None:
     """Writes `output`: `picture` with a soundtrack made of `bed` (the clips' own sound), music and voices."""
     length = video_duration(picture)
+    normalize = normalize and not silent(bed)
     graph = build_graph(len(voices), music is not None, music_volume, duck, length, fade_out, normalize)
     for i, (_, start) in enumerate(voices):
         graph = graph.replace(f"{{ms{i}}}", str(round(start * 1000)))

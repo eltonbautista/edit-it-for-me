@@ -177,13 +177,13 @@ When `reel.py` transcribes a clip, it also works out who is talking and names th
 
 ### Studio Sound
 
-Turn on **Studio Sound** for noisy recordings. In the render, a speech model on your computer takes the noise out of your clips' sound, keeps a little (5%) of the original so the room doesn't go dead, cuts the low rumble and evens out the voice. You hear it after rendering: the preview plays the original sound, and transcripts, speaker names, pause removal and suggested cuts still use it too. Music, narration and your voiceover file are not touched, and no picture is encoded again.
+Turn on **Studio Sound** for noisy recordings. In the render, a speech model on your computer takes the noise out of your clips' sound, keeps a little (5%) of the original so the room doesn't go dead, cuts the low rumble, gently evens out the voice and brings it back to the loudness it had. You hear it after rendering: the preview plays the original sound, and transcripts, speaker names, pause removal and suggested cuts still use it too. Music, narration and your voiceover file are not touched, and no picture is encoded again.
 
 - **What is downloaded:** one model (DPDFNet 48 kHz) from the [sherpa-onnx releases](https://github.com/k2-fsa/sherpa-onnx/releases) on GitHub, about 11 MB, the first time it is needed. No account, nothing is sent about you or your videos, and it is checked against a fixed checksum. It is kept in `~/.cache/edit-it-for-me/`.
 - **How long it takes:** about 6 seconds for each minute of footage on an Apple Silicon laptop, using one processor core and about 300 MB of memory. Each clip is cleaned whole, once; the result is kept in `.reel-cache/` (about 690 MB per hour of footage, beside the same again for the original sound).
 - **It is made for speech.** Anything else in a clip's own sound (music, birds, a crowd) is treated as noise and may be removed, so leave it off for those.
-- **The two sides are mixed into one**, so a stereo recording comes out the same in both ears. A microphone on one side only comes out quieter.
-- **It is quieter until evened out.** Keep **Even out loudness** on, or the cleaned voice sits lower than the original.
+- **The two sides are mixed into one**, so a stereo recording comes out the same in both ears, and so does a microphone recorded on one side only.
+- **It stays as loud as it was,** with **Even out loudness** on or off. The one exception is a recording that is already badly overdriven, which comes out a little quieter.
 - If it can't be done (no internet the first time, say), that clip keeps its own sound, the terminal says why, and the render carries on.
 
 ### Clean-up

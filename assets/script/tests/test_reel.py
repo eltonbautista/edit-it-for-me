@@ -544,8 +544,8 @@ def test_a_clip_that_cannot_be_cleaned_keeps_its_own_sound_and_says_so(plain, mo
 
 
 def test_a_clip_with_no_sound_is_not_cleaned(tmp_path, monkeypatch):
-    ff("-f", "lavfi", "-i", "color=s=64x64:r=30:d=4", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(tmp_path / "mute.mp4"))
-    (tmp_path / "cuts.txt").write_text("mute.mp4 0 4\n")
+    ff("-f", "lavfi", "-i", "color=s=64x64:r=30:d=2", "-c:v", "libx264", "-pix_fmt", "yuv420p", str(tmp_path / "mute.mp4"))
+    (tmp_path / "cuts.txt").write_text("mute.mp4 0 2\n")
     monkeypatch.setattr(studiosound, "clean", lambda raw, output: pytest.fail("cleaned"))
     log, say = messages()
     reel.run(tmp_path, {"studioSound": True}, say=say)

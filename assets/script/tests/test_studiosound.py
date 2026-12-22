@@ -177,6 +177,44 @@ def test_ctrl_c_stops_the_child_and_leaves_no_file(tmp_path):
                 pass
 
 
+# ---------------------------------------------------------------- the level, with a child that only mixes the sides
+
+MIXES = f"""import sys
+sys.path.insert(0, {str(SCRIPT_DIR)!r})
+from pathlib import Path
+import studiosound
+studiosound.denoise(Path(sys.argv[1]), Path(sys.argv[2]), lambda sound: sound[:len(sound) // 480 * 480])
+"""
+
+
+def loudness(path: Path) -> float:
+    """Integrated loudness of a clip_sound file, in LUFS."""
+    report = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-f", "s16le", "-ar", str(RATE), "-ac", "2", "-i", str(path),
+                             "-af", "ebur128=framelog=quiet", "-f", "null", "-"], capture_output=True, text=True, check=True).stderr
+    return float(report.rsplit("I:", 1)[1].split()[0])
+
+
+@pytest.mark.parametrize("level", [0.01, 0.2, 0.99], ids=["quiet", "normal", "loud"])
+@pytest.mark.parametrize("one_side", [False, True], ids=["both sides", "one side"])
+def test_the_voice_comes_out_as_loud_as_it_went_in(tmp_path, monkeypatch, level, one_side):
+    child(monkeypatch, tmp_path, MIXES)
+    voice = tone(RATE * 6, 300, level) * np.where(np.arange(RATE * 6) // RATE % 2, 1.0, 0.3)   # loud and soft by turns
+    raw = raw_file(tmp_path / "in.pcm", voice, np.zeros(len(voice)) if one_side else None)
+
+    clean(raw, tmp_path / "out.pcm")
+
+    assert loudness(tmp_path / "out.pcm") == pytest.approx(loudness(raw), abs=1.5)
+    assert np.abs(sides(tmp_path / "out.pcm")[0]).max() < 0.999
+
+
+@pytest.mark.parametrize("n", [1, 700, RATE * 2])
+def test_digital_silence_stays_silent(tmp_path, monkeypatch, n):
+    child(monkeypatch, tmp_path, MIXES)
+    clean(raw_file(tmp_path / "in.pcm", np.zeros(n)), tmp_path / "out.pcm")
+    got = sides(tmp_path / "out.pcm")[0]
+    assert len(got) == n and not got.any()
+
+
 # ---------------------------------------------------------------- the real model
 
 needs_model = pytest.mark.skipif(not (models.where("denoiser").exists() and shutil.which("say")),
@@ -200,17 +238,11 @@ def db(sound: np.ndarray) -> float:
     return 10 * np.log10(np.mean(np.square(sound)) + 1e-20)
 
 
-def treble(sound: np.ndarray) -> float:
+def band(sound: np.ndarray, low: int, high: int = RATE) -> float:
+    """The energy between two pitches, in dB."""
     power = np.abs(np.fft.rfft(sound)) ** 2
-    return 10 * np.log10(power[np.fft.rfftfreq(len(sound), 1 / RATE) > 8000].sum())
-
-
-def levelled(sound: np.ndarray) -> np.ndarray:
-    """What the filters alone do to a voice, so that what the cleaning loses can be told apart from their gain."""
-    out = subprocess.run(["ffmpeg", "-v", "error", "-f", "f32le", "-ar", str(RATE), "-ac", "1", "-i", "-",
-                          "-af", studiosound.FILTERS, "-f", "f32le", "-"],
-                         input=sound.astype(np.float32).tobytes(), capture_output=True, check=True).stdout
-    return np.frombuffer(out, np.float32)
+    pitch = np.fft.rfftfreq(len(sound), 1 / RATE)
+    return 10 * np.log10(power[(pitch >= low) & (pitch < high)].sum())
 
 
 def lag(a: np.ndarray, b: np.ndarray, most: int = RATE // 10) -> int:
@@ -221,16 +253,23 @@ def lag(a: np.ndarray, b: np.ndarray, most: int = RATE // 10) -> int:
 
 
 @needs_model
-def test_noise_goes_and_the_voice_stays_where_it_was(tmp_path):
-    lines = ["Thank you for coming in today.", "We began in a small garage with two chairs.", "What did you make first?"]
+@pytest.mark.parametrize("peak", [0.07, None, 0.99], ids=["quiet", "as said", "loud"])
+@pytest.mark.parametrize("speaker", ["Samantha", "Daniel"])
+def test_noise_goes_and_the_voice_keeps_its_place_level_and_tone(tmp_path, speaker, peak):
+    lines = ["Thank you for coming in today.", "She sells six sea shells, and Sam sees the sunset.", "What did you make first?"]
     gap = np.zeros(RATE * 3 // 2)
     parts = [gap]
     for line in lines:
-        parts += [said(tmp_path, "Samantha", line), gap]
+        parts += [said(tmp_path, speaker, line), gap]
     voice = np.concatenate(parts)
-    noisy = voice + pink(len(voice), 0.01)
+    noise = pink(len(voice), 0.01)
+    if peak:
+        scale = peak / np.abs(voice).max()
+        voice, noise = voice * scale, noise * scale
+    noisy = voice + noise
+    raw = raw_file(tmp_path / "in.pcm", noisy)
 
-    clean(raw_file(tmp_path / "in.pcm", noisy), tmp_path / "out.pcm")
+    clean(raw, tmp_path / "out.pcm")
 
     got, right = sides(tmp_path / "out.pcm")
     assert len(got) == len(voice) and np.array_equal(got, right)
@@ -241,7 +280,11 @@ def test_noise_goes_and_the_voice_stays_where_it_was(tmp_path):
             middle = slice(at + RATE // 5, at + len(gap) - RATE // 5)
             assert db(noisy[middle]) - db(got[middle]) >= 18
         at += len(part)
-    assert treble(got) == pytest.approx(treble(levelled(voice)), abs=3)
+    assert loudness(tmp_path / "out.pcm") == pytest.approx(loudness(raw), abs=1.5)
+    assert np.abs(got).max() < 0.999
+    # against the voice before any noise or filters: not sharper, and "s" not dulled
+    assert band(got, 8000) == pytest.approx(band(voice, 8000), abs=3)
+    assert -1.5 < band(got, 4000, 8000) - band(voice, 4000, 8000) < 3
 
 
 @needs_model

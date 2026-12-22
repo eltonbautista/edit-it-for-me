@@ -152,3 +152,12 @@ def test_the_soundtrack_is_cut_to_the_length_of_the_picture(tmp_path, reel, song
     out = tmp_path / "out.mp4"
     mix(long_audio, out, music=song)
     assert abs(audio_seconds(out) - 8.0) < 0.1
+
+
+@pytest.mark.parametrize("seconds", ["0.3", "2"])
+def test_a_short_reel_of_pure_silence_has_no_loudness_to_even_out(tmp_path, seconds):
+    silent = tmp_path / "silent.mp4"
+    ffmpeg("-f", "lavfi", "-i", f"color=c=blue:s=320x240:r=30:d={seconds}", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo",
+           "-t", seconds, "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "pcm_s16le", "-f", "mov", str(silent))
+    mix(silent, tmp_path / "out.mp4", normalize=True)
+    assert audio_seconds(tmp_path / "out.mp4") == pytest.approx(float(seconds), abs=0.05)
