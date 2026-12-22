@@ -228,7 +228,7 @@ export function useCutPlayer(cuts: Cut[]): { videoRef; playing: boolean; toggle(
 
 **Interfaces - Produces:** `correctWord(t: Transcript, index: number, text: string): Transcript`; `renameSpeaker(t: Transcript, from: string | null, to: string): Transcript`; `setSpeaker(t: Transcript, indexes: number[], to: string): Transcript`; `findWords(words: ScriptWord[], query: string): ScriptWord[][]`.
 
-**Decisions:** double-click (or Enter on a word) edits its text in place; Enter saves, Escape cancels, empty text is refused. Clicking a speaker's name renames them in every clip, or changes only this paragraph. Search ignores case and punctuation, matches phrases, and shows "3 of 12" with next and previous.
+**Decisions:** double-click (or Enter on a word) edits its text in place; Enter saves, Escape cancels, empty text is refused. Clicking a speaker's name renames them in every clip, or changes only this paragraph. Words removed from the start or end of the edit, or of a run of one clip, get a `…` restore button too, like those between two cuts (today only undo brings them back). Closing the tab while a correction is unsaved or failed asks first, as for cuts. Search ignores case and punctuation, matches phrases, and shows "3 of 12" with next and previous.
 
 - [ ] **Tests:** each function; each interaction dispatches `setTranscript` with the right content and leaves cuts alone; phrase search across cuts.
 - [ ] **Implement**, checks and e2e, commit `feat: correct words, name speakers, search the script`, push.
