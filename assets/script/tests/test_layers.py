@@ -193,3 +193,14 @@ def test_a_title_is_visible_on_exactly_its_frames(tmp_path):
                           "-pix_fmt", "gray", "-"], check=True, capture_output=True).stdout
     frames = np.frombuffer(raw, np.uint8).reshape(-1, 720, 1280)
     assert [n for n, frame in enumerate(frames) if frame.max() > 100] == list(range(7, 18))
+
+
+def test_camera_changes_are_never_two_at_once_and_those_that_name_no_camera_are_left_out():
+    def placed(show, start, frames, kind="angle"):
+        return layers.Placed({"kind": kind, "show": show}, start, frames)
+
+    found = layers.camera_changes(
+        [placed("./b.mp4", 0, 100), placed("split", 20, 30), placed("gone.mp4", 30, 100), placed("x", 0, 9, "title")],
+        {"b.mp4": 1, "split": -1})
+
+    assert found == [(0, 20, 1), (20, 30, -1), (50, 50, 1)]

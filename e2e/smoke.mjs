@@ -1,5 +1,5 @@
 // The app in a real browser: npm run e2e. Needs Google Chrome and ffmpeg; downloads nothing.
-// It builds the app, makes a 6 s clip, and uses the browser's private file system as the project folder.
+// It builds the app, makes a 6 s clip (and a copy, as a second camera), and uses the browser's private file system as the project folder.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -58,7 +58,9 @@ try {
         await writable.write(content)
         await writable.close()
       }
-      await write(folder, 'talk.mp4', await (await fetch('/talk.mp4')).blob())
+      const clip = await (await fetch('/talk.mp4')).blob()
+      await write(folder, 'talk.mp4', clip)
+      await write(folder, 'guest.mp4', clip)
       await write(folder, 'cuts.txt', cuts)
       await write(await folder.getDirectoryHandle('transcripts', { create: true }), 'talk.mp4.json', transcript)
       return folder
@@ -185,9 +187,39 @@ try {
     return text !== null && JSON.parse(text).words[8].text === 'Kampot'
   })
   assert.equal(await readCuts(), cut, 'a correction leaves the cuts alone')
+  // two cameras, then another one over two words
+  const saved = (name) => page.evaluate(async (name) => {
+    const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle('interview')
+    try {
+      return JSON.parse(await (await (await folder.getFileHandle(name)).getFile()).text())
+    } catch {
+      return null // not there yet, or being replaced
+    }
+  }, name)
+  const savedAs = async (name, wanted) => {
+    let found
+    for (let tries = 0; tries < 100; tries++) {
+      found = await saved(name)
+      if (found && wanted(found)) return found
+      await page.waitForTimeout(50)
+    }
+    assert.fail(`${name} was not saved as expected: ${JSON.stringify(found)}`)
+  }
+  const cameras = page.getByRole('region', { name: 'Cameras' })
+  await cameras.getByRole('checkbox', { name: 'guest.mp4' }).check()
+  await cameras.getByRole('checkbox', { name: 'talk.mp4' }).check()
+  const { angles } = await savedAs('reel.settings.json', (settings) => settings.angles.length === 2)
+  assert.deepEqual(angles.map((angle) => angle.file), ['talk.mp4', 'guest.mp4'], 'the clip the edit is cut from is the main camera')
+  await word('two').click()
+  await word('three').click({ modifiers: ['Shift'] })
+  await page.getByRole('button', { name: 'Change camera' }).click()
+  await page.getByRole('button', { name: 'Save camera change' }).click()
+  const { layers } = await savedAs('layers.json', (file) => file.layers.length === 1)
+  assert.deepEqual({ ...layers[0], id: '' }, { id: '', file: 'talk.mp4', start: 0.5, end: 1.4, kind: 'angle', show: 'guest.mp4' })
+  await page.getByRole('button', { name: /^Camera guest\.mp4/ }).waitFor()
   await page.screenshot({ path: SCREENSHOT })
   assert.deepEqual(errors, [], 'no console errors')
-  console.log(`ok: script, delete, undo, playback, timeline trim and correction work (${((Date.now() - started) / 1000).toFixed(1)} s). Screenshot: ${SCREENSHOT}`)
+  console.log(`ok: script, delete, undo, playback, timeline trim, correction and cameras work (${((Date.now() - started) / 1000).toFixed(1)} s). Screenshot: ${SCREENSHOT}`)
 } finally {
   await browser?.close()
   server?.close()

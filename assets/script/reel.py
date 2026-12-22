@@ -11,7 +11,8 @@ It reads everything from the folder, so there is nothing to type:
   reel.settings.json   the options set in the app (fit, music, captions, beat sync, reframe, ...)
   cuts.txt             which parts of which clips (made for you from the footage if it is missing)
   narration.txt        optional voiceover, one line per cut, spoken with macOS `say`
-  layers.json          titles, lower thirds and B-roll, each on a moment of a clip (layers.py; added in the app)
+  layers.json          titles, lower thirds, B-roll and changes of camera, each on a moment of a clip (layers.py;
+                       added in the app)
 
 With several cameras named in the settings ("angles"), the first is the one cuts.txt cuts; the others are lined up
 with it by their sound and the picture changes between them (angles.py).
@@ -164,6 +165,29 @@ def _cameras(s: Dict[str, Any]) -> List[Dict[str, Any]]:
     return s["angles"] if len(s["angles"]) > 1 else []
 
 
+def _camera_picks(folder: Path, s: Dict[str, Any], overlays: Sequence[dict], cameras: Sequence,
+                  say: Callable[[str], None]) -> Dict[str, int]:
+    """
+    What each "show" of a change of camera in layers.json stands for, for angles.direct. Says which changes are left
+    out: there are no cameras, the one named is not among them, or it sits on footage that is not the main camera's.
+    """
+    m = _imports()
+    angles, layers = m["angles"], m["layers"]
+    changes = [layer for layer in overlays if layer["kind"] == "angle"]
+    if not cameras:
+        if changes:
+            say(f"Note: {layers.FILE} changes camera, but the settings name no cameras: those changes are left out")
+        return {}
+    picks = {os.path.normpath(angle["file"]): n for n, angle in enumerate(_cameras(s))}
+    picks.update(split=angles.SPLIT, corner=angles.CORNER)
+    main = m["transcribe"].clip_name(folder, cameras[0].src)
+    for show in sorted({os.path.normpath(layer["show"]) for layer in changes} - set(picks)):
+        say(f"Note: {layers.FILE} asks for {show}, which is not one of the cameras: that change is left out")
+    for name in sorted({os.path.normpath(layer["file"]) for layer in changes} - {os.path.normpath(main)}):
+        say(f"Note: {layers.FILE} changes camera on {name}, which is not the main camera: that change is left out")
+    return picks
+
+
 def _faces(shots: Sequence, fmt, sizes: Dict[Path, Tuple[int, int]], avoid: Sequence[Tuple[int, int]], cache: Path,
            say: Callable[[str], None]) -> Dict:
     """render_picture's crops: each thing on screen that is cropped, a whole shot or one panel, follows its faces."""
@@ -238,7 +262,7 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
     clips = [] if cuts_file.exists() else suggest.footage(folder, not_footage)
     _check_names(folder, s, clips)
     layers.check_media(folder, overlays)
-    if any(layer["kind"] not in ("title", "media") for layer in overlays):
+    if any(layer["kind"] not in ("title", "media", "angle") for layer in overlays):
         say(f"Note: {layers.FILE} has layers of a kind this version does not draw; they are left out")
 
     # 0. the reference: a video whose edit yours should resemble
@@ -369,6 +393,7 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
         if s["angleLayout"] in ("auto", "speaker") and not heard.intersection(speakers):
             who = " or ".join(speakers) or "a speaker named in \"angles\""
             say(f"Note: the camera does not change: no word in {main.name} is by {who}")
+    picks = _camera_picks(folder, s, overlays, cameras, say)
 
     work = folder / WORK
     shutil.rmtree(work, ignore_errors=True)
@@ -382,10 +407,13 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
         cues = captions.group_words(words)
         try:
             # 6. pick the camera for each moment, follow faces, then render the picture and the clips' own sound
+            named = [replace(shot, src=Path(transcribe.clip_name(folder, shot.src))) for shot in shots]
+            placed = layers.place(overlays, named, fmt.fps)
             pictured = shots   # what is on screen; the sound, the captions and the layers go by `shots`
             if cameras:
                 words_said = by_clip.get(str(cameras[0].src), {}).get("words", [])
-                pictured = angles.direct(shots, words_said, cameras, s["angleLayout"], fmt.fps, fmt.width >= fmt.height)
+                pictured = angles.direct(shots, words_said, cameras, s["angleLayout"], fmt.fps, fmt.width >= fmt.height,
+                                         layers.camera_changes(placed, picks))
             probed = {src: summarize.probe_clip(src) for src in
                       {part.src for shot in pictured for part in (shot, *shot.panels)}}
             sizes = {src: (info["width"], info["height"]) for src, info in probed.items()}   # as displayed
@@ -394,8 +422,6 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
                 say(f"Drawing {len(cues)} caption(s)" if cues else "No speech in the transcripts, so no captions")
                 track = captions.caption_track(cues, words, s["captionStyle"], s["captionPosition"], s["captionColor"],
                                                fmt, cache)
-            named = [replace(shot, src=Path(transcribe.clip_name(folder, shot.src))) for shot in shots]
-            placed = layers.place(overlays, named, fmt.fps)
             captions_at = s["captionPosition"] if s["captions"] else None
             titles = layers.title_tracks(placed, fmt, s["captionColor"], cache, captions_at)
             inserts = layers.inserts(placed, fmt, folder, captions_at)

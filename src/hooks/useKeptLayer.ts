@@ -1,24 +1,27 @@
 import { useEffect, useState } from 'react'
-import type { MediaLayer, TitleLayer } from '../core/types'
+import type { AngleLayer, MediaLayer, TitleLayer } from '../core/types'
+
+/** What a box can write. */
+export type BoxLayer = TitleLayer | MediaLayer | AngleLayer
+const NAMES = { title: 'title', media: 'B-roll', angle: 'camera change' }
 
 /** The layer box that is open: the layer as the box opened, and what is in it now. */
 export interface Writing {
-  layer: TitleLayer | MediaLayer
-  draft: TitleLayer | MediaLayer
+  layer: BoxLayer
+  draft: BoxLayer
   isNew: boolean
   /** The box is back after the script was away: it leaves the focus where it is. */
   resumed?: boolean
 }
 
 /** A second line left empty is the same as none. */
-const written = (layer: TitleLayer | MediaLayer) => JSON.stringify(layer.kind === 'title' ? { ...layer, subtitle: layer.subtitle ?? '' } : layer)
+const written = (layer: BoxLayer) => JSON.stringify(layer.kind === 'title' ? { ...layer, subtitle: layer.subtitle ?? '' } : layer)
 const unsaved = ({ layer, draft }: Writing) => written(draft) !== written(layer)
 
 /** Before the box is taken away: asks first when what was typed in it would be lost. False: it stays. */
 export function mayDrop(writing: Writing | null): boolean {
   if (!writing || !unsaved(writing)) return true
-  const what = writing.layer.kind === 'title' ? 'title' : 'B-roll'
-  return window.confirm(`The ${what} you are ${writing.isNew ? 'adding' : 'editing'} is not saved. Leave it and lose what you typed?`)
+  return window.confirm(`The ${NAMES[writing.layer.kind]} you are ${writing.isNew ? 'adding' : 'editing'} is not saved. Leave it and lose what you typed?`)
 }
 
 /** The boxes there are, for the provider, which can't see into them, to ask about before another folder opens. */
@@ -42,7 +45,7 @@ function holder(): KeptLayer {
 }
 
 /**
- * A title or B-roll box that outlives the script view, which goes away while the storyboard is shown. It is a plain
+ * A title, B-roll or camera box that outlives the script view, which goes away while the storyboard is shown. It is a plain
  * holder, not React state, so typing redraws nothing up here. Closing the tab asks first while the box holds
  * something not saved.
  */

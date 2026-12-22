@@ -1,22 +1,23 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, MouseEvent, RefObject } from 'react'
+import { mainCamera } from '../core/cameras'
 import { clipName, durationOf, nameOf } from '../core/clipName'
 import { newId } from '../core/id'
-import { chipsFor, isMedia, isTitle, momentOf, place as placeLayers, shotsOf } from '../core/layers'
+import { chipsFor, isAngle, isMedia, isTitle, momentOf, place as placeLayers, shotsOf } from '../core/layers'
 import { lookup } from '../core/lookup'
 import {
   cleanText, hiddenAtEdges, hiddenBetween, insertCuts, keepComments, NAME_CHARS, paragraphs, removeWords, restoreAfter,
   restoreEdge, scriptWords, takeWords, WORD_CHARS,
 } from '../core/script'
 import type { ScriptWord, Transcripts } from '../core/script'
-import type { Cut, MediaLayer, TitleLayer } from '../core/types'
+import type { Cut } from '../core/types'
 import { mayDrop } from '../hooks/useKeptLayer'
-import type { KeptLayer, Writing } from '../hooks/useKeptLayer'
+import type { BoxLayer, KeptLayer, Writing } from '../hooks/useKeptLayer'
 import { useWordSelection, wordAt } from '../hooks/useWordSelection'
 import { useProject } from '../state/useProject'
-import { MediaEditor, TitleEditor } from './LayerEditor'
+import { CameraEditor, MediaEditor, TitleEditor } from './LayerEditor'
 import { ScriptParagraph } from './ScriptParagraph'
-import type { Gap } from './ScriptParagraph'
+import type { Chip, Gap } from './ScriptParagraph'
 import { ScriptSearch } from './ScriptSearch'
 
 type Block =
@@ -88,7 +89,7 @@ interface ScriptViewProps {
   currentKey: string | null
   /** The footage last cut or copied. Held by the caller, so it outlives a visit to the storyboard. */
   clipboardRef: RefObject<Cut[]>
-  /** The open title or B-roll box, kept by the caller for the same reason. */
+  /** The open title, B-roll or camera box, kept by the caller for the same reason. */
   keptLayer: KeptLayer
 }
 
@@ -157,9 +158,9 @@ export function ScriptView({ onSeek, currentKey, clipboardRef, keptLayer }: Scri
   }
 
   // the layers this version draws; others stay in layers.json untouched
-  const own = useMemo(() => layers.filter((layer): layer is TitleLayer | MediaLayer => isTitle(layer) || isMedia(layer)), [layers])
+  const own = useMemo(() => layers.filter((layer): layer is BoxLayer => isTitle(layer) || isMedia(layer) || isAngle(layer)), [layers])
   const chips = useMemo(() => chipsFor(own, words), [own, words])
-  /** Titles and B-roll with no word to sit at: their words are cut out, or their clip has no transcript. */
+  /** Those with no word to sit at: their words are cut out, or their clip has no transcript. */
   const unmarked = useMemo(() => {
     const marked = new Set([...chips.values()].flat())
     const missing = own.filter((layer) => !marked.has(layer))
@@ -176,7 +177,7 @@ export function ScriptView({ onSeek, currentKey, clipboardRef, keptLayer }: Scri
   useEffect(() => keptLayer.keep(writing), [writing, keptLayer])
   /** What had the focus when the box opened, to give it back. */
   const opener = useRef<HTMLElement | null>(null)
-  const openBox = (layer: TitleLayer | MediaLayer, isNew: boolean) => {
+  const openBox = (layer: BoxLayer, isNew: boolean) => {
     if (writing?.layer.id === layer.id || !mayDrop(keptLayer.read())) return // one box, and nothing typed is dropped unasked
     opener.current = document.activeElement as HTMLElement | null
     setWriting({ layer, draft: layer, isNew })
@@ -201,18 +202,27 @@ export function ScriptView({ onSeek, currentKey, clipboardRef, keptLayer }: Scri
     const { file, start, end } = moment
     openBox({ id: newId(), file, start, end, kind: 'media', media: '', from: 0, placement: 'full' }, true)
   }
+  // cameras go by the main one's footage, which is what the edit plays
+  const main = mainCamera(settings.angles)
+  const elsewhere = main !== null && moment !== null && moment.file !== main
+  const whyNot = useId()
+  const addCameraChange = () => {
+    if (!moment || main === null) return
+    const { file, start, end } = moment
+    openBox({ id: newId(), file, start, end, kind: 'angle', show: nameOf(settings.angles[1].file) }, true)
+  }
   const editLayer = (id: string) => {
     const layer = own.find((each) => each.id === id)
     if (layer) openBox(layer, false)
   }
   const removeLayer = (id: string) => dispatch({ type: 'setLayers', layers: layers.filter((layer) => layer.id !== id) })
-  const save = (saved: TitleLayer | MediaLayer) => {
+  const save = (saved: BoxLayer) => {
     if (writing?.isNew) dispatch({ type: 'setLayers', layers: [...layers, saved] })
     else {
       // only what the box edits, on the layer as it is now
       const edited = isTitle(saved)
         ? { text: saved.text, subtitle: saved.subtitle, style: saved.style }
-        : { media: saved.media, from: saved.from, placement: saved.placement }
+        : isMedia(saved) ? { media: saved.media, from: saved.from, placement: saved.placement } : { show: saved.show }
       const now = own.find((layer) => layer.id === saved.id)
       if (now && Object.entries(edited).some(([key, value]) => now[key as keyof typeof now] !== value)) {
         dispatch({ type: 'setLayers', layers: layers.map((l) => (l.id === saved.id ? { ...l, ...edited } : l)) })
@@ -230,11 +240,16 @@ export function ScriptView({ onSeek, currentKey, clipboardRef, keptLayer }: Scri
     const once = [...new Map(under.map((w) => [w.index, w])).values()]
     return once.length ? quote(once) : 'footage that is not in the script'
   }
-  /** What a layer is called on its chip and in the list, and whether the file it shows is gone. */
-  const named = (layer: TitleLayer | MediaLayer) => {
-    if (isTitle(layer)) return { label: layer.text, what: 'Title', missing: false }
-    const name = nameOf(layer.media)
-    return { label: name.slice(name.lastIndexOf('/') + 1), what: 'B-roll', missing: !state.media.includes(name) }
+  /** What a layer is called on its chip and in the list, and why the render would leave it out. */
+  const named = (layer: BoxLayer): Pick<Chip, 'label' | 'what' | 'problem'> => {
+    if (isTitle(layer)) return { label: layer.text, what: 'Title', problem: '' }
+    const name = nameOf(isMedia(layer) ? layer.media : layer.show)
+    const label = name.slice(name.lastIndexOf('/') + 1)
+    if (isMedia(layer)) return { label, what: 'B-roll', problem: state.media.includes(name) ? '' : 'file missing' }
+    const together = name === 'split' ? 'Both at once' : name === 'corner' ? 'Second one in a corner' : null
+    const known = main !== null && (together !== null || settings.angles.some((angle) => nameOf(angle.file) === name))
+    const problem = !known ? 'not one of the cameras' : nameOf(layer.file) !== main ? 'not on the main camera' : ''
+    return { label: together ?? label, what: 'Camera', problem }
   }
 
   // The spoken word changes several times a second, so it is marked on the element itself and nothing re-renders.
@@ -379,7 +394,16 @@ export function ScriptView({ onSeek, currentKey, clipboardRef, keptLayer }: Scri
           <button type="button" className="btn" disabled={layersBlocked || !moment} title="Select words first: a video or picture shows while they play" onClick={addBroll}>
             Add B-roll
           </button>
+          {main !== null && (
+            <button type="button" className="btn" disabled={layersBlocked || !moment || elsewhere} aria-describedby={elsewhere ? whyNot : undefined}
+              title="Select words first: another camera shows while they play" onClick={addCameraChange}>
+              Change camera
+            </button>
+          )}
         </ScriptSearch>
+      )}
+      {elsewhere && (
+        <p className="script__hint" id={whyNot}>Camera changes go on the main camera, {main}. These words are from {moment.file}.</p>
       )}
       {writing && (() => {
         const box = {
@@ -389,23 +413,27 @@ export function ScriptView({ onSeek, currentKey, clipboardRef, keptLayer }: Scri
             closeBox()
           },
         }
-        const keep = (draft: TitleLayer | MediaLayer) => keptLayer.keep({ ...writing, draft })
-        return isTitle(writing.layer) ? (
-          <TitleEditor key={writing.layer.id} {...box} layer={writing.layer} draft={writing.draft as TitleLayer} onDraft={keep} onSave={save} />
+        const keep = (draft: BoxLayer) => keptLayer.keep({ ...writing, draft })
+        const { layer, draft } = writing
+        if (isTitle(layer)) {
+          return <TitleEditor key={layer.id} {...box} layer={layer} draft={draft as typeof layer} onDraft={keep} onSave={save} />
+        }
+        return isMedia(layer) ? (
+          <MediaEditor key={layer.id} {...box} media={state.media} layer={layer} draft={draft as typeof layer} onDraft={keep} onSave={save} />
         ) : (
-          <MediaEditor key={writing.layer.id} {...box} media={state.media} layer={writing.layer}
-            draft={writing.draft as MediaLayer} onDraft={keep} onSave={save} />
+          <CameraEditor key={layer.id} {...box} angles={main === null ? [] : settings.angles} layer={layer}
+            draft={draft as typeof layer} onDraft={keep} onSave={save} />
         )
       })()}
       {unmarked.length > 0 && (
         <ul className="script__unmarked" aria-label="Not in the script">
           {unmarked.map(({ layer, shown }) => {
-            const { label, missing } = named(layer)
+            const { label, problem } = named(layer)
             return (
               <li key={layer.id}>
                 <span>
                   <strong>{label}</strong> {shown ? 'on a clip with no words here' : 'not in the edit, so not shown'}
-                  {missing && ', file missing'}
+                  {problem && `, ${problem}`}
                 </span>
                 <button type="button" className="btn" aria-label={`Edit ${label}`} onClick={() => editLayer(layer.id)}>Edit</button>
                 <button type="button" className="btn" aria-label={`Remove ${label}`} disabled={layersBlocked} onClick={() => removeLayer(layer.id)}>Remove</button>

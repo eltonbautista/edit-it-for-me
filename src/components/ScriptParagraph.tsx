@@ -12,15 +12,17 @@ export interface Gap {
   side?: 'before' | 'after'
 }
 
-/** A title or B-roll, marked before the paragraph's word number `at`. */
+/** A title, B-roll or camera change, marked before the paragraph's word number `at`. */
 export interface Chip {
   at: number
   id: string
   label: string
-  what: string
-  /** The B-roll file it shows is not in the folder. */
-  missing: boolean
+  what: 'Title' | 'B-roll' | 'Camera'
+  /** Why the render will leave it out, such as a file that is gone; empty when it won't. */
+  problem: string
 }
+
+const CHIP_CLASS = { Title: 'chip', 'B-roll': 'chip chip--media', Camera: 'chip chip--camera' }
 
 export interface ParagraphProps {
   id: string
@@ -65,10 +67,10 @@ function Paragraph({ id, speaker, words, gaps, chips, selFrom, selTo, caret, blo
   const chipButtons = (at: number) =>
     chips
       .filter((chip) => chip.at === at)
-      .map(({ id: layer, label, what, missing }) => (
-        <button key={layer} type="button" className={`chip${what === 'Title' ? '' : ' chip--media'}${missing ? ' chip--missing' : ''}`}
-          data-layer={layer} aria-label={`${what} ${label}${missing ? ', file missing' : ''}. Edit or remove`}
-          title={missing ? 'The file is not in the folder' : 'Edit or remove'}>
+      .map(({ id: layer, label, what, problem }) => (
+        <button key={layer} type="button" className={problem ? `${CHIP_CLASS[what]} chip--missing` : CHIP_CLASS[what]}
+          data-layer={layer} aria-label={`${what} ${label}${problem && `, ${problem}`}. Edit or remove`}
+          title={problem ? `Left out of the render: ${problem}` : 'Edit or remove'}>
           {label}
         </button>
       ))
@@ -115,7 +117,7 @@ function same(a: ParagraphProps, b: ParagraphProps): boolean {
   return (
     a.speaker === b.speaker && a.editAt === b.editAt && a.draft === b.draft && a.naming === b.naming && a.selFrom === b.selFrom && a.selTo === b.selTo && a.caret === b.caret && a.blocked === b.blocked &&
     a.words.length === b.words.length && a.words.every((w, i) => w.word === b.words[i].word) &&
-    a.chips.length === b.chips.length && a.chips.every((c, i) => c.at === b.chips[i].at && c.id === b.chips[i].id && c.label === b.chips[i].label && c.missing === b.chips[i].missing) &&
+    a.chips.length === b.chips.length && a.chips.every((c, i) => c.at === b.chips[i].at && c.id === b.chips[i].id && c.label === b.chips[i].label && c.problem === b.chips[i].problem) &&
     a.gaps.length === b.gaps.length && a.gaps.every((g, i) => g.at === b.gaps[i].at && g.cutId === b.gaps[i].cutId && g.side === b.gaps[i].side && g.count === b.gaps[i].count)
   )
 }

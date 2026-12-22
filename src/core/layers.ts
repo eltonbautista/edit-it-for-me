@@ -6,7 +6,7 @@ import { wrap } from './captions'
 import { clipName, nameOf } from './clipName'
 import { cutSeconds, locate, printable } from './playback'
 import type { ScriptWord } from './script'
-import type { Cut, Layer, LayerBase, MediaLayer, ReelSettings, TitleLayer } from './types'
+import type { AngleLayer, Cut, Layer, LayerBase, MediaLayer, ReelSettings, TitleLayer } from './types'
 
 /** Characters in a title, and in its second line: MAX_TEXT in layers.py. */
 export const TITLE_CHARS = 100
@@ -19,6 +19,7 @@ const SAME_MOMENT_SECONDS = 10
 
 export const isTitle = (layer: Layer): layer is TitleLayer => layer.kind === 'title'
 export const isMedia = (layer: Layer): layer is MediaLayer => layer.kind === 'media'
+export const isAngle = (layer: Layer): layer is AngleLayer => layer.kind === 'angle'
 
 /** PICTURE_SUFFIXES in media.py: the still pictures that can be B-roll. */
 export const PICTURE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.webp']

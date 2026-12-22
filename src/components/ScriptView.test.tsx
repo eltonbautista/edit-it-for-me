@@ -1,7 +1,8 @@
 import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useEffect, useReducer, useRef } from 'react'
-import type { Cut, MediaLayer, TitleLayer, Transcript, Word } from '../core/types'
+import { DEFAULT_SETTINGS } from '../core/types'
+import type { AngleLayer, Cut, MediaLayer, TitleLayer, Transcript, Word } from '../core/types'
 import { useKeptLayer } from '../hooks/useKeptLayer'
 import { projectReducer } from '../state/projectReducer'
 import type { ProjectAction, ProjectState } from '../state/projectReducer'
@@ -1062,6 +1063,79 @@ describe('ScriptView: B-roll', () => {
     expect(list).toHaveTextContent('logo.png')
     expect(list).toHaveTextContent('not in the edit')
     await user.click(screen.getByRole('button', { name: 'Remove logo.png' }))
+    expect(state.layers).toEqual([])
+  })
+})
+
+describe('ScriptView: cameras', () => {
+  const angles = [{ file: 'a.mp4', speaker: 'Ann' }, { file: 'guest.mp4', speaker: 'Bob' }, { file: 'wide.mp4', speaker: null }]
+  const settings = { ...DEFAULT_SETTINGS, angles }
+  const change: AngleLayer = { id: 'c', file: 'a.mp4', start: 1, end: 2.8, kind: 'angle', show: 'guest.mp4' }
+  const add = () => screen.getByRole('button', { name: 'Change camera' })
+  const show = () => screen.getByRole('combobox', { name: 'Show' })
+  const save = () => screen.getByRole('button', { name: 'Save camera change' })
+  const chip = () => screen.getByRole('button', { name: /^Camera / })
+
+  it('is not offered without cameras', () => {
+    setup()
+    expect(screen.queryByRole('button', { name: 'Change camera' })).toBeNull()
+  })
+
+  it('changes the camera over the words selected', async () => {
+    const { user } = setup(CUTS, { settings })
+    expect(add()).toBeDisabled()
+    await drag(user, 'two', 'three')
+    await user.click(add())
+    expect(show()).toHaveFocus()
+    expect(show()).toHaveValue('guest.mp4')
+    expect([...show().querySelectorAll('option')].map((o) => o.textContent)).toEqual(
+      ['a.mp4 (Ann)', 'guest.mp4 (Bob)', 'wide.mp4', 'Both at once', 'Second one in a corner'])
+    expect(screen.getByRole('form', { name: 'Add camera change' })).toHaveTextContent('show after rendering')
+    await user.selectOptions(show(), 'split')
+    await user.click(save())
+    expect(state.layers).toEqual([{ ...change, id: expect.any(String), show: 'split' }])
+    expect(chip()).toHaveAccessibleName('Camera Both at once. Edit or remove')
+    expect(chip().nextElementSibling).toBe(word('two'))
+  })
+
+  it('edits and removes one from its chip', async () => {
+    const { user } = setup(CUTS, { settings, layers: [change] })
+    expect(chip()).toHaveAccessibleName('Camera guest.mp4. Edit or remove')
+    await user.click(chip())
+    await user.selectOptions(show(), 'wide.mp4')
+    await user.click(save())
+    expect(state.layers).toEqual([{ ...change, show: 'wide.mp4' }])
+    await user.click(chip())
+    await user.click(screen.getByRole('button', { name: 'Remove camera change' }))
+    expect(state.layers).toEqual([])
+  })
+
+  it('is offered only on the main camera\'s footage, and says why', async () => {
+    const { user } = setup(CUTS, { settings })
+    await drag(user, 'six', 'seven')
+    expect(add()).toBeDisabled()
+    expect(add()).toHaveAccessibleDescription('Camera changes go on the main camera, a.mp4. These words are from b.mp4.')
+    await drag(user, 'two', 'three')
+    expect(add()).toBeEnabled()
+    expect(add()).toHaveAccessibleDescription('Select words first: another camera shows while they play')
+  })
+
+  it('marks one that names a camera that is gone, or sits off the main camera', async () => {
+    const gone = { ...change, show: 'old.mp4' }
+    const off = { ...change, id: 'o', file: 'b.mp4', start: 0, end: 1.8 }
+    const { user } = setup(CUTS, { settings, layers: [gone, off] })
+    expect(screen.getByRole('button', { name: 'Camera old.mp4, not one of the cameras. Edit or remove' })).toHaveClass('chip--missing')
+    expect(screen.getByRole('button', { name: 'Camera guest.mp4, not on the main camera. Edit or remove' })).toHaveClass('chip--missing')
+    await user.click(screen.getByRole('button', { name: /^Camera old/ }))
+    expect(show()).toHaveValue('old.mp4')
+    expect(show()).toHaveTextContent('old.mp4 (not one of the cameras)')
+    expect(state.layers).toEqual([gone, off])
+  })
+
+  it('still shows them, to be removed, once the cameras are turned off', async () => {
+    const { user } = setup(CUTS, { layers: [change] })
+    await user.click(screen.getByRole('button', { name: 'Camera guest.mp4, not one of the cameras. Edit or remove' }))
+    await user.click(screen.getByRole('button', { name: 'Remove camera change' }))
     expect(state.layers).toEqual([])
   })
 })

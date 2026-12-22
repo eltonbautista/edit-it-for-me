@@ -297,6 +297,38 @@ def test_no_layout_changes_the_frames_that_play(layout):
     assert footage(got) == footage(shots)
 
 
+def test_a_camera_change_wins_on_exactly_its_frames():
+    words = said(("Ann", 0, 3.1), ("Bo", 3.5, 6.6), ("Ann", 7.0, 10.0))
+    shots = [Shot(A, 0, 300)]
+
+    # 20 frames, shorter than any picture the automatic choice would make, over Ann; and a split over Bo
+    got = direct(shots, words, cameras(), "speaker", FPS, changes=[(30, 20, 1), (150, 60, angles.SPLIT)])
+
+    assert stretches(got) == [("a", 0, 30), ("b", 30, 20), ("a", 50, 49), ("b", 99, 51), ("split", 150, 60),
+                              ("a", 210, 90)]
+
+
+@pytest.mark.parametrize("layout", ["auto", "speaker", "split", "corner"])
+def test_a_camera_change_wins_in_every_layout_and_can_ask_for_the_main_camera(layout):
+    got = direct([Shot(A, 0, 450)], said(("Bo", 0, 15)), cameras(), layout, FPS, changes=[(90, 60, 0)])
+
+    assert shown(got)[89:151] != ["a"] * 62
+    assert shown(got)[90:150] == ["a"] * 60
+
+
+def test_a_change_to_a_camera_that_was_not_recording_shows_the_main_one():
+    short = [Angle(A, "Ann"), Angle(B, "Bo", frames=60)]
+    for what, name in ((1, "b"), (angles.SPLIT, "split"), (angles.CORNER, "corner")):
+        got = direct([Shot(A, 0, 120)], [], short, "speaker", FPS, changes=[(30, 60, what)])
+        assert stretches(got) == [("a", 0, 30), (name, 30, 30), ("a", 60, 60)]
+
+
+def test_a_camera_change_does_nothing_on_other_footage():
+    got = direct([Shot(A, 0, 60), Shot(Path("/p/c.mp4"), 0, 60)], [], cameras(), "speaker", FPS, changes=[(30, 60, 1)])
+
+    assert stretches(got) == [("a", 0, 30), ("b", 30, 30), ("c", 60, 60)]
+
+
 # ---------------------------------------------------------------- rendering
 
 def ff(*args):
@@ -658,3 +690,51 @@ def test_suggested_cuts_leave_the_other_cameras_out(project, capsys):
 
     out = capsys.readouterr().out
     assert "a.mp4 " in out and "b.mp4" not in out
+
+
+def change(folder: Path, *found: tuple) -> None:
+    """layers.json with a camera change for each (start, end, show), on a.mp4."""
+    (folder / "layers.json").write_text(json.dumps({"version": 1, "layers": [
+        {"id": str(n), "file": "a.mp4", "start": start, "end": end, "kind": "angle", "show": show}
+        for n, (start, end, show) in enumerate(found)]}))
+
+
+@needs_ffmpeg
+def test_a_change_of_camera_follows_its_words_on_the_reel(project, pair):
+    change(project, (7.5, 8.5, "a.mp4"), (10, 11, "b.mp4"), (1, 3, "b.mp4"))
+    told = []
+
+    frames = seen(made(project, told.append))
+
+    # the reel is 6 to 12 s of the clip, then 0 to 6 s. Each change is on exactly its frames; what is left beside one
+    # and too short to be a picture goes to the camera on its other side
+    assert frames == "b" * 45 + "r" * 75 + "b" * 30 + "r" * 60 + "b" * 150
+    assert not any(line.startswith("Note:") for line in told)
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("show, angles_, note", [
+    ("c.mp4", None, "asks for c.mp4, which is not one of the cameras"),
+    ("b.mp4", [], "name no cameras"),
+])
+def test_a_change_naming_no_camera_is_left_out_with_a_note(project, pair, show, angles_, note):
+    if angles_ is not None:
+        settings_(project, angles=angles_)
+    without = seen(made(project))
+    change(project, (1, 3, show))
+    told = []
+
+    assert seen(made(project, told.append)) == without
+    assert any(line.startswith("Note:") and note in line for line in told)
+    assert not any("does not draw" in line for line in told)
+
+
+@needs_ffmpeg
+def test_a_change_on_footage_that_is_not_the_main_camera_is_said_to_be_left_out(project):
+    (project / "layers.json").write_text(json.dumps({"version": 1, "layers": [
+        {"id": "1", "file": "b.mp4", "start": 1, "end": 3, "kind": "angle", "show": "a.mp4"}]}))
+    told = []
+
+    made(project, told.append)
+
+    assert any("on b.mp4, which is not the main camera" in line for line in told)

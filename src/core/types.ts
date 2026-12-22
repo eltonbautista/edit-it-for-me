@@ -203,8 +203,15 @@ export interface MediaLayer extends LayerBase {
   placement: 'full' | 'corner'
 }
 
-/** A title, B-roll, or a layer of a kind this version does not draw, which is kept as it is. */
-export type Layer = TitleLayer | MediaLayer | LayerBase
+/** A camera the user asked for over the moment, when there are several (settings.angles). */
+export interface AngleLayer extends LayerBase {
+  kind: 'angle'
+  /** A camera's file name, "split" or "corner". */
+  show: string
+}
+
+/** A title, B-roll, a camera change, or a layer of a kind this version does not draw, which is kept as it is. */
+export type Layer = TitleLayer | MediaLayer | AngleLayer | LayerBase
 
 /** summary.json, written by summarize.py */
 export interface Summary {

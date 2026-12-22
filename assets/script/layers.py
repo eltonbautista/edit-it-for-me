@@ -1,5 +1,6 @@
 """
-layers.py - what is laid over the reel, from layers.json: titles, lower thirds and B-roll.
+layers.py - what is laid over the reel, from layers.json: titles, lower thirds and B-roll; and which camera a moment
+is to show, when the user has said (angles.py).
 
 A layer sits on a moment of a clip, not of the reel, so it follows that footage when the edit moves it and goes when
 it is cut out. The app (or Claude) writes the file; it is only read here. It draws the titles with Pillow, like the
@@ -12,7 +13,7 @@ import os
 import posixpath
 from dataclasses import dataclass
 from pathlib import Path
-from typing import List, Optional, Sequence, Tuple
+from typing import List, Mapping, Optional, Sequence, Tuple
 
 from PIL import Image, ImageDraw
 
@@ -94,6 +95,8 @@ def _problem(layer: object) -> Optional[str]:
             return '"from" must be seconds into the B-roll, 0 or more'
         if layer.get("placement") not in PLACEMENTS:
             return f'"placement" must be one of {", ".join(PLACEMENTS)}'
+    if layer["kind"] == "angle" and not _in_folder(layer.get("show")):
+        return '"show" must be a camera\'s file, "split" or "corner"'
     return None
 
 
@@ -201,6 +204,15 @@ def in_turn(placed: Sequence[Placed]) -> List[Tuple[int, int, Placed]]:
         else:
             out.append((start, end - start, top))
     return out
+
+
+def camera_changes(placed: Sequence[Placed], picks: Mapping[str, int]) -> List[Tuple[int, int, int]]:
+    """
+    (first frame, frames, what) for the changes of camera the user asked for, never two at once: the latest to start
+    wins, as with titles. `picks` says what each "show" stands for; a change it has no entry for is left out.
+    """
+    mine = [p for p in placed if p.layer["kind"] == "angle" and posixpath.normpath(p.layer["show"]) in picks]
+    return [(start, frames, picks[posixpath.normpath(p.layer["show"])]) for start, frames, p in in_turn(mine)]
 
 
 def keep_off(placed: Sequence[Placed], fmt: Format, captions_at: Optional[str]) -> List[Tuple[int, int]]:

@@ -3,8 +3,9 @@ angles.py - several cameras on one conversation.
 
 The first angle in the settings is the main one: cuts.txt cuts it, its sound is the reel's and its transcript says who
 is speaking. The others are lined up with it by how loud their sound is from moment to moment, and direct() then says
-which of them each frame of the reel shows. Only the picture changes: the shots it gives play the same frames of the
-main camera, so the sound, the captions and everything laid over the reel stay as they are.
+which of them each frame of the reel shows, going by who is speaking except where the user asked for one
+(layers.json). Only the picture changes: the shots it gives play the same frames of the main camera, so the sound, the
+captions and everything laid over the reel stay as they are.
 """
 import json
 import math
@@ -305,16 +306,19 @@ def _conversation(plan: np.ndarray, shots: Sequence[Shot], words: Sequence[dict]
             put(starts[t], math.ceil(said[quick[-1][2]][1]), SPLIT)
 
 
-def _no_flashes(plan: np.ndarray, can: Dict[int, np.ndarray], shortest: int) -> None:
-    """Gives each picture shorter than `shortest` to the one beside it, where that camera was recording."""
+def _no_flashes(plan: np.ndarray, can: Dict[int, np.ndarray], shortest: int, asked: np.ndarray) -> None:
+    """
+    Gives each picture shorter than `shortest` to the one beside it, where that camera was recording. The frames the
+    user `asked` for are neither given away nor added to.
+    """
     while True:
         edges = [0, *(np.flatnonzero(np.diff(plan)) + 1).tolist(), len(plan)]
         runs = list(zip(edges, edges[1:]))
         for _, i in sorted((end - start, i) for i, (start, end) in enumerate(runs) if end - start < shortest):
             start, end = runs[i]
-            if plan[start] == AWAY:
+            if plan[start] == AWAY or asked[start:end].any():
                 continue
-            beside = [int(plan[at]) for at in (start - 1, end) if 0 <= at < len(plan)]
+            beside = [int(plan[at]) for at in (start - 1, end) if 0 <= at < len(plan) and not asked[at]]
             camera = next((c for c in beside if c != AWAY and can[c][start:end].all()), None)
             if camera is not None:
                 plan[start:end] = camera
@@ -324,12 +328,13 @@ def _no_flashes(plan: np.ndarray, can: Dict[int, np.ndarray], shortest: int) -> 
 
 
 def direct(shots: Sequence[Shot], words: Sequence[dict], angles: Sequence[Angle], layout: str, fps: int,
-           wide: bool = False) -> List[Shot]:
+           wide: bool = False, changes: Sequence[Tuple[int, int, int]] = ()) -> List[Shot]:
     """
     The shots with the panels that show the other cameras, split where the picture changes; they play the same frames
     in the same order. `words` are the main clip's transcript words and `layout` is "auto", "speaker", "split" or
-    "corner". `wide` puts a split side by side rather than stacked. Clips that are not the main camera are left as
-    they are.
+    "corner". `wide` puts a split side by side rather than stacked. `changes` are (first reel frame, frames, what) the
+    user asked for, never overlapping, `what` an angle's number, SPLIT or CORNER. Clips that are not the main camera
+    are left as they are.
     """
     total = sum(shot.frames for shot in shots)
     if len(angles) < 2 or not total:
@@ -348,10 +353,15 @@ def direct(shots: Sequence[Shot], words: Sequence[dict], angles: Sequence[Angle]
         plan[mine] = SPLIT if layout == "split" else CORNER
     else:
         _conversation(plan, shots, words, angles, layout == "auto", fps)
+    asked = np.zeros(total, bool)
+    for start, frames, camera in changes:
+        on = mine[start:start + frames]
+        plan[start:start + frames][on] = camera
+        asked[start:start + frames] = on
     for camera, recording in can.items():
         if camera:
             plan[(plan == camera) & ~recording] = 0
-    _no_flashes(plan, can, math.ceil(SHORTEST_PICTURE * fps))
+    _no_flashes(plan, can, math.ceil(SHORTEST_PICTURE * fps), asked)
 
     shift = np.zeros(total, int)   # how far the other camera on screen is ahead
     for camera in can:

@@ -146,7 +146,7 @@ If a link can't be downloaded (Instagram and TikTok sometimes refuse, or ask for
 | **Captions** | Drawn from the transcripts, so a word you cut is gone and a word you corrected reads right. White outline, a dark box, or each word highlighted as it is said; at the bottom, middle or top. | **Burn in captions** |
 | **Titles** | A name and job at the bottom left (lower third) or a headline near the top, on screen while the words it sits on play. See [Titles](#titles). | **Add title** in the script |
 | **B-roll** | A video or picture from your folder over chosen words, full frame or in a corner, while the voice carries on. See [B-roll](#b-roll). | **Add B-roll** in the script |
-| **Cameras** | Lines up several recordings of one conversation by their sound and switches the picture between them. See [Cameras](#cameras). | `angles` in `reel.settings.json` |
+| **Cameras** | Lines up several recordings of one conversation by their sound and switches the picture between them. See [Cameras](#cameras). | **Cameras** panel, and **Change camera** in the script |
 | **Subtitle files** | `exports/reel.srt`, `reel.vtt` and `reel.txt` are written with every render, captions on or off. | automatic |
 | **Narration** | Speaks one line per cut from `narration.txt` with a computer voice (macOS `say`). | `narration.txt` and **Narration voice** |
 | **Recordings** | Uses your own recording for a cut (`@scene2.m4a` in `narration.txt`), or one recording over the whole reel. | **Voiceover file** |
@@ -206,7 +206,16 @@ Put the video or picture in your project folder, select words in the script and 
 
 ### Cameras
 
-If two or more cameras (or a camera and a phone) recorded the same conversation, the render can cut between them. Until the app has a panel for this, you set it in `reel.settings.json`: put the files in your project folder and add
+If two or more cameras (or a camera and a phone) recorded the same conversation, the render can cut between them. Put the files in your project folder, and in the **Cameras** panel (it appears once the folder has two or more clips):
+
+1. Tick the clips that were recorded together. Each needs its own sound.
+2. Choose the **Main camera**: the one your edit is cut from. The panel suggests it.
+3. Say **who is on** each camera, from the speakers in the main camera's script. This needs its transcript, so run the render command first.
+4. Choose a **Layout**.
+
+To overrule the choice for one passage, select its words in the script and press **Change camera**: pick a camera, both at once, or the second one in a corner. It shows as a chip on the words, which you click to edit or remove. Camera changes show after rendering; the preview shows the main camera.
+
+The panel saves to `reel.settings.json`:
 
 ```json
 "angles": [
@@ -217,19 +226,21 @@ If two or more cameras (or a camera and a phone) recorded the same conversation,
 ```
 
 - **The first camera is the main one.** `cuts.txt` cuts it, its sound is the reel's, and its transcript says who speaks. Edit its words in the script as usual. The others are not transcribed or cleaned, and are left out of the first cut and of suggested cuts.
-- **`speaker`** is who that camera shows, by the name in the main camera's script (rename speakers there as you like, then use the same names here). Give every camera one, the main one too: a word by nobody's speaker leaves the picture where it is, starting on the main camera. A camera can be `null`.
+- **`speaker`** (**Who is on** it) is who that camera shows, by the name in the main camera's script. Rename a speaker there and the cameras follow. Give every camera one, the main one too: a word by nobody's speaker leaves the picture where it is, starting on the main camera. A camera can be `null`.
 - **Already have a `cuts.txt`?** Take the other cameras' lines out of it. Any that stay are played as footage of their own.
 - **Lining up** is by sound, so each camera needs its own, and they don't have to start or stop together. Small differences between their clocks are corrected, which keeps an hour-long talk in step. Outside a camera's recording the main one is shown. If the sound doesn't match, or one recorder was paused in the middle, the render stops and names the files.
 - Up to 4 cameras, each a video in the folder. One, or none, means this is off.
 
-| `angleLayout` | What you see |
+| Layout (`angleLayout`) | What you see |
 | --- | --- |
-| `auto` (default) | The speaker's camera; both at once while the talk goes quickly back and forth (4 turns within 8 seconds); a 2.5 second look at the listener once someone has talked for 15 seconds. |
-| `speaker` | The speaker's camera. |
-| `split` | The first two cameras, side by side in a wide or square reel, one above the other in a tall one. |
-| `corner` | The main camera, with the second one small at the bottom right: square in a tall reel (9:16 and 4:5), in the frame's shape otherwise. It moves up where it would cover captions or a lower third, and makes way for corner B-roll. |
+| Automatic (`auto`, the default) | The speaker's camera; both at once while the talk goes quickly back and forth (4 turns within 8 seconds); a 2.5 second look at the listener once someone has talked for 15 seconds. |
+| Whoever talks (`speaker`) | The speaker's camera. |
+| Both at once (`split`) | The first two cameras, side by side in a wide or square reel, one above the other in a tall one. |
+| Second one in a corner (`corner`) | The main camera, with the second one small at the bottom right: square in a tall reel (9:16 and 4:5), in the frame's shape otherwise. It moves up where it would cover captions or a lower third, and makes way for corner B-roll. |
 
-Changes happen between words, and no picture is shorter than 1.5 seconds except where a camera wasn't recording. Each camera is cropped or fitted like your clips (the **Fit** and **Keep faces in frame** options) for the space it fills. Only the picture changes: the sound, length, captions, titles and B-roll are the same as without cameras, and full-frame B-roll covers them. The preview shows the main camera only; the others appear in the render.
+**A change you asked for** follows its words: across words and pauses you remove, when you move them, and wherever they appear again. Where two overlap, the one that starts later wins. It overrules the automatic choice on exactly those words, but not a camera that wasn't recording then (the main one is shown). It can only go on the main camera's footage, and B-roll still covers it. One that names a camera you have since unticked is left out of the render and marked in the script.
+
+Otherwise, changes happen between words, and no picture is shorter than 1.5 seconds except where a camera wasn't recording. Each camera is cropped or fitted like your clips (the **Fit** and **Keep faces in frame** options) for the space it fills. Only the picture changes: the sound, length, captions, titles and B-roll are the same as without cameras, and full-frame B-roll covers them. The preview shows the main camera only; the others appear in the render.
 
 ### Studio Sound
 
@@ -354,7 +365,7 @@ An edge is dimmed and can't be moved while its clip is missing, while the clip's
 | **Even out loudness** | Levels the volume between clips. | `normalize` (on) |
 | **Length cap** | Stop at 30, 60 or 90 seconds. | `maxLength` (no cap) |
 
-Two more settings have no box yet; write them in `reel.settings.json` yourself: `angles` (none) and `angleLayout` (`auto`), for [Cameras](#cameras). The app keeps them when it saves the others.
+`angles` (none) and `angleLayout` (`auto`) are set in the **Cameras** panel, see [Cameras](#cameras).
 
 Text and number boxes save when you click away (the Reference box also saves on Enter). Number boxes that can't be read go back to the saved value.
 
@@ -365,6 +376,7 @@ Text and number boxes save when you click away (the Reference box also saves on 
 | **Clips** | Every video in the folder. Click one to preview the source clip. |
 | **Preview** | **Edit** plays your cuts without rendering, with B-roll, titles and captions where the render puts them. It is a quick likeness: faces are not followed, a blurred fit shows black bars, and music, narration, pause removal and the length cap are only in the render. **Render** plays the latest `reel.mp4`. **Source clip** has **Set In**, **Set Out** and **Add cut** to build cuts from the playhead. |
 | **Clean-up** | Filler words, repeats, long pauses and retakes to remove. See [Clean-up](#clean-up). |
+| **Cameras** | Which clips recorded one conversation, the main one, who is on each and the layout. See [Cameras](#cameras). |
 | **Summary notes** | For the selected cut: what was said, and where the picture changes inside it (needs `summary.json`). |
 
 ---
@@ -378,7 +390,7 @@ The app and `reel.py` work with these files:
 | `cuts.txt` | Claude, you in the app, or `reel.py` when there is none | Which parts of which clips, in order |
 | `plan.txt` | you, in the app | Your editing plan, for Claude to read |
 | `reel.settings.json` | the app | Your options |
-| `layers.json` | the app, or Claude | Titles, lower thirds and B-roll, each on a moment of a clip. See [the format](#layersjson-format). The app never writes over a change made elsewhere without asking, and keeps fields it does not know. |
+| `layers.json` | the app, or Claude | Titles, lower thirds, B-roll and camera changes, each on a moment of a clip. See [the format](#layersjson-format). The app never writes over a change made elsewhere without asking, and keeps fields it does not know. |
 | `narration.txt` | Claude, or you | Optional voiceover: one line per cut (`-` keeps a cut silent, `@file.m4a` uses a recording) |
 | your voiceover or per-cut recordings | you | Audio files named by the settings or by `@` lines in `narration.txt` |
 | `style.json`, `style.txt`, `style-sheet.jpg` | `reel.py` (`style.py`) | The breakdown of your reference video |
@@ -407,11 +419,12 @@ beach day 2.mov   12.5  end
   {"id": "1", "file": "interview.mp4", "start": 12.4, "end": 16.0,
    "kind": "title", "text": "Maria Lopez", "subtitle": "Tide researcher", "style": "lower-third"},
   {"id": "2", "file": "interview.mp4", "start": 20.0, "end": 26.5,
-   "kind": "media", "media": "b-roll/harbour.mp4", "from": 3.0, "placement": "full"}
+   "kind": "media", "media": "b-roll/harbour.mp4", "from": 3.0, "placement": "full"},
+  {"id": "3", "file": "interview.mp4", "start": 30.0, "end": 34.0, "kind": "angle", "show": "guest.mp4"}
 ]}
 ```
 
-`file`, `start` and `end` are a clip in the folder and seconds into it. `style` is `lower-third` or `headline`, `subtitle` may be `null`, and titles hold at most 100 characters a line. For B-roll, `media` is a video or picture in the folder, `from` is seconds into it (0 for a picture) and `placement` is `full` or `corner`. A file that isn't valid stops the render with the reason, and the app leaves it alone until it is fixed.
+`file`, `start` and `end` are a clip in the folder and seconds into it. `style` is `lower-third` or `headline`, `subtitle` may be `null`, and titles hold at most 100 characters a line. For B-roll, `media` is a video or picture in the folder, `from` is seconds into it (0 for a picture) and `placement` is `full` or `corner`. For a camera change (`angle`), `file` is the main camera and `show` is a camera's file, `split` or `corner`. A file that isn't valid stops the render with the reason, and the app leaves it alone until it is fixed.
 
 ### `narration.txt` format
 
@@ -440,7 +453,7 @@ And there it flies.
 | The script has no speaker names | Only one voice was heard, **Speakers** is **Off**, or the terminal says why it failed. To try again, delete the clip's file in `transcripts/`. |
 | **Studio Sound** made no difference | The preview always plays the original: listen on the **Render** tab. If the terminal says it was not used for a clip, it says why. |
 | `couldn't line up ... were they recorded together?` | The cameras' sound doesn't match: check `angles` names recordings of the same conversation, and that neither recorder was paused part way. |
-| The picture never changes camera | Give each camera in `angles` the `speaker` name the main one's script shows. The terminal says when no word matches. |
+| The picture never changes camera | Say **who is on** each camera in the **Cameras** panel: it flags a name the main camera's script no longer has. The terminal says when no word matches. |
 | A title doesn't show | Its words are cut from the edit (it is listed above the script), or `layers.json` isn't valid and the app or the render says why. |
 | Captions are missing | The clip had no believable speech, so none were added on purpose. |
 | The app says it is read-only | A line in `cuts.txt` can't be parsed. Fix it (the banner names the line), and the app picks it up. |

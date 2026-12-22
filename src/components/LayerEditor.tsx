@@ -1,11 +1,11 @@
 import { useState } from 'react'
 import type { FormEvent, KeyboardEvent, ReactNode } from 'react'
-import { clipName } from '../core/clipName'
+import { clipName, nameOf } from '../core/clipName'
 import { isPicture, TITLE_CHARS } from '../core/layers'
 import { cleanText } from '../core/script'
-import type { MediaLayer, TitleLayer } from '../core/types'
+import type { AngleLayer, CameraAngle, MediaLayer, TitleLayer } from '../core/types'
 
-/** What the title box and the B-roll box are given. */
+/** What the title box, the B-roll box and the camera box are given. */
 interface BoxProps<L> {
   /** The layer as the box opens; a new title has no text yet, and new B-roll no file. */
   layer: L
@@ -35,7 +35,7 @@ function useDraft<L>(opened: L, onDraft: (draft: L) => void) {
   return [draft, change] as const
 }
 
-/** The frame both boxes share: what it sits on, the fields, and Save, Cancel and Remove. Escape closes it. */
+/** The frame the boxes share: what it sits on, the fields, and Save, Cancel and Remove. Escape closes it. */
 function Box({ what, isNew, on, blocked, onSubmit, onClose, onRemove, children }: {
   what: string
   isNew: boolean
@@ -152,6 +152,33 @@ export function MediaEditor({ layer, draft: opened, media, autoFocus, onDraft, o
             }} />
         </label>
       )}
+    </Box>
+  )
+}
+
+/** The form a change of camera is chosen in: one of the cameras, or two of them together. */
+export function CameraEditor({ layer, draft: opened, angles, autoFocus, onDraft, onSave, ...box }: BoxProps<AngleLayer> & { angles: CameraAngle[] }) {
+  const [draft, change] = useDraft(opened, onDraft)
+  const chosen = draft.show
+  const together = angles.length > 1 ? [['split', 'Both at once'], ['corner', 'Second one in a corner']] : []
+  const choices = [
+    ...angles.map(({ file, speaker }) => [nameOf(file), speaker ? `${nameOf(file)} (${speaker})` : nameOf(file)]),
+    ...together,
+  ]
+  // the camera it names, however layers.json wrote it
+  const name = nameOf(chosen)
+  const there = choices.some(([value]) => value === name)
+
+  return (
+    <Box what="camera change" {...box} onSubmit={() => onSave({ ...layer, show: chosen })}>
+      <label>
+        Show
+        <select autoFocus={autoFocus} value={there ? name : chosen} onChange={(event) => change({ show: event.target.value })}>
+          {!there && <option value={chosen}>{name} (not one of the cameras)</option>}
+          {choices.map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+        </select>
+      </label>
+      <p className="layer-edit__none">Camera changes show after rendering.</p>
     </Box>
   )
 }

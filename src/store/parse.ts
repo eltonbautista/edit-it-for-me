@@ -206,6 +206,7 @@ function layerProblem(layer: unknown): string | null {
     if (!isTime(from) || from < 0) return '"from" must be seconds into the B-roll, 0 or more'
     return placement === 'full' || placement === 'corner' ? null : '"placement" must be one of full, corner'
   }
+  if (kind === 'angle') return inFolder(layer.show) ? null : '"show" must be a camera\'s file, "split" or "corner"'
   if (kind !== 'title') return null
   const { text, subtitle, style } = layer
   if (!hasText(text, TITLE_CHARS) || (text as string).trim() === '') return `"text" must be 1 to ${TITLE_CHARS} characters`

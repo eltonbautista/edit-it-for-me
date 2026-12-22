@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { act, render, screen } from '@testing-library/react'
 import { FakeDirectoryHandle, asHandle } from '../test/fakeFs'
+import { renameSpeaker } from '../core/script'
 import type { Layer, TitleLayer } from '../core/types'
 import { useKeptLayer } from '../hooks/useKeptLayer'
 import { MemoryStore } from '../store/MemoryStore'
@@ -646,6 +647,21 @@ describe('ProjectProvider: transcripts', () => {
     correct('hiya')
     await settle(400)
     expect(leaving()).toBe(true)
+  })
+
+  it.each([
+    ['in the main clip', 'a.mp4', 'Ann'],
+    ['that has another main one', 'b.mp4', 'Speaker 1'],
+  ])('lets the cameras follow a speaker renamed %s', async (_, main, name) => {
+    const angles = [{ file: main, speaker: 'Speaker 1' }, { file: 'c.mp4', speaker: null }]
+    const transcript = JSON.parse(json('hello'))
+    transcript.words[0].speaker = 'Speaker 1'
+    const { store } = await mount({ [PATH]: JSON.stringify(transcript), 'a.mp4': 'x', 'reel.settings.json': JSON.stringify({ angles }) })
+    await settle(0)
+    act(() => api.dispatch({ type: 'setTranscript', transcript: renameSpeaker(api.state.transcripts['a.mp4'], 'Speaker 1', 'Ann') }))
+    expect(api.state.settings.angles[0].speaker).toBe(name)
+    await settle(400)
+    expect((await store.readSettings())?.angles[0].speaker).toBe(name)
   })
 
   describe('when another folder is opened', () => {

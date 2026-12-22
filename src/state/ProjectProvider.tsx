@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import type { ReactNode } from 'react'
+import { followRename } from '../core/cameras'
 import { clipName, nameOf } from '../core/clipName'
 import { serializeCuts } from '../core/cutsFile'
 import { mediaNames } from '../core/layers'
+import { lookup } from '../core/lookup'
 import { DEFAULT_SETTINGS } from '../core/types'
 import type { ReelSettings } from '../core/types'
 import { mayDropBoxes } from '../hooks/useKeptLayer'
@@ -322,7 +324,17 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
       // and only "Use defaults and overwrite" (clearSettingsError) lets the next write through.
       if (action.type === 'setSettings' && !state.settingsError) writeSettingsSoon(action.settings)
       if (action.type === 'clearSettingsError') writeSettingsSoon(DEFAULT_SETTINGS)
-      if (action.type === 'setTranscript') transcriptSync.current?.save(action.transcript)
+      if (action.type === 'setTranscript') {
+        transcriptSync.current?.save(action.transcript)
+        // a camera is known by its speaker's name, so it follows when that is changed in the main clip
+        const { settings, transcripts, settingsError } = latest.current
+        const before = lookup(transcripts, action.transcript.clip)
+        const angles = before && !settingsError ? followRename(settings.angles, before, action.transcript) : settings.angles
+        if (angles !== settings.angles) {
+          baseDispatch({ type: 'setSettings', settings: { ...settings, angles } })
+          writeSettingsSoon({ ...settings, angles })
+        }
+      }
       // a failed cuts.txt is written again by its own effect, once the notice is gone
       if (action.type === 'retrySave' && state.saveError?.what === 'transcript') void transcriptSync.current?.flush()
     },

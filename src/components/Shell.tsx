@@ -9,6 +9,7 @@ import type { CutPlayerApi } from '../hooks/useCutPlayer'
 import { useEditWords } from '../hooks/useEditWords'
 import { useKeptLayer } from '../hooks/useKeptLayer'
 import { useProject } from '../state/useProject'
+import { AnglesPanel } from './AnglesPanel'
 import { CleanupPanel } from './CleanupPanel'
 import { CommandBox } from './CommandBox'
 import { ConflictBanner } from './ConflictBanner'
@@ -106,6 +107,7 @@ function Project() {
         <PhonePreview clip={previewClip} view={previewView} onView={setPreviewView} player={player} />
         <CleanupPanel onPlay={playSuggestion} />
         <MediaPanel selected={previewClip} onSelect={chooseClip} />
+        <AnglesPanel />
         <ReferenceBox />
         <OptionsPanel />
         <PlanBox />
