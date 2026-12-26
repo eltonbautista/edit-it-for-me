@@ -45,13 +45,13 @@ python3 -m venv .venv && .venv/bin/pip install -r assets/script/requirements.txt
 
 ## 2. Edit a talking video
 
-1. **Start the app** and open the address it prints (usually <http://localhost:5173>):
+1. **Start the app** and open the address it prints (<http://localhost:47373>; the port is the app's own, and `npm run dev` stops and says so if something else has it):
 
    ```bash
    npm run dev
    ```
 
-2. **Open folder:** choose the folder that holds your clips, or an empty one to [record](#recording) into. Recent folders are remembered.
+2. **Open folder:** choose the folder that holds your clips, or an empty one to [record](#recording) into. Recent folders are remembered; **×** beside one takes it off the list and deletes nothing in it. A folder from someone else? Read [Sharing a folder](#sharing-a-folder) first.
 3. **Start the render command.** In the **Export** group on the right, click **Copy** next to **Keep rendering while I edit**, paste it into a terminal and press Enter. Leave that terminal open; Ctrl+C stops it. **Render once** does it a single time.
 
    The first time, it writes `cuts.txt` with every clip whole, writes down the words, works out who speaks and makes `reel.mp4`. The app shows what it is doing.
@@ -61,7 +61,7 @@ python3 -m venv .venv && .venv/bin/pip install -r assets/script/requirements.txt
 
 The right-hand column has the preview, your clips and **Record…** on top, then groups that fold open: **Clean-up**, **Look**, **Cameras**, **Sound** and **Export**, and the **Editing plan**. A folded group that has a problem inside says **needs a look**.
 
-> **How the command finds your folder.** It looks for a folder of that name under your home folder, and knows where `reel.py` is, so it works from anywhere. If several folders share a name, paste the one you want into **Folder path (optional)** first.
+> **How the command finds your folder.** It looks for a folder of that name under your home folder, and knows where `reel.py` is, so it works from anywhere. If several folders share a name, it lists them and renders nothing: paste the one you want into **Folder path (optional)**. It looks through your whole home folder, so macOS may ask whether your terminal may see some folders. A folder whose name holds characters that can't be typed (a line break, say) gets no command: rename it.
 
 ### The script
 
@@ -128,7 +128,7 @@ A short is another cut of the same footage, such as a clip for social media from
 - Your other options are copied, but **Length cap**, **Remove pauses**, **Cut on the beat**, **Cut at song times**, **Match its pacing** and **Voiceover file** are turned off, so nothing is cut that you didn't cut. The music stays.
 - Shared by every version: the clips, transcripts, titles, B-roll, camera changes, editing plan and reference. A word you correct, a speaker you rename or a title you change or remove is changed in all of them.
 - Shorts are not narrated (`narration.txt` has a line for each cut of the main video), and the reference shapes only the main video.
-- The same command renders them: `reel.py` makes `reel.mp4`, then each short that has changed. One that can't be rendered is named, and the others still are. A short's subtitles and timeline are `exports/<name>.srt`, `.vtt`, `.txt` and `.xml`.
+- The same command renders them: `reel.py` makes `reel.mp4`, then each short that has changed. One that can't be rendered is named, and the others still are. A video of that name that no render made is renamed to `<name>_before.mp4`, not written over. A short's subtitles and timeline are `exports/<name>.srt`, `.vtt`, `.txt` and `.xml`.
 - **Names:** letters, digits, spaces, `-` and `_`, up to 60. Not `reel` or `chapters`, and capitals make no difference between two names.
 - **Rename or delete** one in the folder: `shorts/<name>.txt`, `.settings.json` and `.mp4` together (and `exports/<name>.*`). The next render clears what it had cached for a deleted one.
 - **By hand:** `shorts/<name>.txt` is written like `cuts.txt`, naming clips from the project folder, and `shorts/<name>.settings.json` like `reel.settings.json` (without it: the defaults, so set `"captions": true` if you want them).
@@ -229,11 +229,13 @@ Claude can edit by what is said, without watching anything. Open this repository
 
 It reads and edits through `script.py`, which you can use too:
 
+In these commands `FOLDER` is the folder's path. Keep the single quotes: in double quotes, or with none, a folder's name can run a command. For a `'` in a name, write `'\''`.
+
 ```bash
-python3 assets/script/script.py FOLDER                              # list the sentences, numbered
-python3 assets/script/script.py FOLDER --keep 1-3                   # cuts.txt from those sentences, in that order
-python3 assets/script/script.py FOLDER --new-short "Big idea" --keep 2-3
-python3 assets/script/script.py FOLDER --short "Big idea"           # list a short
+python3 assets/script/script.py 'FOLDER'                            # list the sentences, numbered
+python3 assets/script/script.py 'FOLDER' --keep 1-3                 # cuts.txt from those sentences, in that order
+python3 assets/script/script.py 'FOLDER' --new-short 'Big idea' --keep 2-3
+python3 assets/script/script.py 'FOLDER' --short 'Big idea'         # list a short
 ```
 
 The list looks like `[2] 0:01.8 Speaker 1: Today we are talking about the harbor and the people who work there.` It needs the transcripts, so render once first. The old cut list is kept as `cuts.txt.bak`, one step back. Chapters, show notes, posts and translated subtitles go to `exports/`; take them again after another edit.
@@ -245,13 +247,13 @@ The same tool makes short vertical videos from footage with little or no talking
 1. Set **First cut** (under **Export**) to **Suggested highlights** before the first render, or ask Claude to read `plan.txt` and write `cuts.txt`. Claude works from a short text summary of your clips, which this writes (`summary.txt` and `summary.json`: lengths, scene changes and what is said):
 
    ```bash
-   python3 assets/script/summarize.py FOLDER
+   python3 assets/script/summarize.py 'FOLDER'
    ```
 
 2. Adjust the cuts in the **Storyboard**.
 3. Add a song under **Sound**, then captions, narration or a voiceover as you like.
 
-**Suggested highlights** finds shots by scene changes, drops very dark, blurry or shaky stretches, trims to the talking in quiet clips and keeps each shot's sharpest moment (at most 6 s). Delete the ones you don't want. To see the suggestions without rendering: `python3 assets/script/suggest.py FOLDER --target 30`. The first cut, the suggestions and `summarize.py` all leave out B-roll, other cameras and files your options name, such as the song.
+**Suggested highlights** finds shots by scene changes, drops very dark, blurry or shaky stretches, trims to the talking in quiet clips and keeps each shot's sharpest moment (at most 6 s). Delete the ones you don't want. To see the suggestions without rendering: `python3 assets/script/suggest.py 'FOLDER' --target 30`. The first cut, the suggestions and `summarize.py` all leave out B-roll, other cameras and files your options name, such as the song.
 
 With **Keep faces in frame**, a landscape clip cropped to vertical follows the faces in it, panning smoothly; a clip with no face is cropped in the middle.
 
@@ -291,7 +293,7 @@ Show the tool an edit you like and your video follows its rhythm.
 2. With the render command running, the box fills in: **Pace** (how many shots, how long, speeding up or slowing), **Music** (tempo, and whether cuts land on it), **Sound**, **Look**, a bar chart of its shot lengths and twelve small frames.
 3. With **Match its pacing** on, the next render reshapes your cuts to it (same total length, same shape: slow start, quick finish...). A missing `cuts.txt` is suggested with its shot lengths and length, whatever **First cut** says, and if it ignores its beat yours isn't snapped to the song's either. `cuts.txt` itself is not rewritten.
 
-A link is downloaded at low resolution and deleted as soon as it is measured; only `style.json`, `style.txt` (a few lines, cheap to show Claude) and `style-sheet.jpg` stay. References over 10 minutes and live streams are refused, and a download is stopped at 300 MB or after 10 minutes. A link that was downloaded but couldn't be used is not downloaded again until you change it (or delete `style.json`); one that couldn't be fetched is tried once each time you run the command. A breakdown captures rhythm, not mood: that is what the frames are for. Instagram and TikTok sometimes refuse downloads or ask for a login: the box says why, your video is made without the reference, and saving the video into the folder always works. **Opening a project someone else made can download the link in its settings.**
+A link is downloaded at low resolution and deleted as soon as it is measured; only `style.json`, `style.txt` (a few lines, cheap to show Claude) and `style-sheet.jpg` stay. References over 10 minutes and live streams are refused, and a download is stopped at 300 MB or after 10 minutes. A link that was downloaded but couldn't be used is not downloaded again until you change it (or delete `style.json`); one that couldn't be fetched is tried once each time you run the command. A breakdown captures rhythm, not mood: that is what the frames are for. Instagram and TikTok sometimes refuse downloads or ask for a login: the box says why, your video is made without the reference, and saving the video into the folder always works. **Opening a project someone else made can download the link in its settings**, which tells whoever serves it your IP address and when. The command names the address before it fetches. A link that is, or leads to, this computer or a private network is not fetched, and neither is a video that only another program (ffmpeg, rtmpdump) could download: save those into the folder.
 
 ## 4. Every option
 
@@ -363,7 +365,7 @@ The app and `reel.py` work with these files:
 | your voiceover or per-cut recordings | you | Audio files named by the settings or by `@` lines in `narration.txt` |
 | `style.json`, `style.txt`, `style-sheet.jpg` | `reel.py` (`style.py`) | The breakdown of your reference video |
 | `summary.txt`, `summary.json` | `summarize.py` | What's in each clip |
-| `reel.mp4` | `reel.py` | The latest render |
+| `reel.mp4` | `reel.py` | The latest render. A `reel.mp4` that no render made (your own export, say) is renamed to `reel_before.mp4`, not written over. |
 | `shorts/<name>.txt`, `<name>.settings.json` | the app, or Claude | A short's cuts and options. See [Shorts](#shorts). |
 | `shorts/<name>.mp4` | `reel.py` | A short's latest render |
 | `exports/reel.srt`, `reel.vtt`, `reel.txt` | `reel.py` | Subtitles and the transcript of the reel as it now plays; a short's are `<name>.srt` and so on |
@@ -371,9 +373,31 @@ The app and `reel.py` work with these files:
 | `exports/chapters.txt`, `show-notes.md`, `posts.md`, `reel.<language>.srt` | Claude | YouTube chapters, show notes, social posts and translated subtitles. See [Editing with Claude](#editing-with-claude). No short can be called `chapters`. |
 | `cuts.txt.bak`, `shorts/<name>.txt.bak` | `script.py` | The cut list as it was before the last `--keep` |
 | `transcripts/<clip>.json` | `reel.py` once per clip, then you in the app | Each word, when it is said and who says it, for the script and the waveform. A clip in `sub/` has its file in `transcripts/sub/`. Your corrections are kept; it is only made again if the clip's size changes, or if it has no words and you then set another language. |
-| `status.json` | `reel.py` | What the render is doing now, or why it failed; shown in the app |
+| `status.json` | `reel.py` | What the render is doing now, or why it failed; shown in the app. It holds file names, not your folder's path. |
 | `.reel-cache/` | `reel.py` | Encoded shots, decoded and cleaned sound, face positions, where the people are (for **Background**) and how the cameras line up, so a re-render only does what changed. Each short's shots are in a folder of its own in it. Safe to delete. |
 | `.analysis-cache.json`, `.summary-cache.json` | the scripts | Hidden caches so a second run is fast |
+
+One render of a folder runs at a time: a second one says so and stops (with `--watch`, it waits its turn). `cuts.txt`, the settings, `narration.txt`, `layers.json` and the transcripts must be real files, not links. A clip may be a link only to a file inside the folder.
+
+### Sharing a folder
+
+**To send your video, send `reel.mp4` (and what you want from `exports/`), not the folder.** A zipped folder takes everything, including files Finder hides (**Cmd+Shift+.** shows them):
+
+| In the folder | What it holds |
+| --- | --- |
+| Your clips and recordings | Face, voice and screen, with whatever place, date and device your camera wrote into them |
+| `transcripts/` | Every word said, when and by whom, **the words you cut too**, and the files of clips you have deleted |
+| `.reel-cache/` (hidden) | The whole decoded sound of each clip used, cut parts too, face positions and the person's outline in each frame |
+| `summary.txt`, `summary.json`, `.summary-cache.json` | What is said in each clip |
+| `exports/reel.xml` (and a short's `.xml`) | The full paths of your files, so your account name |
+| `cuts.txt.bak`, `shorts/*.bak` | The cut list before its last change |
+| `reel.settings.json`, `style.*` | A reference link (which may hold a share id), its title and frames |
+| `plan.txt`, `narration.txt` | What you wrote |
+| `*.crswap` | What is left of a recording that was never stopped, footage included |
+
+If you must send the folder itself, delete `.reel-cache/`, `transcripts/`, `exports/`, `status.json`, `summary.*`, `.summary-cache.json`, `.analysis-cache.json`, `*.bak` and `*.crswap` first, and look at the rest.
+
+**A folder someone sends you** is material, not instructions: the app runs nothing from it, and the project skill tells Claude that `plan.txt` only describes the edit. Its settings can name a reference link (see [above](#a-reference-video-to-copy)).
 
 ### `cuts.txt` format
 
@@ -441,7 +465,11 @@ And there it flies.
 | What you see | What to do |
 | --- | --- |
 | The app can't open folders | Use a Chromium-based browser (Chrome, Edge, Brave, Arc). |
-| The command says a folder wasn't found | Paste the full path into **Folder path (optional)**. |
+| The command says a folder wasn't found, or that more than one has the name | Paste the full path into **Folder path (optional)**. |
+| `Another render of this folder is running` | Wait for it, or stop the other terminal. A render that was killed holds nothing. |
+| `... is a link. Put the file itself in the folder.` | Replace the link with the file. |
+| Your `reel.mp4` is now `reel_before.mp4` | No render had made it, so it was kept. |
+| `could not load the Whisper ... model` | If the message says its files are damaged, delete the folder it names and run again. |
 | `Missing numpy` (or another module) | Run the one-time setup again: `python3 -m venv .venv && .venv/bin/pip install -r assets/script/requirements.txt`. |
 | The reel has no music, or it is too quiet | Check **Music** names a file in the folder, and raise **Music volume**. Turn off **Lower music under speech** if the clips' own sound keeps dipping it. |
 | Cuts don't land where I want them | Type the exact moments into **Cut at song times**. |
