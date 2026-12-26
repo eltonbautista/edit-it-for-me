@@ -68,7 +68,7 @@ def _imports():
         import angles, audiomix, background, beats, captions, exports, layers, media, models, narrate, reframe, render, settings, shorts, soundtrack, style, suggest, transcribe  # noqa: F401
         import reel_maker, summarize  # noqa: F401
     except ImportError as err:
-        sys.exit(f"Missing {err.name}. One-time setup: python3 -m venv .venv && .venv/bin/pip install -r assets/script/requirements.txt")
+        sys.exit(f"{err}. One-time setup: python3 -m venv .venv && .venv/bin/pip install -r assets/script/requirements.txt")
     return sys.modules
 
 
@@ -89,6 +89,17 @@ def _replace_text(path: Path, text: str) -> None:
 
     with replacing(path) as part:
         part.write_text(text, encoding="utf-8")
+
+
+def _why(err: BaseException) -> str:
+    """The reason a render failed, for people: never empty, and with what a program that failed said."""
+    if isinstance(err, KeyboardInterrupt):
+        return "The render was stopped"
+    if isinstance(err, subprocess.CalledProcessError):
+        said = err.stderr.decode(errors="replace") if isinstance(err.stderr, bytes) else err.stderr or ""
+        program = err.cmd if isinstance(err.cmd, str) else str(err.cmd[0])
+        return f"{Path(program).name} failed: {said.strip()[-1200:] or f'exit status {err.returncode}'}"
+    return str(err) or type(err).__name__
 
 
 @contextmanager
@@ -121,8 +132,7 @@ def _reporting(folder: Path, say: Callable[[str], None]) -> Iterator[Callable[[s
         yield tell
         write(state="idle")
     except BaseException as err:   # sys.exit and Ctrl+C included
-        reason = "The render was stopped" if isinstance(err, KeyboardInterrupt) else str(err) or type(err).__name__
-        write(state="failed", message=reason)
+        write(state="failed", message=_why(err))
         raise
     finally:
         finished.set()
@@ -178,8 +188,8 @@ def _version(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[s
 
     try:
         output = _make(folder, overrides, tell, transcriber, made, short)
-    except SystemExit as err:
-        sys.exit(_for(short, str(err)))
+    except (SystemExit, subprocess.CalledProcessError) as err:   # the second's own message leaves out what was said
+        sys.exit(_for(short, _why(err)))
     if inputs["files"].get(shorts.version(short).cuts) is None:   # this render wrote the first cuts.txt
         inputs.update(_inputs(folder, short, overrides))
     # the transcripts it wrote itself are not changes to render again for
@@ -205,7 +215,7 @@ def render_all(folder: Path, overrides: Optional[Dict[str, Any]] = None, say: Ca
     try:
         names = shorts.listed(folder, notes.append)
         shorts.forget(folder, names)
-    except SystemExit:
+    except (Exception, SystemExit):
         with _reporting(folder, say):
             raise   # so that the app says why, too
     made = {} if made is None else made   # one for all: a short plays transcripts the main video wrote
@@ -243,13 +253,15 @@ def render_all(folder: Path, overrides: Optional[Dict[str, Any]] = None, say: Ca
                 last += said
                 reason = ""
             except (Exception, SystemExit) as err:
-                reason = f"{label} was not rendered: {_for(name, str(err))}" if label else str(err)
+                reason = f"{label} was not rendered: {_for(name, _why(err))}" if label else _why(err)
                 failed.append(reason)
+                if not names:
+                    if tried is not None:
+                        tried[name] = (inputs, reason)
+                    raise   # the only version there is: fail as it always has
             if tried is not None:
                 tried[name] = (inputs, reason)
             if reason:
-                if not names:
-                    raise   # the only version there is: fail as it always has
                 say(reason)
         if failed:
             sys.exit("; ".join(failed))
@@ -278,15 +290,15 @@ def _named(folder: Path, s: Dict[str, Any], main: bool) -> List[str]:
     try:
         lines = m["narrate"].read_lines(folder / "narration.txt")
         names += [name for name in map(m["narrate"].recording_name, lines) if name]
-    except OSError:
-        pass   # no narration.txt
+    except (OSError, ValueError):
+        pass   # no narration.txt, or not text: the render says so
     return names
 
 
 def _settings(folder: Path, file: str) -> Dict[str, Any]:
     try:
         return _imports()["settings"].load(folder, name=file)
-    except (SystemExit, OSError):
+    except (SystemExit, OSError, ValueError):
         return {}   # a settings file being edited right now may be half-written: the next look will see it whole
 
 
@@ -681,7 +693,7 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
             music_file = work / "music.wav"
             reel_len = sum(lengths) + 5
             subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{music_from:.3f}", "-t", f"{reel_len:.3f}", "-i", str(music),
-                            "-vn", "-c:a", "pcm_s16le", str(music_file)], check=True)
+                            "-vn", "-c:a", "pcm_s16le", str(music_file)], check=True, capture_output=True)
         say("Mixing the sound...")
         final = work / "final.mp4"
         audiomix.mix(video, sound, final, music=music_file, music_volume=float(s["musicVolume"]), duck=bool(s["duck"]),
@@ -738,9 +750,9 @@ def watch(folder: Path, render: Callable[[], Any], interval: float = 1.0, settle
         try:
             render()
         except SystemExit as err:
-            say(f"Not rendered: {err}")
+            say(f"Not rendered: {_why(err)}")
         except Exception as err:  # a failed render must not end the watch
-            say(f"Render failed: {err}")
+            say(f"Render failed: {_why(err)}")
         renders += 1
         if max_renders is not None and renders >= max_renders:
             return
