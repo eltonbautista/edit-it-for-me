@@ -8,6 +8,6 @@ faster-whisper==1.2.1              # captions and summarize.py transcripts (runs
 sherpa-onnx==2.0.4                 # works out who is speaking (runs on this machine)
 # to run the tests (assets/script/tests):
 pytest==8.4.2
-pytest-xdist==3.8.0                # runs them on several cores: pytest -n 4
+pytest-xdist==3.8.0                # runs them on several cores: pytest -n 2
 scikit-image==0.24.0               # one public-domain test photo with a face, for the reframe tests
 yt-dlp==2025.10.14                 # fetches a reference video from a link (YouTube, Instagram, TikTok, ...)

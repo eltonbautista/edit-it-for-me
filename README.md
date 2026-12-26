@@ -502,7 +502,7 @@ npm run lint     # oxlint
 npm run e2e      # the built app in your installed Google Chrome (needs ffmpeg; downloads nothing)
 
 # script tests (needs the one-time .venv setup above; includes a real Whisper run when the model is cached)
-.venv/bin/python -m pytest assets/script/tests -v
+.venv/bin/python -m pytest assets/script/tests -v -n 2
 ```
 
 Stack: React, Vite and TypeScript (`strict`). State is a `useReducer` plus context; the only code that touches the file system is `ProjectStore` (`src/store/`). The File System Access implementation is the first one, and the interface is the seam where a server-backed store could go later.
