@@ -34,6 +34,7 @@ import argparse
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -97,6 +98,10 @@ def _replace_text(path: Path, text: str) -> None:
 
     with replacing(path) as part:
         part.write_text(text, encoding="utf-8")
+
+
+def _stop(number: int, frame: Any) -> None:
+    raise KeyboardInterrupt
 
 
 def _why(err: BaseException) -> str:
@@ -922,6 +927,10 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     p.add_argument("--voiceover", help="an audio file in the folder (your own voice, another tool's voice) laid over the reel")
     args = p.parse_args(argv)
     overrides = {k: getattr(args, k) for k in ("captions", "beatSync", "reframe", "music", "musicStart", "voice", "voiceover", "reference")}
+    for name in ("SIGTERM", "SIGHUP"):   # kill, or a closed terminal: stop as Ctrl+C does, so that status.json says so
+        number = getattr(signal, name, None)
+        if number is not None and signal.getsignal(number) != signal.SIG_IGN:   # ignored: started with nohup
+            signal.signal(number, _stop)
 
     if args.watch:
         made: Dict[str, int] = {}

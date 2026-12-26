@@ -1,6 +1,7 @@
 import json
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -1158,3 +1159,41 @@ def test_the_watch_notices_a_replaced_clip_in_a_subfolder(project):
     before = reel.snapshot(project)
     os.utime(project / "sub" / "c.mp4", ns=(1, 1))
     assert reel.snapshot(project) != before
+
+
+# a render that never ends, run as the command is
+STUCK = """
+import sys, time
+sys.path.insert(0, sys.argv[1])
+import reel
+reel.use_project_python = lambda: None
+def stuck(*args):
+    print("ready", flush=True)
+    time.sleep(60)
+reel._make = stuck
+reel.main([sys.argv[2]])
+"""
+
+
+def stuck_render(project, **kwargs):
+    child = subprocess.Popen([sys.executable, "-c", STUCK, str(SCRIPT_DIR), str(project)], stdout=subprocess.PIPE,
+                             stderr=subprocess.DEVNULL, text=True, **kwargs)
+    assert child.stdout.readline() == "ready\n"
+    return child
+
+
+@pytest.mark.parametrize("stop", [signal.SIGTERM, signal.SIGHUP], ids=["terminated", "terminal closed"])
+def test_a_render_that_is_stopped_from_outside_says_so(project, stop):
+    with stuck_render(project) as child:
+        child.send_signal(stop)
+        child.wait(timeout=20)
+    end = status(project)
+    assert (end["state"], end["message"]) == ("failed", "The render was stopped")
+
+
+def test_a_render_started_to_outlive_the_terminal_still_does(project):
+    with stuck_render(project, preexec_fn=lambda: signal.signal(signal.SIGHUP, signal.SIG_IGN)) as child:   # nohup
+        child.send_signal(signal.SIGHUP)
+        time.sleep(0.5)
+        assert child.poll() is None
+        child.kill()
