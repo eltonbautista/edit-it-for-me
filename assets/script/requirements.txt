@@ -1,12 +1,13 @@
 # One-time setup, from the repo root:
 #   python3 -m venv .venv && .venv/bin/pip install -r assets/script/requirements.txt
-numpy
-opencv-python-headless<5   # 5.x no longer ships the face-detection files reframe.py uses
-pillow                     # draws the captions
-faster-whisper             # captions and summarize.py transcripts (runs on this machine)
-sherpa-onnx                # works out who is speaking (runs on this machine)
+# Pinned to versions that are tested together. To move one, change it here and run the tests.
+numpy==2.0.2
+opencv-python-headless==4.14.0.94  # 4.x: 5.x no longer ships the face-detection files reframe.py uses
+pillow==11.3.0                     # draws the captions
+faster-whisper==1.2.1              # captions and summarize.py transcripts (runs on this machine)
+sherpa-onnx==2.0.4                 # works out who is speaking (runs on this machine)
 # to run the tests (assets/script/tests):
-pytest
-pytest-xdist               # runs them on several cores: pytest -n 4
-scikit-image               # one public-domain test photo with a face, for the reframe tests
-yt-dlp                     # fetches a reference video from a link (YouTube, Instagram, TikTok, ...)
+pytest==8.4.2
+pytest-xdist==3.8.0                # runs them on several cores: pytest -n 4
+scikit-image==0.24.0               # one public-domain test photo with a face, for the reframe tests
+yt-dlp==2025.10.14                 # fetches a reference video from a link (YouTube, Instagram, TikTok, ...)
