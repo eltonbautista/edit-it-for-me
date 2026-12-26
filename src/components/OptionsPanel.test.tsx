@@ -263,6 +263,35 @@ describe('OptionsPanel', () => {
   })
 })
 
+describe('OptionsPanel: boxes', () => {
+  it.each(['Music file', 'Narration voice', 'Voiceover file'])('saves %s on Enter, keeping the focus', async (label) => {
+    const { dispatch } = show()
+    const field = screen.getByLabelText(label)
+    await userEvent.type(field, 'x{Enter}')
+    expect(dispatch).toHaveBeenCalledTimes(1)
+    expect(field).toHaveFocus()
+  })
+
+  it.each([
+    ['Silence threshold (dB)', '5', { silenceDb: 0 }],
+    ['Shortest pause (s)', '-1', { minSilence: 0 }],
+    ['Music volume', '-0.5', { musicVolume: 0 }],
+  ])('keeps %s within its bounds', async (label, typed, patch) => {
+    const settings = { ...DEFAULT_SETTINGS, removeSilence: true, music: 'song.mp3' }
+    const { dispatch } = show(settings)
+    await userEvent.clear(screen.getByLabelText(label))
+    await userEvent.type(screen.getByLabelText(label), `${typed}{Enter}`)
+    expect(dispatch).toHaveBeenLastCalledWith({ type: 'setSettings', settings: { ...settings, ...patch } })
+  })
+
+  it('does not round song times written by hand when the box is only passed through', async () => {
+    const { dispatch } = show({ ...DEFAULT_SETTINGS, music: 'song.mp3', cutTimes: [1.2345] })
+    await userEvent.click(screen.getByLabelText('Cut at song times'))
+    await userEvent.tab()
+    expect(dispatch).not.toHaveBeenCalled()
+  })
+})
+
 describe('OptionsPanel: background', () => {
   const box = () => screen.getByRole('combobox', { name: 'Background' })
   const withMedia = (media: string[], background: string | null = null) =>

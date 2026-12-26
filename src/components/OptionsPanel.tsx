@@ -1,34 +1,38 @@
-import { useState } from 'react'
 import { nameOf } from '../core/clipName'
 import { formatCutTimes, parseCutTimes } from '../core/cutTimes'
 import { isPicture } from '../core/layers'
 import type { ReelSettings } from '../core/types'
 import { useProject } from '../state/useProject'
+import { DraftBox } from './DraftBox'
 
-/** A number box with a private draft, committed on blur. Text that is not a number goes back to the saved value. */
-function NumberBox({ label, value, step, onCommit }: { label: string; value: number; step?: number; onCommit: (value: number) => void }) {
-  const [draft, setDraft] = useState(String(value))
+/** A number box. Text that is not a number goes back to the saved value; one out of bounds is brought inside them. */
+function NumberBox({ label, value, step, min = -Infinity, max = Infinity, onCommit }: {
+  label: string
+  value: number
+  step?: number
+  min?: number
+  max?: number
+  onCommit: (value: number) => void
+}) {
   return (
     <label className="opt">
       <span>{label}</span>
-      <input
+      <DraftBox
         className="opt__num"
         aria-label={label}
         inputMode="decimal"
         step={step}
-        value={draft}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={() => {
-          const parsed = Number(draft)
-          if (draft.trim() !== '' && Number.isFinite(parsed) && parsed !== value) onCommit(parsed)
-          setDraft(String(value))
+        value={String(value)}
+        onCommit={(text) => {
+          const parsed = Math.min(max, Math.max(min, Number(text)))
+          if (text.trim() !== '' && Number.isFinite(parsed) && parsed !== value) onCommit(parsed)
         }}
       />
     </label>
   )
 }
 
-/** A text box with a private draft, committed on blur. Empty means "none" (null). */
+/** A text box. Empty means "none" (null). */
 function TextBox({ label, name = label, placeholder, value, check, onCommit }: {
   label: string
   /** The accessible name, when the visible label is shorter. */
@@ -39,29 +43,22 @@ function TextBox({ label, name = label, placeholder, value, check, onCommit }: {
   check?: (text: string) => string | null
   onCommit: (value: string | null) => void
 }) {
-  const [draft, setDraft] = useState(value ?? '')
-  const [problem, setProblem] = useState(() => check?.(value ?? '') ?? null)
   return (
     <label className="opt">
       <span>{label}</span>
-      <input
+      <DraftBox
         className="opt__text"
         aria-label={name}
         placeholder={placeholder}
-        value={draft}
-        aria-invalid={problem !== null}
-        onChange={(event) => {
-          setDraft(event.target.value)
-          setProblem(null)
-        }}
-        onBlur={() => {
-          const next = draft.trim() === '' ? null : draft.trim()
-          const wrong = check?.(draft) ?? null
-          setProblem(wrong)
+        value={value ?? ''}
+        problem={check?.(value ?? '')}
+        onCommit={(text) => {
+          const wrong = check?.(text) ?? null
+          const next = text.trim() === '' ? null : text.trim()
           if (wrong === null && next !== value) onCommit(next)
+          return wrong
         }}
       />
-      {problem && <span className="opt__problem" role="alert">{problem}</span>}
     </label>
   )
 }
@@ -95,8 +92,8 @@ export function OptionsPanel({ part }: { part: 'cleanup' | 'look' | 'sound' | 'e
           </label>
           {settings.removeSilence && (
             <>
-              <NumberBox key={`db-${settings.silenceDb}`} label="Silence threshold (dB)" value={settings.silenceDb} onCommit={(silenceDb) => update({ silenceDb })} />
-              <NumberBox key={`min-${settings.minSilence}`} label="Shortest pause (s)" value={settings.minSilence} step={0.1} onCommit={(minSilence) => update({ minSilence })} />
+              <NumberBox label="Silence threshold (dB)" value={settings.silenceDb} max={0} onCommit={(silenceDb) => update({ silenceDb })} />
+              <NumberBox label="Shortest pause (s)" value={settings.minSilence} step={0.1} min={0} onCommit={(minSilence) => update({ minSilence })} />
             </>
           )}
         </>
@@ -190,7 +187,7 @@ export function OptionsPanel({ part }: { part: 'cleanup' | 'look' | 'sound' | 'e
       )}
       {part === 'sound' && (
         <>
-          <TextBox key={`lang-${settings.language}`} label="Language" placeholder="automatic, or en, fr, ..." value={settings.language} check={languageProblem} onCommit={(language) => update({ language: language?.toLowerCase() ?? null })} />
+          <TextBox label="Language" placeholder="automatic, or en, fr, ..." value={settings.language} check={languageProblem} onCommit={(language) => update({ language: language?.toLowerCase() ?? null })} />
 
           <label className="opt">
             <span>Speakers</span>
@@ -208,10 +205,10 @@ export function OptionsPanel({ part }: { part: 'cleanup' | 'look' | 'sound' | 'e
           </label>
           <p className="opt__hint" id="speakers-hint">Used when a clip is first transcribed.</p>
 
-          <TextBox key={`music-${settings.music}`} label="Music" name="Music file" placeholder="song.mp3 (in the folder)" value={settings.music} onCommit={(music) => update({ music })} />
+          <TextBox label="Music" name="Music file" placeholder="song.mp3 (in the folder)" value={settings.music} onCommit={(music) => update({ music })} />
           {settings.music && (
             <>
-              <NumberBox key={`vol-${settings.musicVolume}`} label="Music volume" value={settings.musicVolume} step={0.05} onCommit={(musicVolume) => update({ musicVolume })} />
+              <NumberBox label="Music volume" value={settings.musicVolume} step={0.05} min={0} onCommit={(musicVolume) => update({ musicVolume })} />
               <label className="opt">
                 <span>Lower music under speech</span>
                 <input type="checkbox" checked={settings.duck} onChange={(e) => update({ duck: e.target.checked })} />
@@ -220,15 +217,15 @@ export function OptionsPanel({ part }: { part: 'cleanup' | 'look' | 'sound' | 'e
                 <span>Cut on the beat</span>
                 <input type="checkbox" checked={settings.beatSync} onChange={(e) => update({ beatSync: e.target.checked })} />
               </label>
-              <CutTimes key={`cuts-${settings.cutTimes.join(',')}`} value={settings.cutTimes} onCommit={(cutTimes) => update({ cutTimes })} />
-              <NumberBox key={`start-${settings.musicStart}`} label="Music starts at (s)" value={settings.musicStart} step={1} onCommit={(typed) => Math.max(0, typed) !== settings.musicStart && update({ musicStart: Math.max(0, typed) })} />
+              <CutTimes value={settings.cutTimes} onCommit={(cutTimes) => update({ cutTimes })} />
+              <NumberBox label="Music starts at (s)" value={settings.musicStart} step={1} min={0} onCommit={(musicStart) => update({ musicStart })} />
             </>
           )}
 
-          <TextBox key={`voice-${settings.voice}`} label="Narration voice" placeholder="system voice" value={settings.voice} onCommit={(voice) => update({ voice })} />
-          <TextBox key={`voiceover-${settings.voiceover}`} label="Voiceover file" placeholder="me.m4a (in the folder)" value={settings.voiceover} onCommit={(voiceover) => update({ voiceover })} />
+          <TextBox label="Narration voice" placeholder="system voice" value={settings.voice} onCommit={(voice) => update({ voice })} />
+          <TextBox label="Voiceover file" placeholder="me.m4a (in the folder)" value={settings.voiceover} onCommit={(voiceover) => update({ voiceover })} />
           {settings.voiceover && (
-            <NumberBox key={`vostart-${settings.voiceoverStart}`} label="Voiceover starts at (s)" value={settings.voiceoverStart} step={0.5} onCommit={(typed) => Math.max(0, typed) !== settings.voiceoverStart && update({ voiceoverStart: Math.max(0, typed) })} />
+            <NumberBox label="Voiceover starts at (s)" value={settings.voiceoverStart} step={0.5} min={0} onCommit={(voiceoverStart) => update({ voiceoverStart })} />
           )}
 
           <label className="opt">
@@ -290,31 +287,24 @@ export function OptionsPanel({ part }: { part: 'cleanup' | 'look' | 'sound' | 'e
 
 /** Where in the song each cut ends ("0:12, 0:21.5"). Blank leaves it automatic: cuts snap to the beat. */
 function CutTimes({ value, onCommit }: { value: number[]; onCommit: (value: number[]) => void }) {
-  const [draft, setDraft] = useState(formatCutTimes(value))
-  const [problem, setProblem] = useState<string | null>(null)
   return (
     <label className="opt">
       <span>Cut at song times</span>
-      <input
+      <DraftBox
         className="opt__text"
         aria-label="Cut at song times"
         placeholder="blank = automatic, or 0:12, 0:21.5"
-        value={draft}
-        aria-invalid={problem !== null}
-        onChange={(event) => {
-          setDraft(event.target.value)
-          setProblem(null)
-        }}
-        onBlur={() => {
+        value={formatCutTimes(value)}
+        onCommit={(text) => {
           try {
-            const times = parseCutTimes(draft)
+            const times = parseCutTimes(text)
             if (times.join() !== value.join()) onCommit(times)
+            return null
           } catch (error) {
-            setProblem(error instanceof Error ? error.message : String(error))
+            return error instanceof Error ? error.message : String(error)
           }
         }}
       />
-      {problem && <span className="opt__problem" role="alert">{problem}</span>}
     </label>
   )
 }

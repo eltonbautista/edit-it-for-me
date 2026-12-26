@@ -6,6 +6,7 @@ import { durationOf } from '../core/clipName'
 import { formatTime, parseTime } from '../core/time'
 import type { Cut } from '../core/types'
 import { useProject } from '../state/useProject'
+import { DraftBox } from './DraftBox'
 import { SummaryNotes } from './SummaryNotes'
 
 /** Drag data type for a cut's index, so drops of files or text from elsewhere are ignored. */
@@ -22,28 +23,11 @@ function hueFor(file: string): number {
   return [...file].reduce((sum, char) => (sum * 31 + char.charCodeAt(0)) % 360, 7)
 }
 
-/**
- * A text box that edits a private draft and reports it on blur.
- * In Vue this is `v-model` on a local ref; in React the input is "controlled": its value always comes from state.
- * The parent gives it a `key` that includes the saved value, so when the saved value changes React
- * throws this instance away and builds a fresh one with a fresh draft (the way `:key` forces a re-mount in Vue).
- */
 function TimeBox({ label, value, disabled, onCommit }: { label: string; value: string; disabled: boolean; onCommit: (text: string) => void }) {
-  const [draft, setDraft] = useState(value)
   return (
     <div className="tbox">
       <small aria-hidden="true">{label}</small>
-      <input
-        aria-label={label}
-        value={draft}
-        disabled={disabled}
-        onChange={(event) => setDraft(event.target.value)}
-        onBlur={() => {
-          onCommit(draft)
-          setDraft(value) // an invalid or rejected entry goes back to what is saved
-        }}
-        onKeyDown={(event) => event.key === 'Enter' && event.currentTarget.blur()}
-      />
+      <DraftBox aria-label={label} value={value} disabled={disabled} onCommit={onCommit} />
     </div>
   )
 }
@@ -120,9 +104,9 @@ export function ShotRow({ cut, index, total, warnings, previewFailed = false }: 
         )}
       </div>
       <div className="shot__times">
-        <TimeBox key={`in-${cut.start}`} label="In" value={formatTime(cut.start)} disabled={readOnly} onCommit={commitStart} />
+        <TimeBox label="In" value={formatTime(cut.start)} disabled={readOnly} onCommit={commitStart} />
         →
-        <TimeBox key={`out-${cut.end}`} label="Out" value={cut.end === null ? 'end' : formatTime(cut.end)} disabled={readOnly} onCommit={commitEnd} />
+        <TimeBox label="Out" value={cut.end === null ? 'end' : formatTime(cut.end)} disabled={readOnly} onCommit={commitEnd} />
       </div>
       <span className="shot__dur">{length === undefined ? '—' : `${Math.max(0, length).toFixed(1)}s`}</span>
       <div className="shot__more">

@@ -65,6 +65,15 @@ describe('ShotRow', () => {
     expect(dispatch).not.toHaveBeenCalled()
   })
 
+  it('leaves a time with thousandths alone when its boxes are only passed through', async () => {
+    const fine = loadedState('a.mp4 1.033 4.567\n', { durations: { 'a.mp4': 30 } })
+    const { dispatch } = renderWithProject(<ShotRow cut={fine.doc.cuts[0]} index={0} total={1} warnings={[]} />, fine)
+    await userEvent.click(screen.getByLabelText('In'))
+    await userEvent.tab()
+    await userEvent.tab()
+    expect(dispatch).not.toHaveBeenCalled()
+  })
+
   it('disables the time boxes while the file is read-only', () => {
     show({}, { ...state, readOnly: true })
     expect(screen.getByLabelText('In')).toBeDisabled()

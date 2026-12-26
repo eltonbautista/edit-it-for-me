@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { beatWords, lookWords, paceWord, planWords, soundWords, trendWords } from '../core/styleWords'
 import type { StyleBreakdown, StyleProfile } from '../core/types'
 import { useProject } from '../state/useProject'
+import { DraftBox } from './DraftBox'
 
 /** How often the box looks for a new style.json while a reference is set. */
 export const REFERENCE_POLL_MS = 2000
@@ -21,7 +22,6 @@ export function ReferenceBox() {
   const { state, dispatch, store } = useProject()
   const { settings } = state
   const reference = settings.reference
-  const [draft, setDraft] = useState(reference ?? '')
   const [seen, setSeen] = useState<Seen | null>(null)
   const [unreadable, setUnreadable] = useState(false)
 
@@ -66,8 +66,8 @@ export function ReferenceBox() {
     }
   }, [store, reference])
 
-  const commit = () => {
-    const next = draft.trim() === '' ? null : draft.trim()
+  const commit = (text: string) => {
+    const next = text.trim() === '' ? null : text.trim()
     if (next !== reference) setSettings({ reference: next })
   }
 
@@ -85,14 +85,12 @@ export function ReferenceBox() {
       )}
       <label className="opt">
         <span>Link or file name</span>
-        <input
+        <DraftBox
           className="opt__text ref__input"
           aria-label="Reference link or file name"
           placeholder="https://… or reference.mp4"
-          value={draft}
-          onChange={(event) => setDraft(event.target.value)}
-          onBlur={commit}
-          onKeyDown={(event) => event.key === 'Enter' && event.currentTarget.blur()}
+          value={reference ?? ''}
+          onCommit={commit}
         />
       </label>
 
@@ -114,7 +112,7 @@ export function ReferenceBox() {
           {current && !('error' in current.profile) && (
             <Breakdown profile={current.profile} sheetUrl={current.sheetUrl} matchPacing={settings.matchPacing} hasMusic={settings.music !== null} />
           )}
-          <button type="button" className="ref__remove" onClick={() => { setDraft(''); setSettings({ reference: null }) }}>
+          <button type="button" className="ref__remove" onClick={() => setSettings({ reference: null })}>
             Remove reference
           </button>
         </>
