@@ -16,10 +16,13 @@ sys.path.insert(0, str(SCRIPT_DIR))
 
 import audiomix  # noqa: E402
 import background  # noqa: E402
+import exports  # noqa: E402
+import media  # noqa: E402
 import models  # noqa: E402
 import reel  # noqa: E402
 import speakers  # noqa: E402
 import studiosound  # noqa: E402
+import suggest  # noqa: E402
 import transcribe  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
@@ -642,6 +645,8 @@ def test_a_clip_that_cuts_txt_would_read_as_a_comment_is_left_out_and_said_so(tm
     reel.run(tmp_path, say=say)
     assert "#2 take" not in (tmp_path / "cuts.txt").read_text()
     assert any("#2 take.mp4" in m and "rename" in m for m in log)
+    end = status(tmp_path)["message"]                                  # the app shows only the last message
+    assert end.startswith("Done: ") and "#2 take.mp4" in end and "rename" in end
 
 
 def test_following_a_reference_a_first_cut_is_highlights_even_when_set_to_everything(with_reference):
@@ -1140,6 +1145,187 @@ def test_a_song_with_nothing_left_after_the_start_is_never_looped(project, monke
     (project / "reel.settings.json").write_text(json.dumps({"music": "song.wav", "musicStart": 60}))
     with pytest.raises(SystemExit, match=r'nothing of song.wav left to play from "Music starts at \(s\)"'):
         reel.run(project, say=lambda _: None)
+
+
+# ---------------------------------------------------------------- a cuts.txt that appears during the first cut
+
+THEIRS = "b.mp4 1 3\n"
+
+
+def writes_cuts_then(monkeypatch, project, module, name):
+    """`module.name` first saves a cuts.txt, as the app or Claude would while it runs."""
+    real = getattr(module, name)
+
+    def while_saving(*args, **kwargs):
+        (project / "cuts.txt").write_text(THEIRS)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(module, name, while_saving)
+
+
+@pytest.mark.parametrize("first_cut,module,name", [("highlights", suggest, "suggest_folder"), ("everything", media, "playable")])
+def test_a_cuts_file_saved_during_the_first_cut_is_kept_and_rendered(project, monkeypatch, first_cut, module, name):
+    (project / "cuts.txt").unlink()
+    writes_cuts_then(monkeypatch, project, module, name)
+    log, say = messages()
+    reel.run(project, {"firstCut": first_cut, "beatSync": False}, say=say)
+    assert (project / "cuts.txt").read_text() == THEIRS
+    assert duration(project / "reel.mp4") == pytest.approx(2.0, abs=0.15)
+    end = status(project)["message"]
+    assert end.startswith("Done: ") and "cuts.txt was saved while the first cut was being made" in end
+    assert "were not used" in end and "changed while rendering" not in end
+    assert not any("Wrote cuts.txt" in m for m in log) and not list(project.glob("*.part*"))
+
+
+def test_a_cuts_file_saved_while_nothing_could_be_suggested_is_rendered(project, monkeypatch):
+    (project / "cuts.txt").unlink()
+
+    def nothing(*args, **kwargs):
+        (project / "cuts.txt").write_text(THEIRS)
+        return suggest.Suggestion([], [])
+
+    monkeypatch.setattr(suggest, "suggest_folder", nothing)
+    reel.run(project, {"firstCut": "highlights", "beatSync": False}, say=lambda _: None)
+    assert (project / "cuts.txt").read_text() == THEIRS
+
+
+def test_the_first_cut_is_written_on_a_disk_without_hard_links(project, monkeypatch):
+    (project / "cuts.txt").unlink()
+
+    def unsupported(*args, **kwargs):
+        raise OSError(45, "Operation not supported")
+
+    monkeypatch.setattr(os, "link", unsupported)
+    reel.run(project, {"firstCut": "everything", "beatSync": False}, say=lambda _: None)
+    assert "a.mp4 0 end" in (project / "cuts.txt").read_text() and not list(project.glob("*.part*"))
+
+
+# ---------------------------------------------------------------- edits made during the first render
+
+def watched_from_nothing(project, monkeypatch, during=lambda: None, first_cut="everything"):
+    """--watch, as main() runs it, on a folder with no cuts.txt yet; what each render made."""
+    (project / "cuts.txt").unlink()
+    edits = [during]
+
+    def hear(_wav):   # the transcripts are made after cuts.txt, so this is in the middle of the first render
+        if edits:
+            edits.pop()()
+        return []
+
+    monkeypatch.setattr(transcribe, "whisper", lambda language: hear)
+    made, tried, done, waits = {}, {}, [], []
+    overrides = {"firstCut": first_cut, "beatSync": False}
+
+    def render():
+        done.append(reel.render_all(project, overrides, say=lambda _: None, made=made, tried=tried))
+
+    class Quiet(Exception):
+        pass
+
+    def sleep(seconds):
+        if seconds == 1.0:
+            waits.append(1)
+            if len(waits) > 3:
+                raise Quiet
+
+    try:
+        reel.watch(project, render, sleep=sleep, max_renders=5, say=lambda _: None, made=made)
+    except Quiet:
+        pass
+    return done, render
+
+
+@pytest.mark.parametrize("edit", [
+    lambda project: (project / "cuts.txt").write_text("a.mp4 1 3\n"),
+    lambda project: (project / "reel.settings.json").write_text(json.dumps({"music": "song.wav", "maxLength": 2})),
+    lambda project: (project / "layers.json").write_text(json.dumps({"version": 1, "layers": []})),
+    lambda project: os.utime(project / "a.mp4", ns=(1, 1)),
+], ids=["cuts", "settings", "layers", "clip"])
+def test_an_edit_made_during_the_first_render_is_rendered_by_the_watch(project, monkeypatch, edit):
+    done, _ = watched_from_nothing(project, monkeypatch, during=lambda: edit(project))
+    assert [bool(made) for made in done] == [True, True]
+
+
+def test_the_watch_does_not_render_again_for_the_first_cut_it_wrote(project, monkeypatch):
+    ff("-f", "lavfi", "-i", "sine=duration=2", "-c:a", "aac", str(project / "c.mp4"))   # footage the cuts leave out
+    done, render = watched_from_nothing(project, monkeypatch)
+    assert [bool(made) for made in done] == [True]
+    render()   # as when another version's file changes
+    assert done[-1] == []
+
+
+def test_the_watch_settles_after_a_cuts_file_saved_during_the_first_cut(project, monkeypatch):
+    writes_cuts_then(monkeypatch, project, suggest, "suggest_folder")
+    done, _ = watched_from_nothing(project, monkeypatch, first_cut="highlights")
+    assert 1 <= len(done) <= 2 and (project / "cuts.txt").read_text() == THEIRS
+
+
+# ---------------------------------------------------------------- what the Done message says
+
+def editing_while_it_renders(edit):
+    """A transcriber that makes `edit` once, in the middle of the render."""
+    edits = [edit]
+
+    def hear(_wav):
+        if edits:
+            edits.pop()()
+        return []
+
+    return hear
+
+
+def test_the_done_message_says_what_changed_while_rendering(project, monkeypatch):
+    def edit():
+        (project / "cuts.txt").write_text("a.mp4 1 3\n")
+        (project / "layers.json").write_text(json.dumps({"version": 1, "layers": []}))
+
+    monkeypatch.setattr(transcribe, "whisper", lambda language: editing_while_it_renders(edit))
+    reel.render_all(project, say=lambda _: None)
+    end = status(project)["message"]
+    assert end.startswith("Done: ") and "cuts.txt, layers.json changed while rendering: render again" in end
+
+
+@pytest.mark.parametrize("cuts", [True, False], ids=["with cuts", "first cut"])
+def test_the_done_message_says_nothing_changed_when_nothing_did(project, cuts):
+    if not cuts:
+        (project / "cuts.txt").unlink()
+    reel.render_all(project, say=lambda _: None)
+    assert "changed while rendering" not in status(project)["message"]
+
+
+def test_under_the_watch_a_change_is_not_said_as_it_renders_again_itself(project, monkeypatch):
+    monkeypatch.setattr(transcribe, "whisper",
+                        lambda language: editing_while_it_renders(lambda: (project / "cuts.txt").write_text("a.mp4 1 3\n")))
+    reel.render_all(project, say=lambda _: None, tried={})
+    assert "changed while rendering" not in status(project)["message"]
+
+
+def test_exports_that_cannot_be_written_do_not_fail_the_render(project):
+    (project / "exports" / "reel.xml").mkdir(parents=True)
+    reel.run(project, say=lambda _: None)
+    end = status(project)
+    assert end["state"] == "idle" and end["message"].startswith("Done: reel.mp4")
+    assert "exports/reel.xml could not be written: " in end["message"] and str(project) not in end["message"]
+    assert (project / "reel.mp4").is_file()
+
+
+@pytest.mark.parametrize("writer,left,gone", [
+    ("write_timeline", ["reel.srt", "reel.txt", "reel.vtt"], "exports/reel.xml"),
+    ("write_exports", ["reel.xml"], "exports/reel.srt, .vtt and .txt"),
+])
+def test_an_export_of_an_earlier_edit_is_not_left_to_pass_for_this_one(project, monkeypatch, writer, left, gone):
+    words = lambda _wav: [{"start": 0.5, "end": 1.5, "text": "Hello", "words": [{"start": 0.5, "end": 1.5, "word": "Hello"}],
+                           "language": "en", "no_speech_prob": 0.0, "avg_logprob": -0.1, "compression_ratio": 1.0}]
+    reel.run(project, say=lambda _: None, transcriber=words)
+    assert sorted(f.name for f in (project / "exports").iterdir()) == ["reel.srt", "reel.txt", "reel.vtt", "reel.xml"]
+
+    def full(*args, **kwargs):
+        raise OSError(28, "No space left on device")
+
+    monkeypatch.setattr(exports, writer, full)
+    reel.run(project, say=lambda _: None)
+    assert sorted(f.name for f in (project / "exports").iterdir()) == left
+    assert f"{gone} could not be written: [Errno 28] No space left on device" in status(project)["message"]
 
 
 # ---------------------------------------------------------------- your own reel_ files, subfolders, signals

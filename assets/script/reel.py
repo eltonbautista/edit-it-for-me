@@ -40,7 +40,7 @@ import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
@@ -98,6 +98,29 @@ def _replace_text(path: Path, text: str) -> None:
 
     with replacing(path) as part:
         part.write_text(text, encoding="utf-8")
+
+
+def _create(path: Path, text: str) -> Optional[int]:
+    """
+    _replace_text, but only where there is no file yet: when the one written was last changed, or None when there
+    already is one, which is left as it is.
+    """
+    part = path.with_name(f"{path.stem}.part{path.suffix}")
+    part.unlink(missing_ok=True)
+    try:
+        part.write_text(text, encoding="utf-8")
+        written = part.stat().st_mtime_ns
+        try:
+            os.link(part, path)   # the whole file at once, and never over another
+        except FileExistsError:
+            return None
+        except OSError:   # a disk without hard links
+            if os.path.lexists(path):
+                return None
+            os.replace(part, path)
+        return written
+    finally:
+        part.unlink(missing_ok=True)
 
 
 def _stop(number: int, frame: Any) -> None:
@@ -226,7 +249,7 @@ def _for(short: Optional[str], text: str) -> str:
 
 def _version(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str], None],
              transcriber: Optional[Callable], made: Optional[Dict[str, int]], short: Optional[str],
-             inputs: Dict[str, Any], label: str) -> Path:
+             inputs: Dict[str, Any], label: str, found: Optional[Dict[str, int]] = None) -> Path:
     """Makes one version, its messages headed `label`, and notes what a short was made from."""
     shorts = _imports()["shorts"]
     made = {} if made is None else made
@@ -235,12 +258,14 @@ def _version(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[s
         say(f"{label}: {_for(short, message)}" if label else message)
 
     try:
-        output = _make(folder, overrides, tell, transcriber, made, short)
+        output = _make(folder, overrides, tell, transcriber, made, short, found)
     except (SystemExit, subprocess.CalledProcessError) as err:   # the second's own message leaves out what was said
         sys.exit(_for(short, _why(err)))
-    if inputs["files"].get(shorts.version(short).cuts) is None:   # this render wrote the first cuts.txt
-        inputs.update(_inputs(folder, short, overrides))
-    # the transcripts it wrote itself are not changes to render again for
+    if inputs["files"].get(shorts.version(short).cuts) is None:   # there was no cuts.txt: it says what is used now
+        # what was there before keeps the time it had then, so that a change made during the render is still seen
+        inputs["files"] = {name: inputs["files"].get(name, when)
+                           for name, when in _inputs(folder, short, overrides)["files"].items()}
+    # what it wrote itself (the first cuts.txt, transcripts) is not a change to render again for
     inputs["files"].update({name: when for name, when in made.items() if name in inputs["files"]})
     if short is not None:
         shorts.write(folder, short, {**shorts.read(folder, short), "inputs": inputs})
@@ -292,6 +317,8 @@ def _render_all(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable
 
     out: List[Path] = []
     last: List[str] = []   # what each version said last
+    done: List[Dict[str, Any]] = []   # what each was made from
+    found: Dict[str, int] = {}   # a cuts.txt saved by someone else during its first cut, as it was rendered
     with _reporting(folder, say) as tell:
         for note in notes:
             tell(note)
@@ -304,7 +331,8 @@ def _render_all(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable
                 tell(message)
 
             try:
-                out.append(_version(folder, overrides, heard, transcriber, made, name, inputs, label))
+                out.append(_version(folder, overrides, heard, transcriber, made, name, inputs, label, found))
+                done.append(inputs)
                 last += said
                 reason = ""
             except (Exception, SystemExit) as err:
@@ -320,6 +348,10 @@ def _render_all(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable
                 say(reason)
         if failed:
             sys.exit("; ".join(failed))
+        # --watch renders a change made during the render by itself
+        changed = [] if tried is not None else _changed(folder, done, {**made, **found})
+        if changed:
+            last.append(f"{', '.join(changed)} changed while rendering: render again")
         if notes or len(last) > 1:   # the app shows one message, so it gets every version's last one
             tell(" · ".join(notes + last))
     return out
@@ -385,6 +417,19 @@ def _cut_clips(cuts_file: Path) -> List[str]:
     lines = cuts_file.read_text(encoding="utf-8").splitlines()
     parts = [line.strip().rsplit(maxsplit=2) for line in lines]
     return [os.path.normpath(p[0]) for p in parts if len(p) == 3 and not p[0].startswith("#")]
+
+
+def _changed(folder: Path, versions: Sequence[Dict[str, Any]], seen: Dict[str, int]) -> List[str]:
+    """
+    The files of these versions that are not as they were rendered. `seen` has the times of those the render wrote or
+    first read after it began.
+    """
+    names = set()
+    for inputs in versions:
+        files = inputs["files"]
+        now = _stamps(folder, list(files))
+        names.update(name for name in files if now[name] != seen.get(name, files[name]))
+    return sorted(names)
 
 
 def _inputs(folder: Path, short: Optional[str], overrides: Optional[Dict[str, Any]]) -> Dict[str, Any]:
@@ -544,7 +589,8 @@ def _keep_aside(video: Path) -> Path:
 
 
 def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str], None],
-          transcriber: Optional[Callable], made: Optional[Dict[str, int]], short: Optional[str]) -> Path:
+          transcriber: Optional[Callable], made: Optional[Dict[str, int]], short: Optional[str],
+          found_cuts: Optional[Dict[str, int]] = None) -> Path:
     m = _imports()
     media = m["media"]
     audiomix, beats, captions, narrate, reframe = m["audiomix"], m["beats"], m["captions"], m["narrate"], m["reframe"]
@@ -594,26 +640,48 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
     # 1. cuts
     follow_reference = profile is not None and bool(s["matchPacing"])
     # whole clips reshaped to a reference's rhythm make a poor reel, so following one always starts from highlights
-    if not cuts_file.exists() and s["firstCut"] == "everything" and not follow_reference:
-        say("No cuts.txt yet: starting with every clip, whole")
-        _replace_text(cuts_file, _every_clip(folder, clips, say))
-    elif not cuts_file.exists():
-        say("No cuts.txt yet: suggesting cuts from the footage (scene changes, minus dark, blurry and shaky parts)")
-        low, high = suggest.MIN_LENGTH, suggest.MAX_LENGTH
-        target = s["maxLength"]
-        if follow_reference:
-            try:
-                low, high, ref_length = style.suggest_range(profile)
-                target = target if target is not None else ref_length
-                say(f"Aiming for the reference's shot lengths ({low:g}-{high:g} s) and length ({target:.0f} s)")
-            except ValueError:
-                pass
-        found = suggest.suggest_folder(folder, target=target, say=say, min_length=low, max_length=high,
-                                         exclude=not_footage)
-        if not found.picks:
-            sys.exit("Could not suggest any cuts: every part of every clip was flagged. Write cuts.txt by hand.")
-        _replace_text(cuts_file, suggest.format_cuts(found))
-        say(f"Wrote cuts.txt with {len(found.picks)} cuts: delete the ones you don't want")
+    left_out: List[str] = []   # the first cut's notes on the clips it could not use, for the Done message
+    theirs = ""   # said when a cuts.txt was saved while the first cut was being made
+
+    def first_cut_say(message: str) -> None:
+        if message.startswith("Note: left out "):
+            left_out.append(message)
+        say(message)
+
+    if not cuts_file.exists():
+        if s["firstCut"] == "everything" and not follow_reference:
+            say("No cuts.txt yet: starting with every clip, whole")
+            text, wrote = _every_clip(folder, clips, first_cut_say), ""
+        else:
+            say("No cuts.txt yet: suggesting cuts from the footage (scene changes, minus dark, blurry and shaky parts)")
+            low, high = suggest.MIN_LENGTH, suggest.MAX_LENGTH
+            target = s["maxLength"]
+            if follow_reference:
+                try:
+                    low, high, ref_length = style.suggest_range(profile)
+                    target = target if target is not None else ref_length
+                    say(f"Aiming for the reference's shot lengths ({low:g}-{high:g} s) and length ({target:.0f} s)")
+                except ValueError:
+                    pass
+            found = suggest.suggest_folder(folder, target=target, say=first_cut_say, min_length=low, max_length=high,
+                                             exclude=not_footage)
+            if not found.picks and not cuts_file.exists():
+                sys.exit("Could not suggest any cuts: every part of every clip was flagged. Write cuts.txt by hand.")
+            text = suggest.format_cuts(found)
+            wrote = f"Wrote cuts.txt with {len(found.picks)} cuts: delete the ones you don't want"
+        written = _create(cuts_file, text)   # looking at the footage takes minutes: one may have been saved by now
+        if written is None:
+            left_out.clear()
+            theirs = ("cuts.txt was saved while the first cut was being made, so it was kept and the suggested cuts "
+                      "were not used")
+            say("Note: " + theirs)
+            if found_cuts is not None:
+                found_cuts[mine.cuts] = cuts_file.stat().st_mtime_ns
+        else:
+            if made is not None:
+                made[mine.cuts] = written
+            if wrote:
+                say(wrote)
 
     _refuse_outputs(folder, media.cut_names(cuts_file))
     media.check(folder, media.cut_names(cuts_file))   # again: it may have been rewritten while the reference was fetched
@@ -827,9 +895,21 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
         os.replace(final, output)   # the app never sees a half-written reel
         if unmarked:
             shorts.write(folder, short, {**shorts.read(folder, short), "tags": True})
-        exports.write_exports(folder, cues, words, mine.exports)
-        exports.write_timeline(folder, pictured, fmt, [p for p in placed if p.layer["kind"] == "title"], inserts,
-                               mine.exports)
+        unwritten = ""
+        stem = f"{exports.FOLDER}/{mine.exports}"
+        for named, suffixes, write in (
+                (f"{stem}.srt, .vtt and .txt", exports.SUFFIXES,
+                 lambda: exports.write_exports(folder, cues, words, mine.exports)),
+                (f"{stem}.xml", (".xml",),
+                 lambda: exports.write_timeline(folder, pictured, fmt, [p for p in placed if p.layer["kind"] == "title"],
+                                                inserts, mine.exports))):
+            try:
+                write()
+            except Exception as err:   # the video is made by now: this is said, and does not fail the render
+                unwritten += f". {named} could not be written: {_why(err)}"
+                for suffix in suffixes:   # one left from an earlier edit would pass for this one's
+                    with suppress(OSError):
+                        (folder / f"{stem}{suffix}").unlink()
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -838,6 +918,7 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
         missed += f". Studio Sound was not used for {', '.join(uncleaned)}: the terminal says why"
     if unfound:
         missed += f". No person found in {', '.join(unfound)}: the background is left as it is there"
+    missed += unwritten + "".join(f". {note}" for note in [*left_out, theirs] if note)
     say(f"Done: {mine.output} ({audiomix.duration(output):.1f} s) in {time.time() - started:.0f} s{moved}{missed}")
     return output
 
