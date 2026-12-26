@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { ComponentProps, KeyboardEvent } from 'react'
+import type { ComponentProps, KeyboardEvent, ReactNode } from 'react'
 import type { Suggestion, Take } from '../core/cleanup'
 import { editTime, wordAt } from '../core/playback'
 import type { ScriptWord } from '../core/script'
@@ -41,6 +41,19 @@ function PlayingScript({ onTick, ...script }: Omit<ComponentProps<typeof ScriptV
   const [currentKey, setCurrentKey] = useState<string | null>(null)
   useEffect(() => onTick((at) => setCurrentKey(wordAt(words, at)?.key ?? null)), [onTick, words])
   return <ScriptView {...script} currentKey={currentKey} />
+}
+
+/**
+ * A part of the side column that folds away. Folding only hides it, like Vue's v-show: what is half typed or ticked
+ * inside stays. One with nothing to show is left out, and a problem inside marks its title (both in app.css).
+ */
+function Group({ title, open, children }: { title: string; open?: boolean; children: ReactNode }) {
+  return (
+    <details className="group" open={open}>
+      <summary className="group__title">{title}</summary>
+      <div className="group__body">{children}</div>
+    </details>
+  )
 }
 
 /** One open folder and version. Its key changes with either, so nothing chosen or copied crosses over to another. */
@@ -109,13 +122,26 @@ function Project() {
       <aside className="aside">
         <RecordPanel />
         <PhonePreview clip={previewClip} view={previewView} onView={setPreviewView} player={player} />
-        <CleanupPanel onPlay={playSuggestion} />
         <MediaPanel selected={previewClip} onSelect={chooseClip} />
-        <AnglesPanel />
-        {state.version === null && <ReferenceBox />}
-        <OptionsPanel />
+        <Group title="Clean-up">
+          <CleanupPanel onPlay={playSuggestion} />
+          <OptionsPanel part="cleanup" />
+        </Group>
+        <Group title="Look">
+          <OptionsPanel part="look" />
+          {state.version === null && <ReferenceBox />}
+        </Group>
+        <Group title="Cameras">
+          <AnglesPanel />
+        </Group>
+        <Group title="Sound">
+          <OptionsPanel part="sound" />
+        </Group>
+        <Group title="Export" open>
+          <OptionsPanel part="export" />
+          <CommandBox />
+        </Group>
         <PlanBox />
-        <CommandBox />
       </aside>
     </div>
   )

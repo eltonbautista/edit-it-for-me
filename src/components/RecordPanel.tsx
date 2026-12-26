@@ -126,7 +126,7 @@ export function RecordPanel() {
         {source !== 'camera' && settings.fit === 'crop' && settings.aspect !== '16:9' && (
           <p className="opt__hint">
             The reel fills a {settings.aspect} frame, so the sides of a screen are cut off. To show all of it, set Fit to
-            Blurred sides or Shape to 16:9 under Options.
+            Blurred sides or Shape to 16:9 under Look.
           </p>
         )}
         <p className="opt__hint">

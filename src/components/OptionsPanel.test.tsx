@@ -4,7 +4,10 @@ import { DEFAULT_SETTINGS } from '../core/types'
 import { loadedState, renderWithProject } from '../test/renderWithProject'
 import { OptionsPanel } from './OptionsPanel'
 
-const show = (settings = DEFAULT_SETTINGS) => renderWithProject(<OptionsPanel />, loadedState(null, { settings }))
+/** Every group's options at once, as with all of them open. */
+const AllOptions = () => (['cleanup', 'look', 'sound', 'export'] as const).map((part) => <OptionsPanel key={part} part={part} />)
+
+const show = (settings = DEFAULT_SETTINGS) => renderWithProject(<AllOptions />, loadedState(null, { settings }))
 const changed = (patch: object) => ({ type: 'setSettings', settings: { ...DEFAULT_SETTINGS, ...patch } })
 
 describe('OptionsPanel', () => {
@@ -263,7 +266,7 @@ describe('OptionsPanel', () => {
 describe('OptionsPanel: background', () => {
   const box = () => screen.getByRole('combobox', { name: 'Background' })
   const withMedia = (media: string[], background: string | null = null) =>
-    renderWithProject(<OptionsPanel />, loadedState(null, { media, settings: { ...DEFAULT_SETTINGS, background } }))
+    renderWithProject(<AllOptions />, loadedState(null, { media, settings: { ...DEFAULT_SETTINGS, background } }))
 
   it('offers to keep, blur or colour it, and the pictures in the folder but not its videos', () => {
     withMedia(['broll.mp4', 'room.png'])

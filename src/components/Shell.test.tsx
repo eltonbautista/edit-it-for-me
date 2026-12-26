@@ -123,3 +123,46 @@ describe('Shell: B-roll that is being chosen', () => {
     expect(screen.getByRole('listbox', { name: 'File' })).toHaveValue('b.mp4')
   })
 })
+
+describe('Shell: the groups of the side column', () => {
+  const groupOf = (element: HTMLElement) => element.closest('details')
+  const summary = (name: string) => screen.getByText(name, { selector: 'summary' })
+
+  it('folds the options away by subject, with only the render commands open', () => {
+    renderWithProject(<Shell />, transcribed)
+    expect([...document.querySelectorAll('.aside summary')].map((s) => s.textContent))
+      .toEqual(['Clean-up', 'Look', 'Cameras', 'Sound', 'Export'])
+    expect(groupOf(screen.getByRole('checkbox', { name: 'Remove pauses' }))).toContainElement(summary('Clean-up'))
+    expect(groupOf(screen.getByRole('combobox', { name: 'Shape' }))).toContainElement(summary('Look'))
+    expect(groupOf(screen.getByRole('textbox', { name: 'Music file' }))).toContainElement(summary('Sound'))
+    expect(groupOf(screen.getByRole('combobox', { name: 'Size' }))).toContainElement(summary('Export'))
+    expect([...document.querySelectorAll<HTMLDetailsElement>('.aside details')].filter((d) => d.open))
+      .toEqual([groupOf(summary('Export'))])
+  })
+
+  it('leaves the preview, the clips, recording and the plan outside them', () => {
+    renderWithProject(<Shell />, plain)
+    for (const element of [screen.getByRole('button', { name: 'Edit' }), screen.getByRole('button', { name: 'a.mp4' }),
+      screen.getByRole('button', { name: 'Record…' }), screen.getByRole('textbox', { name: 'Editing plan' })]) {
+      expect(groupOf(element)).toBeNull()
+    }
+  })
+
+  it('keeps what was typed in a group that is closed and opened again', async () => {
+    renderWithProject(<Shell />, plain)
+    await userEvent.click(summary('Sound'))
+    await userEvent.type(screen.getByRole('textbox', { name: 'Language' }), 'english')
+    await userEvent.click(summary('Sound'))
+    expect(groupOf(summary('Sound'))).not.toHaveAttribute('open')
+    await userEvent.click(summary('Sound'))
+    expect(screen.getByRole('textbox', { name: 'Language' })).toHaveValue('english')
+    expect(screen.getByRole('alert')).toHaveTextContent('Write a short code')
+  })
+
+  it('leaves Space on a group title to open it, not to play', () => {
+    renderWithProject(<Shell />, plain)
+    const space = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
+    summary('Look').dispatchEvent(space)
+    expect(space.defaultPrevented).toBe(false)
+  })
+})

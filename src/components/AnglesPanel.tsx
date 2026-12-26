@@ -80,8 +80,7 @@ export function AnglesPanel() {
   const asFootage = on ? chosen.slice(1).filter((file) => inEdit.has(file)) : []
 
   return (
-    <section className="opts" aria-labelledby="cameras-head">
-      <div className="aside__head" id="cameras-head">Cameras</div>
+    <section className="opts" aria-label="Cameras">
       <p className="opt__hint">
         If several cameras recorded the same conversation, each with its own sound, tick them: the render lines them up by
         that sound and cuts between them. Camera changes show after rendering; the preview shows the main camera.

@@ -329,3 +329,13 @@ input[aria-invalid='true'] { border-color: var(--warn-ink); outline: 2px solid v
 .versions__pick { display: flex; align-items: center; gap: 6px; font-weight: 600; color: var(--t2); }
 .versions__pick select { max-width: 26ch; border: 1px solid var(--ln); border-radius: 8px; padding: 5px 8px; font: 14px var(--font-ui); color: var(--tx); background: var(--pn); }
 .versions__files { font-size: 12px; color: var(--t3); overflow-wrap: anywhere; }
+
+/* the groups of the side column; folded, their contents are only hidden */
+.group { border: 1px solid var(--ln); border-radius: 14px; }
+.group__title { padding: 10px 12px; border-radius: 14px; font-size: 14px; font-weight: 700; cursor: pointer; }
+.group__title:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
+.group__body { display: flex; flex-direction: column; gap: 14px; padding: 0 8px 8px; }
+/* nothing to show: the Cameras group of a folder with one clip */
+.group:has(> .group__body:empty) { display: none; }
+/* a problem inside a closed group must still be seen */
+.group:not([open]):has(.opt__problem, .ref__problem, .cmd__error, [aria-invalid='true']) > .group__title::after { content: ' · needs a look'; color: var(--warn-ink); }

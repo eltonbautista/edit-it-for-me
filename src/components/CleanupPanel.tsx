@@ -93,8 +93,7 @@ export function CleanupPanel({ onPlay }: { onPlay(suggestion: Suggestion, take?:
   }
 
   return (
-    <section className="clean" ref={panel} tabIndex={-1} aria-labelledby="clean-head">
-      <div className="aside__head" id="clean-head">Clean-up</div>
+    <section className="clean" ref={panel} tabIndex={-1} aria-label="Clean-up">
       {found.length === 0 ? (
         <p className="clean__hint">No filler words, repeats, long pauses or retakes found.</p>
       ) : (

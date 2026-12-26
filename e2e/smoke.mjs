@@ -231,6 +231,24 @@ try {
     }
     assert.fail(`${name} was not saved as expected: ${JSON.stringify(found)}`)
   }
+  // the side column's groups: folded ones hide their contents, keep them, and say when one needs a look
+  const group = (name) => page.locator('summary', { hasText: name })
+  const marked = (name) => group(name).evaluate((title) => getComputedStyle(title, '::after').content.includes('needs a look'))
+  const language = page.getByRole('textbox', { name: 'Language' })
+  assert.equal(await language.isVisible(), false, 'the groups start folded')
+  await group('Sound').press('Enter')
+  await language.fill('english')
+  await group('Sound').press('Space') // on a group's title it folds, and does not play
+  assert.equal(await language.isVisible(), false)
+  assert.equal(await page.getByRole('button', { name: 'Pause', exact: true }).count(), 0)
+  assert.equal(await marked('Sound'), true, 'a problem in a folded group shows on its title')
+  assert.equal(await marked('Look'), false)
+  await group('Sound').press('Enter')
+  assert.equal(await language.inputValue(), 'english', 'what was typed is still there')
+  await language.fill('')
+  await language.press('Tab')
+  await group('Sound').click()
+  await group('Cameras').click()
   const cameras = page.getByRole('region', { name: 'Cameras' })
   await cameras.getByRole('checkbox', { name: 'guest.mp4' }).check()
   await cameras.getByRole('checkbox', { name: 'talk.mp4' }).check()

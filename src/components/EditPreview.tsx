@@ -14,7 +14,7 @@ function useSpaceBar(toggle: () => void) {
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== ' ' || event.metaKey || event.ctrlKey || event.altKey) return
-      if ((event.target as Element).closest?.('button, textarea, select, input:not([type="range"]), [contenteditable]')) return
+      if ((event.target as Element).closest?.('button, summary, textarea, select, input:not([type="range"]), [contenteditable]')) return
       event.preventDefault() // no scrolling
       if (!event.repeat) toggle()
     }
