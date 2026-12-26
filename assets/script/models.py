@@ -1,17 +1,20 @@
 """
 models.py - the model files the scripts need, fetched once to ~/.cache/edit-it-for-me/.
 
-Only the files listed here, each checked against a fixed SHA-256 before it is given its name. Plain standard
-library, so it can be used from any process.
+Its own are only the files listed here, each checked against a fixed SHA-256 before it is given its name. Whisper's
+model comes from huggingface.co through faster-whisper: whisper() below is the one place it is loaded. Plain standard
+library at the top, so this can be used from any process.
 """
 import hashlib
 import http.client
 import io
+import os
+import sys
 import tarfile
 import tempfile
 import urllib.request
 from pathlib import Path
-from typing import Dict, Optional, Tuple
+from typing import Any, Dict, Optional, Tuple
 
 BASE = "https://github.com/"
 SHERPA = "k2-fsa/sherpa-onnx/releases/download/"
@@ -19,6 +22,9 @@ SHERPA = "k2-fsa/sherpa-onnx/releases/download/"
 ZOO = "opencv/opencv_zoo/raw/2027dd2f5a8a5746b5d4964900a0465afc6d3a53/models/"
 CACHE = Path.home() / ".cache" / "edit-it-for-me"
 LIMIT = 100_000_000   # bytes; several times the largest of them
+WHISPER_SIZES = {"small": "about 480 MB"}   # said before a download; "small" is what the scripts ask for
+AGAIN = "It is not downloaded again until the command is run again"
+_failed: Dict[str, str] = {}   # name -> why, for the models this run could not get: they are asked for once
 TRUSTED = ("https://",)   # how an address must begin, redirects included (the tests add their own server)
 
 # name -> where it is under BASE, the one file to take when that is an archive, and that file's SHA-256
@@ -77,11 +83,25 @@ def _member(archive: bytes, name: str) -> bytes:
 
 
 def fetch(name: str) -> Path:
-    """The model's file, downloaded the first time. Raises RuntimeError, leaving nothing behind, if it can't be."""
+    """
+    The model's file, downloaded the first time. Raises RuntimeError, leaving nothing behind, if it can't be; the same
+    one, without trying again, for the rest of the run.
+    """
     path, member, sha = MODELS[name]
     kept = where(name)
     if kept.exists():
         return kept
+    if name in _failed:
+        raise RuntimeError(_failed[name])
+    try:
+        _fetch(path, member, sha, kept)
+    except RuntimeError as err:
+        _failed[name] = f"{err}. {AGAIN}"
+        raise
+    return kept
+
+
+def _fetch(path: str, member: Optional[str], sha: str, kept: Path) -> None:
     print(f"Downloading {kept.name} (once; it is kept in {CACHE})...", flush=True)
     try:
         data = _download(BASE + path)
@@ -96,4 +116,30 @@ def fetch(name: str) -> Path:
             part.replace(kept)
     except (OSError, ValueError, KeyError, EOFError, tarfile.TarError, http.client.HTTPException) as err:
         raise RuntimeError(f"could not download {kept.name}: {err}")
-    return kept
+
+
+class NoModel(RuntimeError):
+    """Whisper's model is not here and could not be downloaded."""
+
+
+def whisper(name: str) -> Any:
+    """
+    A faster-whisper model: the copy already on this machine when there is one, asking nobody; else downloaded from
+    huggingface.co, with no telemetry and without a token you may have stored (the model is public).
+    Raises ImportError without faster-whisper, NoModel when it can't be had.
+    """
+    os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"          # huggingface_hub reads these as it is imported
+    os.environ["HF_HUB_DISABLE_IMPLICIT_TOKEN"] = "1"
+    from faster_whisper import WhisperModel
+
+    try:
+        return WhisperModel(name, compute_type="int8", local_files_only=True)
+    except Exception:
+        size = WHISPER_SIZES.get(name, "hundreds of MB or more")
+        print(f"Downloading the Whisper '{name}' model ({size}; once, it is kept for next time)...", file=sys.stderr,
+              flush=True)
+    try:
+        return WhisperModel(name, compute_type="int8")
+    except Exception as err:   # offline, a proxy, a full disk
+        first = str(err).strip().splitlines()[0] if str(err).strip() else type(err).__name__
+        raise NoModel(f"could not get the Whisper '{name}' model: {first[:200]}")

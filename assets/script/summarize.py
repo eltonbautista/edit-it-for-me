@@ -31,6 +31,7 @@ if __name__ == "__main__":
 
 import layers  # noqa: E402
 import media  # noqa: E402
+import models  # noqa: E402
 import settings  # noqa: E402
 from reel_maker import HDR_TRANSFERS, run  # noqa: E402
 from render import display_size, replacing  # noqa: E402
@@ -81,11 +82,12 @@ def make_whisper_transcriber(model_name: str) -> Transcriber:
     def transcribe(path: Path) -> List[dict]:
         if "model" not in holder:
             try:
-                from faster_whisper import WhisperModel
+                holder["model"] = models.whisper(model_name)
             except ImportError:
                 sys.exit("faster-whisper is not installed. Run: pip install faster-whisper "
                          "(or pass --no-transcript to skip transcripts).")
-            holder["model"] = WhisperModel(model_name, compute_type="int8")
+            except models.NoModel as err:
+                sys.exit(f"{err} (or pass --no-transcript to skip transcripts).")
         segments, _ = holder["model"].transcribe(str(path))  # type: ignore[attr-defined]
         return [{"start": round(s.start, 2), "end": round(s.end, 2), "text": s.text.strip()}
                 for s in segments]

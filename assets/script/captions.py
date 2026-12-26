@@ -15,14 +15,16 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import unicodedata
 from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, List, Mapping, Optional, Sequence, Tuple
+from typing import Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from PIL import Image, ImageDraw, ImageFont, features
 
+import models
 from render import Format, Shot, Track, round_half_up, replacing
 
 NO_SPEECH_MAX = 0.6      # Whisper's own "this is not speech" probability
@@ -196,14 +198,9 @@ def group_words(words: Sequence[Word], max_chars: int = MAX_CHARS, max_lines: in
 def whisper_segments(path: Path, model_name: str, language: Optional[str], prompt: Optional[str] = None) -> List[dict]:
     """Runs Whisper (faster-whisper, on this machine) in THIS process. make_transcriber() runs it in a child instead."""
     try:
-        from faster_whisper import WhisperModel
+        model = models.whisper(model_name)
     except ImportError:
         sys.exit("captions need faster-whisper: pip install -r assets/script/requirements.txt")
-    try:
-        model = WhisperModel(model_name, compute_type="int8", local_files_only=True)
-    except Exception:
-        print(f"Downloading the Whisper '{model_name}' model (once; it is kept for next time)...", file=sys.stderr)
-        model = WhisperModel(model_name, compute_type="int8")
     # hotwords, not initial_prompt: without conditioning on earlier text, initial_prompt only reaches the first 30 s
     segments, info = model.transcribe(str(path), language=language, word_timestamps=True, vad_filter=True,
                                       condition_on_previous_text=False, hotwords=prompt)
@@ -215,6 +212,10 @@ def whisper_segments(path: Path, model_name: str, language: Optional[str], promp
             for s in segments]
 
 
+NO_MODEL = 3   # the child's exit status when there is no model to hear with
+_no_model: Dict[str, str] = {}   # why, for each model this run could not get: it is asked for once
+
+
 def make_transcriber(model_name: str = "small", language: Optional[str] = None,
                      prompt: Optional[str] = None) -> Transcriber:
     """
@@ -222,19 +223,33 @@ def make_transcriber(model_name: str = "small", language: Optional[str] = None,
     the same macOS framework, and loading both in one process can crash it, so they never share one.
     """
     def transcribe(path: Path) -> List[dict]:
+        if model_name in _no_model:
+            raise RuntimeError(_no_model[model_name])
         cmd = [sys.executable, str(Path(__file__).resolve()), str(path), "--model", model_name]
         if language:
             cmd += ["--language", language]
         if prompt:
             cmd += ["--prompt", prompt]
         env = dict(os.environ, PYTHONWARNINGS="ignore", CT2_VERBOSE="0")
-        result = subprocess.run(cmd, capture_output=True, text=True, env=env)
-        if result.returncode:
-            raise RuntimeError(f"Whisper failed:\n{result.stderr.strip()[-800:]}")
-        for line in result.stderr.splitlines():
-            if line.startswith("Downloading"):
-                print(line)
-        return json.loads(result.stdout)
+        errors = []
+        with tempfile.TemporaryFile("w+") as out:
+            with subprocess.Popen(cmd, stdout=out, stderr=subprocess.PIPE, text=True, env=env) as child:
+                try:
+                    for line in child.stderr:
+                        if line.startswith("Downloading"):
+                            print(line, end="", flush=True)   # as it starts, not when it is over
+                        errors.append(line)
+                except BaseException:   # Ctrl+C: the child goes too
+                    child.kill()
+                    raise
+            said = "".join(errors).strip()
+            if child.returncode == NO_MODEL:
+                _no_model[model_name] = f"{said.splitlines()[-1]}. {models.AGAIN}"
+                raise RuntimeError(_no_model[model_name])
+            if child.returncode:
+                raise RuntimeError(f"Whisper failed:\n{said[-800:]}")
+            out.seek(0)
+            return json.loads(out.read())
 
     return transcribe
 
@@ -415,7 +430,12 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     p.add_argument("--model", default="small")
     p.add_argument("--prompt")
     args = p.parse_args(argv)
-    print(json.dumps(whisper_segments(args.audio, args.model, args.language, args.prompt)))
+    try:
+        heard = whisper_segments(args.audio, args.model, args.language, args.prompt)
+    except models.NoModel as err:
+        print(err, file=sys.stderr)
+        sys.exit(NO_MODEL)
+    print(json.dumps(heard))
 
 
 if __name__ == "__main__":

@@ -152,3 +152,15 @@ def test_a_redirect_between_trusted_addresses_is_followed(server, monkeypatch, t
         monkeypatch.setattr(models, "TRUSTED", models.TRUSTED + (first,))
         monkeypatch.setattr(models, "BASE", first)
         assert models.fetch("test").read_bytes() == WEIGHTS
+
+
+def test_a_model_that_cannot_be_had_is_asked_for_once_a_run(server, monkeypatch):
+    offer(monkeypatch, "a.onnx")
+    (server / "a.onnx").write_bytes(WEIGHTS + b"tampered")
+    with pytest.raises(RuntimeError, match="checksum"):
+        models.fetch("test")
+    (server / "a.onnx").write_bytes(WEIGHTS)   # it would do now, but is not asked for
+    with pytest.raises(RuntimeError, match="checksum.*not downloaded again until the command is run again"):
+        models.fetch("test")
+    models._failed.clear()   # the command, run again
+    assert models.fetch("test").read_bytes() == WEIGHTS
