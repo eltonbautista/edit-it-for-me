@@ -7,6 +7,7 @@ picture and sound are opened: a playlist (HLS, ffconcat, DASH), whatever its nam
 import io
 import json
 import math
+import re
 import subprocess
 from dataclasses import replace
 from functools import lru_cache
@@ -23,6 +24,8 @@ FORMATS = "mov,matroska,avi,mpegts,mp3,wav,flac,ogg,aac,aiff,caf"
 PICTURE_SUFFIXES = (".png", ".jpg", ".jpeg", ".webp")
 PICTURE_FORMATS = ("PNG", "JPEG", "WEBP")
 MAX_PIXELS = 50_000_000   # a 48 megapixel phone photo fits; decoding takes 4 bytes a pixel
+# what the scripts themselves make beside the clips: the reel, one kept aside (reel.py), narrated or captioned copies
+RENDERS = re.compile(r"reel(_before\d*|_narrated(\.part)?|_captioned)?\.mp4")
 
 
 def picture(path: Path) -> Image.Image:
@@ -148,7 +151,7 @@ def footage(folder: Path, exclude: Sequence[str] = ()) -> List[Path]:
     """
     return sorted(f for f in folder.iterdir()
                   if f.is_file() and f.suffix.lower() in reel_maker.VIDEO_EXTS and not f.name.startswith(".")
-                  and f.name != "reel.mp4" and not f.name.startswith("reel_") and f.name not in exclude
+                  and not RENDERS.fullmatch(f.name) and f.name not in exclude
                   and f.stat().st_size)
 
 

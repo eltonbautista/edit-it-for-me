@@ -624,7 +624,8 @@ def test_beat_and_pacing_count_in_the_chosen_frame_rate(with_reference, monkeypa
 
 def test_the_first_cut_keeps_every_clip_whole(project):
     (project / "cuts.txt").unlink()
-    shutil.copy(project / "a.mp4", project / "reel_old.mp4")          # an earlier render is not footage
+    for name in ("reel_before.mp4", "reel_before2.mp4", "reel_narrated.mp4", "reel_captioned.mp4"):   # earlier renders
+        shutil.copy(project / "a.mp4", project / name)                 # are not footage
     (project / "reel.settings.json").write_text(json.dumps({"reference": "ref.mp4"}))
     shutil.copy(project / "a.mp4", project / "ref.mp4")               # nor is the reference
     reel.run(project, {"matchPacing": False, "beatSync": False}, say=lambda _: None)
@@ -1138,3 +1139,13 @@ def test_a_song_with_nothing_left_after_the_start_is_never_looped(project, monke
     (project / "reel.settings.json").write_text(json.dumps({"music": "song.wav", "musicStart": 60}))
     with pytest.raises(SystemExit, match=r'nothing of song.wav left to play from "Music starts at \(s\)"'):
         reel.run(project, say=lambda _: None)
+
+
+# ---------------------------------------------------------------- your own reel_ files, subfolders, signals
+
+def test_a_clip_of_your_own_named_reel_is_footage(tmp_path):
+    for name, color in (("reel_01.mp4", "red"), ("reel_old.mp4", "blue")):
+        solid_clip(tmp_path / name, color)
+    reel.run(tmp_path, say=lambda _: None)
+    cut = [line for line in (tmp_path / "cuts.txt").read_text().splitlines() if not line.startswith("#")]
+    assert cut == ["reel_01.mp4 0 end", "reel_old.mp4 0 end"]
