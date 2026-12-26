@@ -4,6 +4,7 @@ import shutil
 import subprocess
 import sys
 import time
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import numpy as np
@@ -101,7 +102,9 @@ def test_the_users_cuts_file_is_never_changed_and_nothing_is_left_behind(project
     there = {path.name for path in project.iterdir()}
     reel.run(project, say=lambda _: None)
     assert (project / "cuts.txt").read_text() == before
-    assert {path.name for path in project.iterdir()} - there == {"reel.mp4", ".reel-cache", "status.json", "transcripts"}
+    assert {path.name for path in project.iterdir()} - there \
+        == {"reel.mp4", ".reel-cache", "status.json", "transcripts", "exports"}
+    assert [path.name for path in (project / "exports").iterdir()] == ["reel.xml"]   # no words, so no subtitles
 
 
 def test_without_beat_sync_the_cuts_are_left_as_written(project):
@@ -145,6 +148,8 @@ def test_captions_come_from_the_transcripts_and_subtitle_files_are_written_eithe
     reel.run(project, quick, say=say, transcriber=hello_there)
     srt = (project / "exports" / "reel.srt").read_text()
     assert srt.startswith("1\n00:00:00,500 --> 00:00:02,000\nHello there\n")
+    timeline = ET.parse(project / "exports" / "reel.xml")
+    assert int(timeline.findtext("sequence/duration")) == round(duration(project / "reel.mp4") * 30)
     assert not list((project / ".reel-cache").glob("caption-*"))
     plain = {p.name for p in (project / ".reel-cache").glob("shot-*")}
 

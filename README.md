@@ -152,6 +152,7 @@ If a link can't be downloaded (Instagram and TikTok sometimes refuse, or ask for
 | **Cameras** | Lines up several recordings of one conversation by their sound and switches the picture between them. See [Cameras](#cameras). | **Cameras** panel, and **Change camera** in the script |
 | **Background** | Cuts the people out of your footage and blurs what is behind them, or puts a colour or a picture there. See [Background](#background). | **Background** |
 | **Subtitle files** | `exports/reel.srt`, `reel.vtt` and `reel.txt` are written with every render, captions on or off. | automatic |
+| **Timeline** | `exports/reel.xml`, the same edit for Premiere or DaVinci Resolve to carry on with. See [Timeline for Premiere and DaVinci Resolve](#timeline-for-premiere-and-davinci-resolve). | automatic |
 | **Narration** | Speaks one line per cut from `narration.txt` with a computer voice (macOS `say`). | `narration.txt` and **Narration voice** |
 | **Recordings** | Uses your own recording for a cut (`@scene2.m4a` in `narration.txt`), or one recording over the whole reel. | **Voiceover file** |
 | **Studio Sound** | Takes the noise off the voices in your clips and evens them out. See [Studio Sound](#studio-sound). | **Studio Sound** |
@@ -182,10 +183,30 @@ A short is another cut of the same footage: a clip for social media from a long 
 - **Turned off in a new short**, so that nothing is cut from it that you didn't cut: **Length cap**, **Remove pauses**, **Cut on the beat**, **Cut at song times**, **Match its pacing** and the **Voiceover file**. The music itself stays. Change any of them in the short's options if you want them.
 - **Shared with the main video:** the clips, the transcripts, titles, B-roll and camera changes, the editing plan and the reference. A word you correct or a speaker you rename in one version is changed in all of them. A title belongs to the footage, so it shows in every version that has its words: changing or removing it in a short does so everywhere.
 - **Left to the main video:** `narration.txt` has one line for each of its cuts, so shorts are not narrated, and the reference shapes only the main video.
-- **Rendering:** the same command as before. `reel.py` makes `reel.mp4`, then each short (in name order) that has changed; with `--watch` only what a change touches is made again. A short that can't be rendered is named, and the others still are. Its words are written to `exports/<name>.srt`, `.vtt` and `.txt`.
+- **Rendering:** the same command as before. `reel.py` makes `reel.mp4`, then each short (in name order) that has changed; with `--watch` only what a change touches is made again. A short that can't be rendered is named, and the others still are. Its words are written to `exports/<name>.srt`, `.vtt` and `.txt`, and its timeline to `exports/<name>.xml`.
 - **Names:** letters, digits, spaces, `-` and `_`, up to 60. Not `reel`, and two names that differ only in capitals are one name.
 - **By hand, or by Claude:** `shorts/<name>.txt` has the same format as `cuts.txt`, naming clips from the project folder (`interview.mp4 1:02 1:31`), and `shorts/<name>.settings.json` the same fields as `reel.settings.json` (defaults when there is none, so set `"captions": true` if you want them).
 - **Renaming or deleting** is done in the folder: rename or delete `shorts/<name>.txt`, `.settings.json` and `.mp4` together (and `exports/<name>.*`). The next render clears what it had cached for a deleted one.
+
+### Timeline for Premiere and DaVinci Resolve
+
+Every render also writes `exports/reel.xml` (a short's is `exports/<name>.xml`), a Final Cut Pro 7 XML timeline. Import it in Premiere (**File > Import**) or DaVinci Resolve (**File > Import > Timeline**). It is tested by reading it back against the render; it has not yet been opened in either editor.
+
+**What it carries**
+
+- Every shot as it was rendered (after pause removal, beat cuts and the length cap): which of your files, which part of it, and where it goes. The timeline has the reel's frame rate and size, with no gaps between shots. A file with another frame rate, or a variable one, may show a frame next to the one in the render.
+- Each shot's own sound, linked to its picture, in stereo or mono as the file has it.
+- With cameras: the camera on screen for each moment. A split or corner picture is on the track above, switched off, for you to size and switch on.
+- B-roll on its own tracks, without its sound. Corner B-roll starts switched off too.
+- Titles and lower thirds as timeline markers with their words, not as text on the picture.
+
+**What it doesn't**
+
+- Anything done to the picture or sound: crop or blur fit, face following, HDR conversion, background, captions (import `exports/reel.srt` for those), Studio Sound, loudness levelling and fades. Your files arrive as they are, so a landscape clip in a 9:16 timeline needs sizing there.
+- Music, voiceover and narration. Add them in the editor.
+- B-roll shorter than its place ends where its file does; the reel holds its last frame.
+
+The file holds the full paths of your own files on this computer, names of folders included. The editor needs them to find the footage, so look before you send it to someone, and expect to relink if they have the files somewhere else. Nothing is uploaded or copied.
 
 ### Editing with Claude
 
@@ -444,6 +465,7 @@ The app and `reel.py` work with these files:
 | `shorts/<name>.txt`, `<name>.settings.json` | the app, or Claude | A short's cuts and options. See [Shorts](#shorts). |
 | `shorts/<name>.mp4` | `reel.py` | A short's latest render |
 | `exports/reel.srt`, `reel.vtt`, `reel.txt` | `reel.py` | Subtitles and the transcript of the reel as it now plays; a short's are `<name>.srt` and so on |
+| `exports/reel.xml` | `reel.py` | The edit as a timeline for Premiere or DaVinci Resolve; a short's is `<name>.xml`. See [Timeline](#timeline-for-premiere-and-davinci-resolve). |
 | `exports/chapters.txt`, `show-notes.md`, `posts.md`, `reel.<language>.srt` | Claude | YouTube chapters, show notes, social posts and translated subtitles. See [Editing with Claude](#editing-with-claude). No short can be called `chapters`. |
 | `cuts.txt.bak`, `shorts/<name>.txt.bak` | `script.py` | The cut list as it was before the last `--keep` |
 | `transcripts/<clip>.json` | `reel.py`, once per clip | Each word, when it is said and who says it, for the script and the waveform. A clip in `sub/` has its file in `transcripts/sub/`. Your corrections are kept; it is only made again if the clip's size changes, or if it has no words and you then set another language. |
@@ -531,7 +553,7 @@ src/store       ProjectStore interface, in-memory and File System Access stores,
 src/state       reducer and provider: sync, debounced saves, conflicts
 src/components  the Storyboard UI
 assets/script   reel.py (the one command), render.py and soundtrack.py (frame-exact picture and sound),
-                reel_maker.py (the standalone tool, unmodified), suggest.py, junk.py, beats.py, reframe.py, transcribe.py, speakers.py, studiosound.py, background.py, models.py, captions.py, layers.py, angles.py, exports.py, audiomix.py, narrate.py, style.py, summarize.py, settings.py
+                reel_maker.py (the standalone tool, unmodified), suggest.py, junk.py, beats.py, reframe.py, transcribe.py, speakers.py, studiosound.py, background.py, models.py, captions.py, layers.py, angles.py, exports.py, timeline_xml.py, audiomix.py, narrate.py, style.py, summarize.py, settings.py
 docs/superpowers/  design spec and implementation plan
 ```
 

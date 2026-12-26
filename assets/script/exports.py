@@ -1,12 +1,15 @@
 """
-exports.py - what is said in the reel, as files for other places: subtitles (SRT, VTT) and a plain transcript.
+exports.py - the reel as files for other places: subtitles (SRT, VTT), a plain transcript of what is said, and a
+timeline for other editors (timeline_xml.py).
 """
 from pathlib import Path
 from typing import Callable, List, Sequence
 
 import settings
+import timeline_xml
 from captions import Caption, Word, wrap
-from render import replacing
+from layers import Placed
+from render import Format, Insert, Shot, replacing
 
 FOLDER = "exports"
 SUFFIXES = (".srt", ".vtt", ".txt")
@@ -47,3 +50,11 @@ def write_exports(folder: Path, captions: Sequence[Caption], words: Sequence[Wor
     for name, text in zip(names, (srt, vtt, said.rstrip() + "\n")):
         with replacing(out / name) as part:
             part.write_text(text, encoding="utf-8")
+
+
+def write_timeline(folder: Path, shots: Sequence[Shot], fmt: Format, titles: Sequence[Placed],
+                   inserts: Sequence[Insert], stem: str = "reel") -> None:
+    """Writes exports/<stem>.xml, the edit for Premiere and DaVinci Resolve."""
+    out = settings.own_folder(folder, FOLDER)
+    out.mkdir(exist_ok=True)
+    timeline_xml.write(shots, fmt, titles, out / f"{stem}.xml", inserts)

@@ -82,7 +82,7 @@ def test_it_renders_the_main_video_then_each_short_by_name_into_its_own_files(fo
     assert (folder / "cuts.txt").read_text() == before
     cache = folder / ".reel-cache"
     assert [len(shot_files(cache / part)) for part in ("", "b only", "teaser")] == [2, 1, 1]
-    assert {"reel.srt", "teaser.srt", "teaser.vtt", "teaser.txt"} <= {p.name for p in (folder / "exports").iterdir()}
+    assert {"reel.srt", "reel.xml", "teaser.srt", "teaser.vtt", "teaser.txt", "teaser.xml"} <= {p.name for p in (folder / "exports").iterdir()}
     assert any(line.startswith('Short "teaser": Rendering 1 cuts') for line in log)
     assert any(line.startswith("Main video: ") for line in log)
     assert status(folder)["state"] == "idle" and "teaser.mp4" in status(folder)["message"]

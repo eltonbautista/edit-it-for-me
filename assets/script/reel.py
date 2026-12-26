@@ -23,7 +23,8 @@ Steps: make a first cut if there is none (every clip whole, or suggested highlig
 beat -> take out pauses -> transcribe the clips and tell the speakers apart (transcribe.py and speakers.py, once
 each) -> pick the camera for each moment -> follow faces in landscape clips -> draw captions from the transcripts and the titles -> render (render.py, soundtrack.py,
 and studiosound.py when Studio Sound is on)
--> mix music and narration -> reel.mp4, and the words as subtitle files in exports/. Your cuts.txt is never changed by the beat snapping: the snapped
+-> mix music and narration -> reel.mp4, and in exports/ the words as subtitle files and the edit as a timeline for
+Premiere and DaVinci Resolve. Your cuts.txt is never changed by the beat snapping: the snapped
 timings are used for the render only.
 .reel-cache/ keeps what has been encoded and decoded, so the next render only does what changed. A short's shots are
 in a folder of their own in it, so that no version's render deletes another's.
@@ -689,6 +690,8 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
                      voices=voices, normalize=bool(s["normalize"]))
         os.replace(final, output)   # the app never sees a half-written reel
         exports.write_exports(folder, cues, words, mine.exports)
+        exports.write_timeline(folder, pictured, fmt, [p for p in placed if p.layer["kind"] == "title"], inserts,
+                               mine.exports)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
