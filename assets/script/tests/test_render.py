@@ -15,7 +15,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 
 import render  # noqa: E402
 import soundtrack  # noqa: E402
-from render import Format, Shot, make_shots, output_format, render_picture  # noqa: E402
+from render import Backdrop, Format, Insert, Panel, Shot, corner_box, make_shots, output_format, render_picture  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
 
@@ -378,3 +378,55 @@ def test_an_hdr_clip_still_renders(tmp_path):
        "-c:v", "libx264", "-colorspace", "bt2020nc", "-color_primaries", "bt2020", "-color_trc", "arib-std-b67", str(source))
     picture = render_picture([Shot(source, 0, 30)], SMALL, "crop", tmp_path / "cache", say=lambda s: None)
     assert len(frame_times(picture)) == 30
+
+
+def filmed(path: Path, frames: int = 150) -> Path:
+    """A 320x180 clip whose brightness says which frame it is, 40 + 4 * (frame % 50); .mts is MPEG-TS."""
+    ff("-f", "lavfi", "-i", f"color=black:s=320x180:r=30:d={frames / 30},format=yuv420p,"
+       "geq=lum=40+4*mod(N\\,50):cb=128:cr=128", "-c:v", "libx264", "-preset", "ultrafast", "-qp", "0", "-g", "45",
+       *(("-f", "mpegts") if path.suffix == ".mts" else ()), str(path))
+    return path
+
+
+def number_at(frame: np.ndarray, x: int, y: int) -> int:
+    """Which frame of its clip is showing around this point."""
+    return round((float(np.median(frame[y - 8:y + 8, x - 8:x + 8])) - 40) / 4)
+
+
+@pytest.mark.parametrize("main", ["mts", "mp4"])
+@pytest.mark.parametrize("broll", ["mts", "mp4"])
+@pytest.mark.parametrize("second", ["mts", "mp4"])
+def test_each_footage_starts_where_it_should_whatever_is_beside_it(tmp_path, main, broll, second):
+    """ffmpeg's -copyts, which MPEG-TS needs, holds for every input of the command it is on."""
+    a, b, c = filmed(tmp_path / f"a.{main}"), filmed(tmp_path / f"b.{broll}"), filmed(tmp_path / f"c.{second}")
+    both = (Panel(a, 60, (0.0, 0.0, 0.5, 1.0)), Panel(c, 95, (0.5, 0.0, 0.5, 1.0)))
+    picture = render_picture([Shot(a, 40, 10), Shot(a, 60, 10, both)], Format(320, 180, 30), "crop", tmp_path / "cache",
+                             inserts=[Insert(0, 20, b, 130, "corner")], say=lambda _: None)
+    frames = grey_frames(picture, 320, 180)
+    corner = corner_box(Format(320, 180, 30), 320, 180)
+    under = (corner[0] + corner[2] // 2, corner[1] + corner[3] // 2)
+    assert [number_at(f, 40, 40) for f in frames] == [(40 + n) % 50 for n in range(10)] + [(60 + n) % 50 for n in range(10)]
+    assert [number_at(f, 280, 40) for f in frames[10:]] == [(95 + n) % 50 for n in range(10)]
+    assert [number_at(f, *under) for f in frames] == [(130 + n) % 50 for n in range(20)]
+
+
+@pytest.mark.parametrize("main, broll", [("mts", "mp4"), ("mp4", "mts")])
+def test_a_matte_still_lines_up_with_footage_of_another_format(tmp_path, main, broll):
+    """Three spans of B-roll make the shot two encodes, the second of which starts part way into the matte."""
+    a, b = filmed(tmp_path / f"a.{main}"), filmed(tmp_path / f"b.{broll}")
+
+    def matte(src, start, frames):   # the person is there for the first 20 frames of the shot only
+        path = tmp_path / f"matte-{start}-{frames}.mkv"
+        ff("-f", "lavfi", "-i", f"color=black:s=384x384:r=30:d={frames / 30},format=gray,"
+           "geq=lum='if(lt(N,20),255,0)'", "-c:v", "ffv1", str(path))
+        return path
+
+    spans = [Insert(at, 4, b, 100 + at, "corner") for at in (2, 10, 24)]
+    picture = render_picture([Shot(a, 60, 30)], Format(320, 180, 30), "crop", tmp_path / "cache", inserts=spans,
+                             behind=Backdrop("#000000", "test", matte), say=lambda _: None)
+    frames = grey_frames(picture, 320, 180)
+    assert [number_at(f, 40, 40) for f in frames[:20]] == [(60 + n) % 50 for n in range(20)]
+    assert all(np.median(f[:60, :60]) < 20 for f in frames[20:])
+    corner = corner_box(Format(320, 180, 30), 320, 180)
+    under = (corner[0] + corner[2] // 2, corner[1] + corner[3] // 2)
+    assert [number_at(frames[at], *under) for at in (2, 10, 24)] == [(100 + at) % 50 for at in (2, 10, 24)]

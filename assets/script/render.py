@@ -200,15 +200,27 @@ def _probe(src: Path, entries: str) -> dict:
 
 
 @lru_cache(maxsize=None)
-def _ts_start(src: Path, size: int, mtime: int) -> Optional[float]:
+def _container(src: Path, size: int, mtime: int) -> Tuple[str, float]:
     found = _probe(src, "format=format_name,start_time")["format"]
-    return float(found.get("start_time", 0)) if found["format_name"] == "mpegts" else None
+    return found["format_name"], float(found.get("start_time", 0))
 
 
 def ts_start(src: Path) -> Optional[float]:
     """When an MPEG-TS clip (.mts from a camera) starts, by its own clock; None for any other format."""
     stat = src.stat()
-    return _ts_start(src, stat.st_size, stat.st_mtime_ns)
+    name, start = _container(src, stat.st_size, stat.st_mtime_ns)
+    return start if name == "mpegts" else None
+
+
+def own_clock(src: Path, seek: float) -> List[str]:
+    """
+    -copyts, which an MPEG-TS input needs (from_zero), holds for every input of a command. These input options give a
+    video of another format, read beside one, the times it has without it.
+    """
+    if ts_start(src) is not None:
+        return []
+    stat = src.stat()
+    return ["-itsoffset", f"{-(_container(src, stat.st_size, stat.st_mtime_ns)[1] + seek):.6f}"]
 
 
 def from_zero(src: Path, seek: float = 0.0, audio: bool = False) -> Tuple[List[str], str]:
@@ -225,8 +237,8 @@ def from_zero(src: Path, seek: float = 0.0, audio: bool = False) -> Tuple[List[s
 
 @lru_cache(maxsize=None)
 def _keyframes(src: Path, size: int, mtime: int) -> Optional[Tuple[float, ...]]:
-    zero = _ts_start(src, size, mtime)
-    if zero is None:
+    name, zero = _container(src, size, mtime)
+    if name != "mpegts":
         return None
     packets = _probe(src, "packet=pts_time,flags")["packets"]   # nothing is decoded
     return tuple(sorted(float(p["pts_time"]) - zero for p in packets if "K" in p["flags"] and "pts_time" in p))
@@ -371,18 +383,21 @@ def _seeking(src: Path, options: Sequence[str], seek: float) -> List[str]:
     return [*options, "-noaccurate_seek", "-ss", f"{seek:.6f}", "-i", str(src)]
 
 
-def footage_input(src: Path, seek_at: int, fps: int, last: float) -> Tuple[List[str], str]:
+def footage_input(src: Path, seek_at: int, fps: int, last: float, copied: bool = False) -> Tuple[List[str], str]:
     """
     (ffmpeg input, first filters) for footage from frame `seek_at` on; `last` is when its last frame starts. A shot
-    that starts after the picture ends seeks to just before that frame, which is then held.
+    that starts after the picture ends seeks to just before that frame, which is then held. `copied`: the command has
+    -copyts, for this input or another.
     """
     seek = max(0.0, min(seek_at / fps, last - 0.001))
     options, retime = from_zero(src, seek)
+    if copied:
+        options = options + own_clock(src, seek)
     return _seeking(src, options, seek), retime
 
 
-def _video_insert(n: int, insert: Insert, source: _Source, fmt: Format, fit: str,
-                  tonemap: bool) -> Tuple[List[str], str, Tuple[int, int]]:
+def _video_insert(n: int, insert: Insert, source: _Source, fmt: Format, fit: str, tonemap: bool,
+                  copied: bool) -> Tuple[List[str], str, Tuple[int, int]]:
     """
     (ffmpeg input, filters that end in [i<n>], where to lay it) for a B-roll video as input number `n`.
     """
@@ -392,6 +407,8 @@ def _video_insert(n: int, insert: Insert, source: _Source, fmt: Format, fit: str
     seek_at = min(seek_frame(keyframes(insert.src), first, fmt.fps), int(source.last * fmt.fps))
     seek = seek_at / fmt.fps
     options, retime = from_zero(insert.src, seek)
+    if copied:
+        options = options + own_clock(insert.src, seek)
     chain = [f"{retime}fps={fmt.fps}:start_time=0", "tpad=stop_mode=clone:stop=-1",
              f"trim=start_frame={first - seek_at}:end_frame={first - seek_at + insert.frames}", "setpts=PTS-STARTPTS"]
     if tonemap and source.hdr:
@@ -551,8 +568,8 @@ class _View:
     matte_from: int = 0   # the matte's frame that goes with the first one: the matte is of the whole shot
 
 
-def _views(views: Sequence[_View], lasts: Mapping[Path, float], fmt: Format,
-           hidden: Sequence[Insert]) -> Tuple[List[str], int, str]:
+def _views(views: Sequence[_View], lasts: Mapping[Path, float], fmt: Format, hidden: Sequence[Insert],
+           copied: bool) -> Tuple[List[str], int, str]:
     """
     (ffmpeg inputs, how many they are, filter graph that ends in [v0]) for what a shot shows under everything else:
     its own picture, or panels, the later ones over the first. A corner panel is not drawn while `hidden`, the corner
@@ -563,7 +580,7 @@ def _views(views: Sequence[_View], lasts: Mapping[Path, float], fmt: Format,
     used = len(views)   # the footage comes first, then the mattes and what goes behind
     extra: List[str] = []
     for n, view in enumerate(views):
-        source, retime = footage_input(view.src, view.seek_at, fmt.fps, lasts[view.src])
+        source, retime = footage_input(view.src, view.seek_at, fmt.fps, lasts[view.src], copied)
         inputs += source
         matte = still = 0
         if view.matte:
@@ -597,12 +614,15 @@ def _encode(shot: Shot, fmt: Format, views: Sequence[_View], lasts: Mapping[Path
             encoders: _Encoders) -> None:
     """`under` are the shot's B-roll, each with what is known of it (None: a still picture), lowest first."""
     fps = fmt.fps
-    inputs, used, graph = _views(views, lasts, fmt, [insert for insert, _ in under if insert.placement == "corner"])
+    # one MPEG-TS video puts -copyts on the whole command
+    copied = any(ts_start(src) is not None for src in [view.src for view in views] + [i.src for i, source in under if source])
+    inputs, used, graph = _views(views, lasts, fmt, [insert for insert, _ in under if insert.placement == "corner"],
+                                 copied)
     temporary: List[Path] = []
     try:
         for n, (insert, source) in enumerate(under, used):
             if source:
-                options_in, chain, (x, y) = _video_insert(n, insert, source, fmt, fit, tonemap)
+                options_in, chain, (x, y) = _video_insert(n, insert, source, fmt, fit, tonemap, copied)
             else:
                 still = output.with_name(f"{output.stem}.{n}.png")
                 temporary.append(still)
@@ -695,9 +715,12 @@ def render_picture(shots: Sequence[Shot], fmt: Format, fit: str, cache: Path,
         panels = [(str(src), src.stat().st_size, src.stat().st_mtime_ns, *rest) for src, *rest in seen] \
             if shot.panels else []
         crop, tonemap = ("", can_tonemap and shot.src in hdr) if shot.panels else seen[0][3:]
+        filmed = [src for src, *_ in seen] + [i.src for i in under if i.src.suffix.lower() not in media.PICTURE_SUFFIXES]
+        # MPEG-TS beside another format used to start that one in the wrong place: such a shot is made again
+        mixed = len({ts_start(src) is None for src in filmed}) > 1
         name = cache_name("shot", shot.src, VERSION, shot.start, shot.frames, fmt, fit, crop, tonemap, drawn,
                           *([laid] if laid else []), *([panels] if panels else []),
-                          *([behind.made_with] if behind else []),
+                          *([behind.made_with] if behind else []), *(["own clocks"] if mixed else []),
                           *([(since, whole.frames)] if shot.frames < whole.frames else []))
         path = cache / f"{name}.mp4"
         files.append(path)
