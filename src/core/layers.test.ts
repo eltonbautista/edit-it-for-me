@@ -1,5 +1,5 @@
 import cases from '../../assets/script/tests/layers_cases.json'
-import { brollAt, cornerBox, frameAt, frameSize, inTurn, keepOff, momentOf, onScreen, place, shotsOf, titleLines, widestLowerThird, wrapTitle } from './layers'
+import { brollAt, cornerBox, frameAt, frameSize, keepOff, momentOf, onScreen, place, shotsOf, titleLines, widestLowerThird, wrapTitle } from './layers'
 import type { ScriptWord } from './script'
 import type { Cut, MediaLayer, ReelSettings, TitleLayer } from './types'
 
@@ -25,11 +25,6 @@ describe('which title is on screen', () => {
 
   it.each(cases.onScreen.at)('at frame %i', (frame, ids) => {
     expect(onScreen(placed, frame as number).map((p) => p.layer.id)).toEqual(ids)
-  })
-
-  it('is what inTurn says', () => {
-    expect(inTurn(placed.filter((p) => p.layer.id !== 'h')).map(([start, frames, p]) => [start, frames, p.layer.id]))
-      .toEqual([[0, 20, 'a'], [20, 10, 'c'], [30, 20, 'b'], [50, 50, 'a']])
   })
 })
 

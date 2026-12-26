@@ -2,16 +2,17 @@
 
 A local React + TypeScript web app (Vite) in the "B · Storyboard" layout. It is the human's window onto a
 Claude-driven reel editing loop: `summarize.py` writes a clip summary, Claude picks moments and writes
-`cuts.txt`, `reel_maker.py` renders, the user gives feedback. The app shows and edits `cuts.txt`, the summary
-and the latest render in a project folder. It never renders and never calls an LLM.
+`cuts.txt`, `reel.py` renders, the user gives feedback. In a project folder the app shows and edits `cuts.txt`
+(also as a script of the words said), titles, B-roll and camera changes, shorts, the summary and the latest render,
+and records new clips. It never renders and never calls an LLM.
 
-Design: `docs/superpowers/specs/2026-12-08-edit-it-for-me-design.md`
-Plan: `docs/superpowers/plans/2026-12-08-edit-it-for-me.md`
+Design: `docs/superpowers/specs/2026-12-08-edit-it-for-me-design.md`, then `2026-12-22-descript-parity-design.md`
+Plan: `docs/superpowers/plans/2026-12-08-edit-it-for-me.md`, then `2026-12-22-descript-parity.md`
 Mockup (option B was chosen): `assets/reel-studio-3-directions.html`
 Scripts: `assets/script/reel_maker.py` (do not modify), `assets/script/summarize.py`, and the pipeline built around them:
-`reel.py` (orchestrator), `render.py`, `soundtrack.py`, `suggest.py`, `junk.py`, `beats.py`, `reframe.py`, `captions.py` (drawn from the transcripts), `exports.py` (`exports/reel.srt`, `.vtt`, `.txt`), `audiomix.py`, `narrate.py`, `style.py` (takes a reference video apart), `settings.py`.
+`reel.py` (orchestrator), `render.py`, `soundtrack.py`, `media.py`, `suggest.py`, `junk.py`, `beats.py`, `reframe.py`, `transcribe.py`, `speakers.py`, `models.py` (model downloads), `studiosound.py`, `background.py`, `layers.py` (titles, B-roll), `angles.py` (cameras), `shorts.py`, `script.py` (edit by sentence; the `edit-video` skill in `.claude/skills/` uses it), `captions.py` (drawn from the transcripts), `exports.py` (`exports/reel.srt`, `.vtt`, `.txt`, and through `timeline_xml.py` `reel.xml`), `audiomix.py`, `narrate.py`, `style.py` (takes a reference video apart), `settings.py`.
 `reel.py` renders frame-exact itself (`render.py` for the picture, `soundtrack.py` for the sound; `reel_maker.py` supplies only the
-`cuts.txt` reader and the pause finder), draws the captions and does the whole mix; it keeps `.reel-cache/` in the project folder; it reads `reel.settings.json`,
+`cuts.txt` reader, the clip probe and the pause finder), draws the captions and does the whole mix; it keeps `.reel-cache/` in the project folder; it reads `reel.settings.json`,
 so `assets/script/settings.py` and `ReelSettings` in `src/core/types.ts` must keep the same keys and defaults (a pytest checks it).
 
 ## Commands
@@ -19,9 +20,9 @@ so `assets/script/settings.py` and `ReelSettings` in `src/core/types.ts` must ke
 - `npm run dev` start the app (use a Chromium browser)
 - `npm test` run Vitest once (`npx vitest run path/to/file.test.ts` for one file)
 - `npm run build` typecheck (`tsc -b`) and build
-- `npm run e2e` build the app and check it in installed Google Chrome: script, delete, undo, playback (needs ffmpeg)
+- `npm run e2e` build the app and check it in installed Google Chrome: script editing, playback, timeline, cameras, shorts, recording (needs ffmpeg)
 - `.venv/bin/python -m pytest assets/script/tests -v` test the scripts (one-time: `python3 -m venv .venv && .venv/bin/pip install -r assets/script/requirements.txt`)
-- `python3 assets/script/reel.py FOLDER [--watch]` make the reel: suggest cuts if none, beat sync, reframe, render, captions, narration, mix
+- `python3 assets/script/reel.py FOLDER [--watch]` make the reel and the shorts: first cut if none, beat sync, transcribe, pick cameras, reframe, render, captions, narration, mix
 
 ## Constraints
 
@@ -31,8 +32,8 @@ so `assets/script/settings.py` and `ReelSettings` in `src/core/types.ts` must ke
 - No network calls, no LLM/API calls, no API keys anywhere in the app. Videos never leave the user's machine.
 - `ProjectStore` (`src/store/`) is the only code that touches the file system.
 - Project folder files: `cuts.txt`, `summary.txt`, `summary.json`, `plan.txt` (the user's editing plan, written by the app, read by Claude), `narration.txt` (optional voiceover, one line per cut), an optional voiceover audio file named by `voiceover` in the settings,
-  `reel.settings.json`, `reel.mp4` (written by `reel.py`), `style.json`, `style.txt`, `style-sheet.jpg` (the reference breakdown, written by `style.py`; the app only reads them), `transcripts/<clip name>.json` (word timings per clip, mirroring subfolders; made once by `reel.py`, then the app's to correct), `exports/` (`reel.srt`, `reel.vtt`, `reel.txt`, rewritten by every render), and `status.json` (what `reel.py` is doing; the app only reads it).
-- The `reference` setting is a link or a video file name; only the scripts download or measure it (yt-dlp is the one network call, and only for a link the user gave). The app never runs anything: it saves the setting and shows `style.json`.
+  `reel.settings.json`, `layers.json` (titles, B-roll and camera changes, written by the app or Claude) with the videos and pictures it or `background` names, `shorts/<name>.txt` + `.settings.json` (other versions) and their `.mp4`, recordings (`camera <date> <time>.mp4|webm`, `screen …`, written by the app), `cuts.txt.bak` and `shorts/<name>.txt.bak` (`script.py`), `reel.mp4` (written by `reel.py`), `style.json`, `style.txt`, `style-sheet.jpg` (the reference breakdown, written by `style.py`; the app only reads them), `transcripts/<clip name>.json` (word timings per clip, mirroring subfolders; made once by `reel.py`, then the app's to correct), `exports/` (`reel.srt`, `reel.vtt`, `reel.txt`, `reel.xml`, and `<name>.*` for shorts, rewritten by every render; `chapters.txt`, `show-notes.md`, `posts.md`, `reel.<language>.srt`, written by Claude), and `status.json` (what `reel.py` is doing; the app only reads it).
+- The `reference` setting is a link or a video file name; only the scripts download or measure it (yt-dlp runs only for a link the user gave). The scripts also download models, kept for next time: Whisper (faster-whisper fetches it from Hugging Face) and those in `models.py` (fixed addresses, checked by SHA-256). Nothing of the user's is sent. The app never runs anything: it saves the setting and shows `style.json`.
 - tsconfig has `erasableSyntaxOnly` and `verbatimModuleSyntax`: no enums, namespaces or constructor parameter
   properties (declare fields explicitly); use `import type` for type-only imports.
 

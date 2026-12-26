@@ -15,7 +15,7 @@ export interface Harness {
 }
 
 /** Builds a fresh project folder holding `files`. */
-export type MakeHarness = (files: Record<string, string>) => Promise<Harness>
+type MakeHarness = (files: Record<string, string>) => Promise<Harness>
 
 const SUMMARY = JSON.stringify({
   version: 1,

@@ -4,7 +4,7 @@ import { parseSettings } from './parse'
 import { versionFiles } from './ProjectStore'
 
 /** How a store reaches shorts/. */
-export interface ShortFolder {
+interface ShortFolder {
   /** The names of the files in it; none when there is no such folder. */
   list(): Promise<string[]>
   /** Creates or overwrites a file, given as a "/" path from the project folder. */

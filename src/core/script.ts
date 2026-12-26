@@ -387,7 +387,7 @@ export function keepComments(before: Cut[], after: Cut[]): Cut[] {
   return [moved, ...rest]
 }
 
-export interface HiddenEdge {
+interface HiddenEdge {
   /** The first cut of a run of one clip ('before'), or its last ('after'). */
   cutIndex: number
   side: 'before' | 'after'

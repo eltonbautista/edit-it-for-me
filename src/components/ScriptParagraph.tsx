@@ -24,7 +24,7 @@ export interface Chip {
 
 const CHIP_CLASS = { Title: 'chip', 'B-roll': 'chip chip--media', Camera: 'chip chip--camera' }
 
-export interface ParagraphProps {
+interface ParagraphProps {
   id: string
   speaker: string | null
   words: ScriptWord[]

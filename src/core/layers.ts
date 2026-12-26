@@ -24,14 +24,14 @@ export const isMedia = (layer: Layer): layer is MediaLayer => layer.kind === 'me
 export const isAngle = (layer: Layer): layer is AngleLayer => layer.kind === 'angle'
 
 /** PICTURE_SUFFIXES in media.py: the still pictures that can be B-roll. */
-export const PICTURE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.webp']
+const PICTURE_EXTENSIONS = ['.png', '.jpg', '.jpeg', '.webp']
 export const isPicture = (name: string) => PICTURE_EXTENSIONS.some((end) => name.toLowerCase().endsWith(end))
 
 /** The B-roll files the layers show. */
 export const mediaNames = (layers: Layer[]) => layers.filter(isMedia).map((layer) => nameOf(layer.media))
 
 /** A stretch of a clip in the edit, in frames at the reel's frame rate. */
-export interface PlacedShot {
+interface PlacedShot {
   file: string
   start: number
   frames: number
@@ -104,20 +104,6 @@ function topAt<L>(placed: Placed<L>[], frame: number): Placed<L> | undefined {
     if (each.start <= frame && frame < each.start + each.frames && (!top || each.start >= top.start)) top = each
   }
   return top
-}
-
-/** [first frame, frames, title] for titles of one style, so never two at once. As in_turn in layers.py. */
-export function inTurn(placed: Placed<TitleLayer>[]): [number, number, Placed<TitleLayer>][] {
-  const edges = [...new Set(placed.flatMap((p) => [p.start, p.start + p.frames]))].sort((a, b) => a - b)
-  const out: [number, number, Placed<TitleLayer>][] = []
-  edges.slice(0, -1).forEach((start, i) => {
-    const top = topAt(placed, start)
-    if (!top) return
-    const before = out.at(-1)
-    if (before && before[2] === top && before[0] + before[1] === start) before[1] = edges[i + 1] - before[0]
-    else out.push([start, edges[i + 1] - start, top])
-  })
-  return out
 }
 
 /** The titles on screen at a frame: at most one of each style. */
@@ -223,7 +209,7 @@ export function titleLines(layer: TitleLayer): { text: string; level: 0 | 1 }[] 
 }
 
 /** The footage a layer goes on. */
-export interface Moment {
+interface Moment {
   file: string
   start: number
   end: number

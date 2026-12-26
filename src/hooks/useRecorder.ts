@@ -10,7 +10,7 @@ export interface Saved {
   screen?: string
 }
 
-export interface RecorderState {
+interface RecorderState {
   /** ready: the camera is on and shown, nothing is being recorded yet. */
   phase: 'idle' | 'ready' | 'starting' | 'recording' | 'saving'
   /** What to show: the camera, or the screen when that is all there is. */

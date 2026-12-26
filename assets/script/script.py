@@ -215,12 +215,6 @@ def _divide(timeline: Timeline, cut: Cut, first: int, flags: Sequence[bool]) -> 
 
 # ---------------------------------------------------------------- sentences
 
-def edit_words(cuts: Sequence[Cut], timelines: Mapping[str, Timeline]) -> List[Said]:
-    """The words of the edit in the order they play. `timelines` is keyed by the file as the cuts write it."""
-    return [Said(n, timelines[cut.file].index[at], timelines[cut.file].words[at])
-            for n, cut in enumerate(cuts) for at in timelines[cut.file].held(cut)]
-
-
 def short_of(cuts: Sequence[Cut], timelines: Mapping[str, Timeline], keys: Set[Key],
              whole: Set[int] = frozenset()) -> List[Tuple[int, Cut]]:
     """

@@ -146,7 +146,7 @@ export interface RenderStatus {
   updated: number
 }
 
-export interface ClipSummary {
+interface ClipSummary {
   file: string
   duration: number
   width: number

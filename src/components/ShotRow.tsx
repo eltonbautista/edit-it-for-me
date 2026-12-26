@@ -48,7 +48,7 @@ function TimeBox({ label, value, disabled, onCommit }: { label: string; value: s
   )
 }
 
-export interface ShotRowProps {
+interface ShotRowProps {
   cut: Cut
   index: number
   total: number

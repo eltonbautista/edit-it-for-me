@@ -15,7 +15,7 @@ import { MIN_CUT_SECONDS } from './types'
 import type { Cut, Word } from './types'
 
 /** A stretch of one cut to remove, in source seconds. `to` is Infinity for the rest of a cut that runs to its clip's end. */
-export interface Span {
+interface Span {
   cutIndex: number
   from: number
   to: number
@@ -345,7 +345,7 @@ export function findRetakes(words: ScriptWord[], transcripts: Transcripts, cuts:
 const lastEnds = new WeakMap<Word[], number>()
 
 /** A clip's length, or as much of it as its transcript shows. */
-export function clipLength(file: string, transcripts: Transcripts, durations: Durations): number {
+function clipLength(file: string, transcripts: Transcripts, durations: Durations): number {
   const known = durationOf(durations, file)
   if (known !== undefined) return known
   const name = clipName(file)

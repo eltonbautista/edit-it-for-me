@@ -235,7 +235,8 @@ def test_a_short_of_these_words_is_what_the_app_would_make(case):
     found, _ = script.parse_cuts(CASES["cuts"])
     timelines = {clip: script.Timeline([{"start": a, "end": b, "text": t} for a, b, t in words])
                  for clip, words in CASES["transcripts"].items()}
-    chosen = {(said.cut, said.index) for said in script.edit_words(found, timelines) if said.word["text"] in case["words"]}
+    chosen = {(n, timelines[c.file].index[at]) for n, c in enumerate(found) for at in timelines[c.file].held(c)
+              if timelines[c.file].words[at]["text"] in case["words"]}
     pieces = script.short_of(found, timelines, chosen)
     assert script.serialize([cut for _, cut in pieces], []) == case["short"]
 

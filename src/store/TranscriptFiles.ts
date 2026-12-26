@@ -4,7 +4,7 @@ import { parseTranscript } from './parse'
 import { WriteConflictError } from './ProjectStore'
 
 /** How a store reaches one file, given as a "/" path from the project folder. */
-export interface FileAccess {
+interface FileAccess {
   /** null when there is no such file. `text` reads the content, so it is only read when needed. */
   open(path: string): Promise<{ modified: number; text(): Promise<string> } | null>
   /** Creates any folders on the way. Returns the new `modified`. */

@@ -1,4 +1,4 @@
-export interface CommandOptions {
+interface CommandOptions {
   /** Where reel.py is, as the shell should see it. Default "reel.py" (run from its folder). */
   script?: string
   /** Project folder as the shell should see it. Default "." */
