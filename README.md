@@ -23,6 +23,7 @@ The app cannot run programs, make network calls or call an AI. That is on purpos
 
 - **Your cuts are a text file,** `cuts.txt`: which parts of which clips play, in order. The script you edit is worked out from it and from the words in each clip.
 - **Edits are saved a moment after you make them.** If Claude changes `cuts.txt` while you have unsaved edits, the app asks whether to **Reload** that version or **Keep mine**, so nothing is overwritten silently. A line it cannot read makes the app read-only, and the file is left alone.
+- **Nothing is left unsaved without saying so.** Closing the tab asks first while something is not written yet. Opening another folder writes everything first; if something can't be written, it asks once whether to open the other folder anyway and lose it.
 - **Your file stays yours:** lines, comments, spacing and line endings you didn't touch are written back exactly as they were.
 
 ## 1. Set up once
@@ -259,7 +260,7 @@ With **Keep faces in frame**, a landscape clip cropped to vertical follows the f
 
 ### The storyboard and timeline
 
-Each row of the **Storyboard** is one cut. Change its **In** and **Out** times (seconds, `mm:ss` or `hh:mm:ss`; `end` is the end of the clip), drag rows to reorder, or open **⋯** to **Split** at the playhead, **Duplicate** or **Delete**. **+ Add a cut** adds one, and the preview's **Source clip** tab has **Set In**, **Set Out** and **Add cut**. It warns about missing clips and cuts past a clip's end, and shows the running length against the length cap. **Summary notes** under the selected cut show what was said in it and where the picture changes (from `summarize.py`).
+Each row of the **Storyboard** is one cut. Change its **In** and **Out** times (seconds, `mm:ss` or `hh:mm:ss`; `end` is the end of the clip), reorder by dragging a row's grip (**⠿**) or pressing ↑ and ↓ on it, click the clip's name to select the row, or open **⋯** (arrow keys, Escape) to **Split** at the playhead, **Duplicate** or **Delete**. **+ Add a cut** adds one, and the preview's **Source clip** tab has **Set In**, **Set Out** and **Add cut**. It warns about missing clips and cuts past a clip's end, and shows the running length against the length cap. **Summary notes** under the selected cut show what was said in it and where the picture changes (from `summarize.py`).
 
 The **timeline** at the foot of the window shows one block per cut with its sound (once transcribed). Click to jump, **Zoom** in as far as 200 pixels a second, and **drag a cut's edge** to trim. The new time shows above, nothing changes until you let go, Escape cancels and one undo takes it back; a press that moves 3 px or less only selects. An edge stops at its clip's ends, and a cut can't be shorter than 0.06 s. By keyboard: Tab reaches an edge, **←/↓** and **→/↑** move it a frame, **Page Up/Down** go to the other edges, **Home/End** to the first and last, Space plays (holding an arrow is one undo step). An edge is dimmed while its clip is missing or not yet measured, or while the app is asking whether to reload.
 
@@ -297,7 +298,7 @@ A link is downloaded at low resolution and deleted as soon as it is measured; on
 
 ## 4. Every option
 
-The options are saved to `reel.settings.json`, which the command reads, so the command has no options in it. Text and number boxes save when you click away; a number that can't be read goes back to the saved value.
+The options are saved to `reel.settings.json`, which the command reads, so the command has no options in it. Text and number boxes save when you press Enter or click away, and Escape puts the saved value back. A number that can't be read goes back to the saved value, and one out of range becomes the nearest allowed. A box you haven't typed in follows changes made to the file elsewhere.
 
 **Clean-up**
 
@@ -401,7 +402,7 @@ If you must send the folder itself, delete `.reel-cache/`, `transcripts/`, `expo
 
 ### `cuts.txt` format
 
-One segment per line, in the order you want them. Files named here, in the settings or in `narration.txt` must be inside the project folder, and can't be something the render itself makes, such as `reel.mp4` (copy an older render under another name to use it). Times are seconds, `mm:ss` or `hh:mm:ss`; `end` means the end of the clip. Filenames may contain spaces. Lines starting with `#` are comments, and the app shows the ones above a cut as that cut's note.
+One segment per line, in the order you want them. Files named here, in the settings or in `narration.txt` must be inside the project folder, and can't be something the render itself makes, such as `reel.mp4` (copy an older render under another name to use it). Times are seconds, `mm:ss` or `hh:mm:ss`; `end` means the end of the clip. Filenames may contain spaces. Lines starting with `#` are comments, and the app shows the ones above a cut as that cut's note; a clip whose name starts with `#` is written `./#name` (the first cut and suggested cuts still leave such a clip out). A line holding an invisible line break, which the render would cut in two, makes the app read-only.
 
 ```text
 # the river's on fire
@@ -439,7 +440,7 @@ And there it flies.
 **Not yet tried on real footage.** Speakers, filler words, retakes, camera line-up, the background and Studio Sound have been tested on computer voices and drawn pictures. Check the result.
 
 **Words and speakers**
-- Whisper may leave out an "um" or a doubled word it heard; what isn't in the script can't be found or removed there. The filler lists are English: in a clip of another language Clean-up offers fillers unticked, as `er` or `um` may be a real word there. A transcript made before the app recorded the language counts as English; delete it (it loses your corrections) to have it made again. Other languages are otherwise untested.
+- Whisper may leave out an "um" or a doubled word it heard; what isn't in the script can't be found or removed there. The filler lists are English: in a clip of another language Clean-up offers fillers unticked, as `er` or `um` may be a real word there. A transcript made before the app recorded the language counts as English; delete it (it loses your corrections) to have it made again. Chinese and Japanese are searched, copied and captioned without spaces between words. Other languages are otherwise untested.
 - Word times are a little off now and then. Removing pauses can clip the quiet tail of a word, a word can get the previous speaker, and a very short last word before a long pause may be misplaced.
 - Clean-up compares no sentence under three words or over 200, and may miss a retake with a long hesitation inside it.
 - Undo covers cuts, titles, B-roll and camera changes. It does not cover corrected words, speaker names (so two merged names can't be split again that way) or options. A `cuts.txt` or `layers.json` changed outside the app clears the undo history.
@@ -487,6 +488,8 @@ And there it flies.
 | A title doesn't show | Its words are cut from the edit (it is listed above the script), or `layers.json` isn't valid and the app or the render says why. |
 | Captions are missing | The clip had no believable speech, so none were added on purpose. |
 | Colours look washed out (HDR clips) | The terminal warns that this `ffmpeg` has no `zscale` filter. Install a full `ffmpeg` build. |
+| The app says the project folder can't be found | It was moved, renamed or deleted, or its drive was unplugged. Open it again where it is now. |
+| `The camera or microphone was disconnected.` | It was unplugged before recording started: plug it in and choose the source again. One unplugged while recording ends the take, and what was recorded is kept. |
 | The app says it is read-only | A line in `cuts.txt` can't be parsed. Fix it (the banner names the line), and the app picks it up. |
 
 ## Development

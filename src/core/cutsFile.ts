@@ -29,6 +29,7 @@ function readCutLine(line: string): { file: string; start: number; end: number |
 }
 
 /** What Python's splitlines, which reel_maker.py uses, also breaks a line at. */
+// oxlint-disable-next-line no-control-regex -- the control characters are the point
 const HIDDEN_BREAK = /[\r\v\f\x1c-\x1e\x85\u2028\u2029]/
 
 /**
