@@ -1,9 +1,15 @@
 import cases from '../../assets/script/tests/caption_cases.json'
-import { groupWords, wrap } from './captions'
+import { groupWords, joinWords, wrap } from './captions'
 import type { TimedWord } from './playback'
 
 /** caption_cases.json is shared with test_captions.py: preview and render must group and wrap the same way. */
 const w = (text: string, start: number, end: number): TimedWord => ({ key: `${start}`, text, start, end })
+
+describe('words written without spaces', () => {
+  it.each(cases.wrapWords)('wraps $words.0', ({ words, lines }) => {
+    expect(wrap(words).map(joinWords)).toEqual(lines)
+  })
+})
 
 describe('groupWords', () => {
   it.each(cases.group)('$name', ({ words, captions }) => {

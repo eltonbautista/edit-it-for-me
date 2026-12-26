@@ -1,3 +1,4 @@
+import { joinWords, separator } from './captions'
 /**
  * The script is a view of the cut list: a word shows in a cut when the middle of it is in [start, end). Editing the
  * script only trims, splits, moves and joins cuts.
@@ -497,25 +498,35 @@ const searchable = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{M}\p{
 
 /**
  * Where the script says `query`, each time as the words that say it. Case and punctuation are ignored; a match starts
- * at the start of a word, so it can be found while still being typed. Matches don't overlap.
+ * at the start of a word, so it can be found while still being typed. Matches don't overlap. Words of a language
+ * written without spaces are searched without them.
  */
 export function findWords(words: ScriptWord[], query: string): ScriptWord[][] {
-  const wanted = searchable(query).join(' ')
+  const wanted = joinWords(searchable(query))
   if (!wanted) return []
-  // the script as one line, with a space before every word, and which word is at each place in it
+  // the script as one line, which word is at each place in it, and where words start
   let line = ''
   const at: number[] = []
+  const starts = new Set<number>()
   words.forEach(({ word }, i) => {
     for (const token of searchable(word.text)) {
-      for (let c = 0; c <= token.length; c++) at.push(i)
-      line += ` ${token}`
+      if (line && separator(line.slice(-2), token)) {
+        line += ' '
+        at.push(i)
+      }
+      starts.add(line.length)
+      line += token
+      for (let c = 0; c < token.length; c++) at.push(i)
     }
   })
   const found: ScriptWord[][] = []
-  const needle = ` ${wanted}`
-  for (let from = line.indexOf(needle); from >= 0; from = line.indexOf(needle, from + needle.length)) {
-    const inside = new Set(at.slice(from + 1, from + needle.length))
-    found.push(Array.from(inside, (i) => words[i]).filter((w) => searchable(w.word.text).length > 0))
+  for (let from = line.indexOf(wanted); from >= 0; ) {
+    const match = starts.has(from)
+    if (match) {
+      const inside = new Set(at.slice(from, from + wanted.length))
+      found.push(Array.from(inside, (i) => words[i]).filter((w) => searchable(w.word.text).length > 0))
+    }
+    from = line.indexOf(wanted, from + (match ? wanted.length : 1))
   }
   return found
 }

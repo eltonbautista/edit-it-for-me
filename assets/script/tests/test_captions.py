@@ -124,6 +124,11 @@ def test_shared_wrapping_cases(case):
     assert captions.wrap(case["text"]) == case["lines"]
 
 
+@pytest.mark.parametrize("case", CASES["wrapWords"], ids=lambda case: case["words"][0])
+def test_shared_wrapping_of_words(case):
+    assert [captions.join_words(line) for line in captions.wrap_words(case["words"])] == case["lines"]
+
+
 def test_words_are_grouped_and_a_pause_starts_a_new_caption():
     words = [w("hello", 0.0, 0.4), w("there", 0.4, 0.8), w("again", 2.0, 2.4), w("friend", 2.4, 2.8)]
     got = captions.group_words(words)

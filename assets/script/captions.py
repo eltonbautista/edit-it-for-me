@@ -13,12 +13,13 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import unicodedata
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -63,6 +64,7 @@ class Caption:
     start: float
     end: float
     text: str
+    words: Tuple[str, ...] = field(default=(), compare=False)   # what text was joined from: where it may wrap
 
 
 Transcriber = Callable[[Path], List[dict]]
@@ -152,21 +154,47 @@ def words_of(segments: Sequence[dict]) -> List[Word]:
 
 # ---------------------------------------------------------------- caption text
 
-def wrap(text: str, max_chars: int = MAX_CHARS) -> List[str]:
-    """Breaks text into lines of about max_chars, balanced so two lines have similar lengths."""
-    words = text.split()
-    if len(text) <= max_chars or len(words) < 2:
-        return [text]
-    total = sum(map(len, words)) + len(words) - 1
-    split, best_gap = None, len(text)
-    first = -1   # the length of the first line; counted, not joined, so an enormous text is still quick
+# the scripts written without spaces between words; the same ranges as joinWords in src/core/captions.ts
+_UNSPACED = re.compile("[\u0e00-\u109f\u1780-\u17ff\u3000-\u30ff\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff"
+                       "\uf900-\ufaff\uff00-\uff9f\U00020000-\U0003ffff]")
+
+
+def separator(left: str, right: str) -> str:
+    """What goes between two words: nothing where both sides of the join are written without spaces."""
+    return "" if _UNSPACED.match(left[-1:]) and _UNSPACED.match(right[:1]) else " "
+
+
+def join_words(words: Sequence[str]) -> str:
+    out = ""
+    for word in words:
+        out += (separator(out, word) if out else "") + word
+    return out
+
+
+def wrap_words(words: Sequence[str], max_chars: int = MAX_CHARS,
+               between: Callable[[str, str], str] = separator) -> List[List[str]]:
+    """Breaks words into lines of about max_chars, balanced so two lines have similar lengths."""
+    words = list(words)
+    gaps = [len(between(a, b)) for a, b in zip(words, words[1:])]
+    total = sum(map(len, words)) + sum(gaps)
+    if total <= max_chars or len(words) < 2:
+        return [words]
+    split, best_gap = None, total
+    first = len(words[0])   # the length of the first line; counted, not joined, so an enormous text is still quick
     for i in range(1, len(words)):
-        first += len(words[i - 1]) + 1
-        second = total - first - 1
+        second = total - first - gaps[i - 1]
         gap = abs(first - second)
         if max(first, second) <= max_chars * 1.25 and gap < best_gap:
             split, best_gap = i, gap
-    return [text] if split is None else [" ".join(words[:split]), " ".join(words[split:])]
+        first += gaps[i - 1] + len(words[i])
+    return [words] if split is None else [words[:split], words[split:]]
+
+
+def wrap(text: str, max_chars: int = MAX_CHARS) -> List[str]:
+    """wrap_words for text as it was typed (a title): it breaks at its spaces, which stay."""
+    if len(text) <= max_chars or len(text.split()) < 2:
+        return [text]
+    return [" ".join(line) for line in wrap_words(text.split(), max_chars, lambda a, b: " ")]
 
 
 def group_words(words: Sequence[Word], max_chars: int = MAX_CHARS, max_lines: int = MAX_LINES,
@@ -177,12 +205,13 @@ def group_words(words: Sequence[Word], max_chars: int = MAX_CHARS, max_lines: in
 
     def flush() -> None:
         if current:
-            captions.append(Caption(current[0].start, current[-1].end, " ".join(w.text for w in current)))
+            said = tuple(w.text for w in current)
+            captions.append(Caption(current[0].start, current[-1].end, join_words(said), said))
             current.clear()
 
     for w in words:
         if current:
-            joined = " ".join(x.text for x in current) + " " + w.text
+            joined = join_words([x.text for x in current] + [w.text])
             too_long = len(joined) > max_chars * max_lines
             too_slow = w.end - current[0].start > max_seconds
             paused = w.start - current[-1].end > max_gap
@@ -315,13 +344,13 @@ def _draw(pieces: Sequence[Tuple[str, int]], lit: Optional[int], style: str, col
     A transparent image of one caption: at most two lines, shrunk until they fit. `lit` is the word drawn in
     `color`; `position` says which edge of the image the text sits against.
     """
-    text = " ".join(piece for piece, _ in pieces)
+    text = join_words([piece for piece, _ in pieces])
     lines = []
     rest = list(pieces)
-    for line in wrap(text):
-        lines.append(rest[:len(line.split())])
-        del rest[:len(line.split())]
-    joined = [" ".join(piece for piece, _ in line) for line in lines]
+    for line in wrap_words([piece for piece, _ in pieces]):
+        lines.append(rest[:len(line)])
+        del rest[:len(line)]
+    joined = [join_words([piece for piece, _ in line]) for line in lines]
     wide = needs_wide(text)
 
     size = max(24, round(short_side * 0.062))
@@ -353,9 +382,10 @@ def _draw(pieces: Sequence[Tuple[str, int]], lit: Optional[int], style: str, col
             continue
         # word by word, so one can have its own colour; where Pillow shapes right-to-left text, so does the order
         first_strong = next((d for d in map(unicodedata.bidirectional, line) if d in ("L", "R", "AL")), "L")
-        for piece, index in (reversed(words) if first_strong != "L" and features.check("raqm") else words):
+        order = list(reversed(words) if first_strong != "L" and features.check("raqm") else words)
+        for (piece, index), following in zip(order, order[1:] + [("", 0)]):
             draw.text((x, y), piece, fill=color if index == lit else "white", **look)
-            x += font.getlength(piece + " ")
+            x += font.getlength(piece + separator(piece, following[0]))
     return img
 
 
@@ -392,7 +422,7 @@ def caption_track(captions: Sequence[Caption], words: Sequence[Word], style: str
     timed: List[Tuple[float, float, List[Tuple[str, int]], Optional[int]]] = []
     for caption in captions:
         group = [next(remaining)]
-        while " ".join(w.text for w in group) != caption.text:
+        while join_words([w.text for w in group]) != caption.text:
             group.append(next(remaining))
         pieces = _shown(group)
         if style != "highlight":

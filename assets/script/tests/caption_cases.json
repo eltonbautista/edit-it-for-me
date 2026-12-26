@@ -20,7 +20,16 @@
       "name": "a caption holds 44 characters at most, an emoji counting as one",
       "words": [["abcdefghijklmnopqrstu", 0, 0.1], ["abcdefghijklmnopqrst😀", 0.1, 0.2], ["x", 0.2, 0.3]],
       "captions": [["abcdefghijklmnopqrstu abcdefghijklmnopqrst😀", 0, 0.2], ["x", 0.2, 0.3]]
+    },
+    {
+      "name": "Chinese and Japanese words are joined without a space, others keep theirs",
+      "words": [["今日は", 0, 0.2], ["良い", 0.2, 0.4], ["天気。", 0.4, 0.6], ["iPhone", 0.6, 0.8], ["の", 0.8, 1.0], ["오늘", 1.0, 1.2], ["날씨", 1.2, 1.4]],
+      "captions": [["今日は良い天気。 iPhone の 오늘 날씨", 0, 1.4]]
     }
+  ],
+  "wrapWords": [
+    { "words": ["今日は", "本当に", "良い", "天気", "ですから", "一緒に", "公園まで", "散歩に", "行きましょう"], "lines": ["今日は本当に良い天気ですから", "一緒に公園まで散歩に行きましょう"] },
+    { "words": ["ดี", "มาก"], "lines": ["ดีมาก"] }
   ],
   "wrap": [
     { "text": "Hello there", "lines": ["Hello there"] },

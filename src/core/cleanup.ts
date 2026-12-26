@@ -5,6 +5,7 @@
  *
  * `from` and `to` are edges cuts.txt can write, chosen so that no other word's middle falls between them.
  */
+import { joinWords } from './captions'
 import { clipName, durationOf, nameOf } from './clipName'
 import { newId } from './id'
 import { lookup } from './lookup'
@@ -168,7 +169,7 @@ export function findFillers(words: ScriptWord[]): Suggestion[] {
     const add = (kind: 'filler' | 'repeat', first: number, length: number) => {
       const removed = span(run, first, first + length - 1)
       if (!removed) return
-      const label = bare(run.slice(first, first + length).map((w) => w.word.text).join(' '))
+      const label = bare(joinWords(run.slice(first, first + length).map((w) => w.word.text)))
       const named = identity(kind, run[first], run[first + length - 1], run.slice(first, first + length))
       found.push({ ...named, kind, label, cutIndex: run[first].cutIndex, ...removed })
     }
@@ -289,7 +290,7 @@ function takeOf(words: ScriptWord[], cuts: Cut[], runs: Map<number, ScriptWord[]
   const previous = before[before.indexOf(first) - 1]?.word.end ?? 0
   const following = after[after.indexOf(last) + 1]?.word.start ?? Infinity
   return {
-    text: words.map((w) => w.word.text).join(' '),
+    text: joinWords(words.map((w) => w.word.text)),
     cutIndex: first.cutIndex,
     from: Math.max(cuts[first.cutIndex].start, Math.min(first.word.start, Math.max(previous, first.word.start - TAKE_AIR))),
     lastCutIndex: last.cutIndex,

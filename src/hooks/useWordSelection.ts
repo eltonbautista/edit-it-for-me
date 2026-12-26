@@ -95,7 +95,10 @@ export function useWordSelection(words: ScriptWord[]) {
 
     const spans = event.currentTarget.querySelectorAll('[data-w]')
     const starts = () => Array.from(spans, (span, i) => (span.hasAttribute('data-first') ? i : -1)).filter((i) => i >= 0)
-    const forward = event.key === 'ArrowRight' || event.key === 'ArrowDown'
+    // in a paragraph that reads from the right, the next word is the one to the left
+    const at = spans[Math.min(Math.max(focus, 0), spans.length - 1)]
+    const rtl = at !== undefined && getComputedStyle(at).direction === 'rtl'
+    const forward = event.key === (rtl ? 'ArrowLeft' : 'ArrowRight') || event.key === 'ArrowDown'
     const collapsing = from !== to && !event.shiftKey
     let next: number
     if (!stored) next = 0

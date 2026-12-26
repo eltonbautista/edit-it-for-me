@@ -558,3 +558,21 @@ it('does not offer at an edge a word no cut can tell from one that plays', () =>
   expect(texts(cuts, t)).toEqual(['w2', 'w0'])
   expect(offers(cuts, t).filter(([i]) => i === 0)).toEqual([])
 })
+
+describe('findWords in a language written without spaces', () => {
+  const words = ['今日は', '良い', '天気', 'です。', 'iPhone', '良い'].map((text, i): ScriptWord =>
+    ({ key: `1:${i}`, file: 'a.mp4', cutIndex: 0, index: i, word: { start: i, end: i + 0.5, text, speaker: null } }))
+  const found = (query: string) => findWords(words, query).map((match) => match.map((w) => w.word.text))
+
+  it('finds a phrase over several words, typed with or without spaces', () => {
+    expect(found('良い天気')).toEqual([['良い', '天気']])
+    expect(found('良い 天気で')).toEqual([['良い', '天気', 'です。']])
+    expect(found('iphone良')).toEqual([])
+    expect(found('iphone 良い')).toEqual([['iPhone', '良い']])
+  })
+
+  it('still starts a match only where a word starts', () => {
+    expect(found('天気')).toEqual([['天気']])
+    expect(found('日は')).toEqual([])
+  })
+})

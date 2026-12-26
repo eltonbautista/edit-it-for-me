@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { groupWords, wrap } from '../core/captions'
+import { groupWords, separator, wrap } from '../core/captions'
 import type { CutPlayerApi } from '../hooks/useCutPlayer'
 import { useEditWords } from '../hooks/useEditWords'
 import { useProject } from '../state/useProject'
@@ -47,10 +47,10 @@ export function CaptionOverlay({ onTick }: { onTick: CutPlayerApi['onTick'] }) {
     <div ref={box} className={`caption caption--${settings.captionPosition} caption--${settings.captionStyle}${down > across ? ' caption--tall' : ''}`}>
       <div className="caption__text">
         {lines.map((line, row) => (
-          <div key={row}>
+          <div key={row} dir="auto">
             {line.map(({ text, index }, i) => (
               <span key={i} style={settings.captionStyle === 'highlight' && index === lit ? { color: settings.captionColor } : undefined}>
-                {i > 0 && ' '}
+                {i > 0 && separator(line[i - 1].text, text)}
                 {text}
               </span>
             ))}

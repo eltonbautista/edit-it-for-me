@@ -56,7 +56,7 @@ function Paragraph({ id, speaker, words, gaps, chips, selFrom, selTo, caret, blo
         const label = `Restore ${count} removed ${count === 1 ? 'word' : 'words'}`
         return (
           <Fragment key={`${cutId}:${side}`}>
-            <button type="button" className="para__gap" data-restore={cutId} data-side={side} aria-label={label} title={label} disabled={blocked}>
+            <button type="button" dir="ltr" className="para__gap" data-restore={cutId} data-side={side} aria-label={label} title={label} disabled={blocked}>
               … {count}
             </button>{' '}
           </Fragment>
@@ -68,7 +68,7 @@ function Paragraph({ id, speaker, words, gaps, chips, selFrom, selTo, caret, blo
     chips
       .filter((chip) => chip.at === at)
       .map(({ id: layer, label, what, problem }) => (
-        <button key={layer} type="button" className={problem ? `${CHIP_CLASS[what]} chip--missing` : CHIP_CLASS[what]}
+        <button key={layer} type="button" dir="auto" className={problem ? `${CHIP_CLASS[what]} chip--missing` : CHIP_CLASS[what]}
           data-layer={layer} aria-label={`${what} ${label}${problem && `, ${problem}`}. Edit or remove`}
           title={problem ? `Left out of the render: ${problem}` : 'Edit or remove'}>
           {label}
@@ -87,7 +87,7 @@ function Paragraph({ id, speaker, words, gaps, chips, selFrom, selTo, caret, blo
           </button>
         )}
       </div>
-      <p className="para__text">
+      <p className="para__text" dir="auto">
         {words.map(({ word, file, index }, i) => {
           const classes = ['w']
           if (i >= selFrom && i < selTo) classes.push('w--sel')

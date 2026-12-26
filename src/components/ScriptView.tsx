@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, MouseEvent, RefObject } from 'react'
 import { mainCamera } from '../core/cameras'
+import { joinWords } from '../core/captions'
 import { clipName, durationOf, nameOf } from '../core/clipName'
 import { newId } from '../core/id'
 import { chipsFor, isAngle, isMedia, isTitle, MAX_LAYERS, momentOf, place as placeLayers, shotsOf, TITLE_CHARS } from '../core/layers'
@@ -128,7 +129,7 @@ function typedText({ naming, words, text }: Editing): string {
 
 /** A few of the words a title sits on, to say which footage that is. */
 function quote(words: ScriptWord[]): string {
-  const text = (some: ScriptWord[]) => some.map((w) => w.word.text).join(' ')
+  const text = (some: ScriptWord[]) => joinWords(some.map((w) => w.word.text))
   return words.length <= 8 ? `"${text(words)}"` : `"${text(words.slice(0, 4))} … ${text(words.slice(-3))}"`
 }
 
@@ -325,7 +326,7 @@ export function ScriptView({ onSeek, currentKey, clipboardRef, keptLayer }: Scri
     if (pieces.length === 0) return false
     clipboardRef.current = pieces
     // The text is for pasting elsewhere; if the browser refuses, the footage is still copied for here.
-    navigator.clipboard?.writeText(selected.map((w) => w.word.text).join(' ')).catch(console.error)
+    navigator.clipboard?.writeText(joinWords(selected.map((w) => w.word.text))).catch(console.error)
     return true
   }
 

@@ -13,6 +13,15 @@ export interface Caption {
   words: TimedWord[]
 }
 
+/** The scripts written without spaces between words; the same ranges as _UNSPACED in captions.py. */
+const UNSPACED = /^[\u0e00-\u109f\u1780-\u17ff\u3000-\u30ff\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\uff00-\uff9f\u{20000}-\u{3ffff}]/u
+
+/** What goes between two words: nothing where both sides of the join are written without spaces. */
+export const separator = (left: string, right: string) =>
+  UNSPACED.test([...left].at(-1) ?? '') && UNSPACED.test(right) ? '' : ' '
+
+export const joinWords = (words: string[]) => words.reduce((out, word) => (out ? out + separator(out, word) + word : word), '')
+
 /** Characters as Python counts them, so an emoji is one. */
 const length = (text: string) => [...text].length
 
@@ -22,13 +31,13 @@ export function groupWords(words: TimedWord[]): Caption[] {
   let current: TimedWord[] = []
   const flush = () => {
     if (current.length === 0) return
-    captions.push({ start: current[0].start, end: current[current.length - 1].end, text: current.map((w) => w.text).join(' '), words: current })
+    captions.push({ start: current[0].start, end: current[current.length - 1].end, text: joinWords(current.map((w) => w.text)), words: current })
     current = []
   }
   for (const word of words) {
     const last = current.at(-1)
     if (last) {
-      const full = length([...current, word].map((w) => w.text).join(' ')) > MAX_CHARS * MAX_LINES
+      const full = length(joinWords([...current, word].map((w) => w.text))) > MAX_CHARS * MAX_LINES
       const slow = word.end - current[0].start > MAX_SECONDS
       const paused = word.start - last.end > MAX_GAP
       const sentenceOver = /[.?!]$/.test(last.text) && current.length >= 2
@@ -40,21 +49,25 @@ export function groupWords(words: TimedWord[]): Caption[] {
   return captions
 }
 
-/** Splits a caption's or a title's words into two lines of similar length when one line would be too long. */
-export function wrap(words: string[], maxChars = MAX_CHARS): string[][] {
-  const total = length(words.join(' '))
+/**
+ * Splits a caption's or a title's words into two lines of similar length when one line would be too long. `between`
+ * says what joins two words.
+ */
+export function wrap(words: string[], maxChars = MAX_CHARS, between = separator): string[][] {
+  const gaps = words.slice(1).map((word, i) => between(words[i], word).length)
+  const total = words.reduce((sum, word) => sum + length(word), 0) + gaps.reduce((sum, gap) => sum + gap, 0)
   if (total <= maxChars || words.length < 2) return [words]
   let split = 0
   let bestGap = total
-  let first = -1 // the length of the first line
+  let first = length(words[0]) // the length of the first line
   for (let i = 1; i < words.length; i++) {
-    first += length(words[i - 1]) + 1
-    const second = total - first - 1
+    const second = total - first - gaps[i - 1]
     const gap = Math.abs(first - second)
     if (Math.max(first, second) <= maxChars * 1.25 && gap < bestGap) {
       split = i
       bestGap = gap
     }
+    first += gaps[i - 1] + length(words[i])
   }
   return split ? [words.slice(0, split), words.slice(split)] : [words]
 }

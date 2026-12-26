@@ -79,6 +79,22 @@ beforeEach(() => {
 })
 
 describe('ScriptView', () => {
+  it('lets each paragraph take its direction from its own words, and follows it with the arrows', async () => {
+    const user = userEvent.setup()
+    setup()
+    expect(script().querySelector('.para__text')).toHaveAttribute('dir', 'auto')
+    const computed = window.getComputedStyle.bind(window)
+    vi.spyOn(window, 'getComputedStyle').mockImplementation((element) =>
+      element.hasAttribute('data-w') ? ({ direction: 'rtl' } as CSSStyleDeclaration) : computed(element))
+    await user.click(word('two'))
+    const said = () => document.querySelector('[aria-live]')!.textContent
+    await user.keyboard('{ArrowLeft}')
+    expect(said()).toBe('Cursor before three')
+    await user.keyboard('{ArrowRight}')
+    expect(said()).toBe('Cursor before two')
+    vi.restoreAllMocks()
+  })
+
   it('shows the words that play, in paragraphs under their speakers', () => {
     setup()
     expect(shown()).toBe('one two three four five. six seven eight')

@@ -197,7 +197,7 @@ export function cornerBox(frame: Size, width: number, height: number, avoid: Str
 /** At most two lines of about `chars`, longer when the text needs it, rather than one very long one. */
 export function wrapTitle(text: string, chars: number): string[] {
   const words = text.split(' ')
-  return wrap(words, Math.max(chars, Math.ceil([...text].length / 2))).map((line) => line.join(' '))
+  return wrap(words, Math.max(chars, Math.ceil([...text].length / 2)), () => ' ').map((line) => line.join(' '))
 }
 
 /** The lines of a title; level 0 is the title, 1 the second line. */

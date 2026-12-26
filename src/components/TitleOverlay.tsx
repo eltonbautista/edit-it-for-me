@@ -29,7 +29,7 @@ function Title({ layer }: { layer: TitleLayer }) {
     <div ref={box} className={`title title--${layer.style}${down > across ? ' title--tall' : ''}${moved ? ' title--moved' : ''}`}>
       <div className="title__box" style={{ borderColor: captionColor }}>
         {titleLines(layer).map(({ text, level }, i) => (
-          <div key={i} className={`title__line${level}`}>
+          <div key={i} className={`title__line${level}`} dir="auto">
             <span>{text}</span>
           </div>
         ))}

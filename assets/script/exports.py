@@ -7,7 +7,7 @@ from typing import Callable, List, Sequence
 
 import settings
 import timeline_xml
-from captions import Caption, Word, wrap
+from captions import Caption, Word, join_words, wrap_words
 from layers import Placed
 from render import Format, Insert, Shot, replacing
 
@@ -22,7 +22,7 @@ def _time(seconds: float, separator: str) -> str:
 
 
 def _cues(captions: Sequence[Caption], separator: str, escape: Callable[[str], str]) -> List[str]:
-    return [f"{_time(c.start, separator)} --> {_time(c.end, separator)}\n" + escape("\n".join(wrap(c.text))) + "\n\n"
+    return [f"{_time(c.start, separator)} --> {_time(c.end, separator)}\n" + escape("\n".join(join_words(line) for line in wrap_words(c.words or c.text.split()))) + "\n\n"
             for c in captions]
 
 
