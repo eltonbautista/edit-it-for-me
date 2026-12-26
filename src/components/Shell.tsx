@@ -47,11 +47,16 @@ function PlayingScript({ onTick, ...script }: Omit<ComponentProps<typeof ScriptV
 /**
  * A part of the side column that folds away. Folding only hides it, like Vue's v-show: what is half typed or ticked
  * inside stays. One with nothing to show is left out, and a problem inside marks its title (both in app.css).
+ * `kept` is held by the caller and outlives it, so a group is as it was left when another version or folder opens.
  */
-function Group({ title, open: first = false, children }: { title: string; open?: boolean; children: ReactNode }) {
-  const [open, setOpen] = useState(first)
+function Group({ title, open: first = false, kept, children }: { title: string; open?: boolean; kept: Map<string, boolean>; children: ReactNode }) {
+  const [open, setOpen] = useState(() => kept.get(title) ?? first)
+  const toggled = (now: boolean) => {
+    kept.set(title, now)
+    setOpen(now)
+  }
   return (
-    <details className="group" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
+    <details className="group" open={open} onToggle={(event) => toggled(event.currentTarget.open)}>
       <summary className="group__title">{title}</summary>
       <div className="group__body">
         <GroupOpen value={open}>{children}</GroupOpen>
@@ -61,7 +66,7 @@ function Group({ title, open: first = false, children }: { title: string; open?:
 }
 
 /** One open folder and version. Its key changes with either, so nothing chosen or copied crosses over to another. */
-function Project() {
+function Project({ groups }: { groups: Map<string, boolean> }) {
   const { state } = useProject()
   const [previewClip, setPreviewClip] = useState<string | null>(null)
   const [previewView, setPreviewView] = useState<PreviewView>('edit')
@@ -127,21 +132,21 @@ function Project() {
         <RecordPanel />
         <PhonePreview clip={previewClip} view={previewView} onView={setPreviewView} player={player} />
         <MediaPanel selected={previewClip} onSelect={chooseClip} />
-        <Group title="Clean-up">
+        <Group title="Clean-up" kept={groups}>
           <CleanupPanel onPlay={playSuggestion} />
           <OptionsPanel part="cleanup" />
         </Group>
-        <Group title="Look">
+        <Group title="Look" kept={groups}>
           <OptionsPanel part="look" />
           {state.version === null && <ReferenceBox />}
         </Group>
-        <Group title="Cameras">
+        <Group title="Cameras" kept={groups}>
           <AnglesPanel />
         </Group>
-        <Group title="Sound">
+        <Group title="Sound" kept={groups}>
           <OptionsPanel part="sound" />
         </Group>
-        <Group title="Export" open>
+        <Group title="Export" open kept={groups}>
           <OptionsPanel part="export" />
           <CommandBox />
         </Group>
@@ -153,6 +158,8 @@ function Project() {
 
 export function Shell() {
   const { state } = useProject()
+  // which side groups are open, by title: filled and read by the groups themselves, so changing it draws nothing
+  const [groups] = useState(() => new Map<string, boolean>())
   return (
     <div className="app">
       <Rail />
@@ -160,7 +167,7 @@ export function Shell() {
       <main className="main">
         {state.phase === 'welcome' && <Welcome />}
         {state.phase === 'loading' && <p className="main__notice">Opening folder…</p>}
-        {state.phase === 'ready' && <Project key={`${state.storeName}/${state.version ?? ''}`} />}
+        {state.phase === 'ready' && <Project key={`${state.storeName}/${state.version ?? ''}`} groups={groups} />}
       </main>
     </div>
   )

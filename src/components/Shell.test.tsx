@@ -191,3 +191,21 @@ describe('Shell: the Clean-up group', () => {
     expect(await screen.findByRole('checkbox', { name: /^um/ })).not.toBeChecked()
   })
 })
+
+describe('Shell: opening another version or folder', () => {
+  const groups = () => Object.fromEntries([...document.querySelectorAll<HTMLDetailsElement>('.aside details')]
+    .map((group) => [group.querySelector('summary')!.textContent, group.open]))
+  const summary = (name: string) => screen.getByText(name, { selector: 'summary' })
+
+  it('leaves the groups of the side column as they were', async () => {
+    const { rerender, api } = renderWithProject(<Shell />, plain)
+    await userEvent.click(summary('Sound'))
+    await userEvent.click(summary('Export'))
+    const was = groups()
+    expect(was).toMatchObject({ Sound: true, Export: false, Look: false })
+    for (const next of [{ ...plain, version: 'short-1' }, { ...plain, storeName: 'other' }]) {
+      rerender(<ProjectContext.Provider value={{ ...api, state: next }}><Shell /></ProjectContext.Provider>)
+      expect(groups()).toEqual(was)
+    }
+  })
+})
