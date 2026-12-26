@@ -10,12 +10,15 @@ import {
   restoreEdge, scriptWords, takeWords, WORD_CHARS,
 } from '../core/script'
 import type { ScriptWord, Transcripts } from '../core/script'
+import { shortCuts } from '../core/shorts'
 import type { Cut } from '../core/types'
 import { mayDrop } from '../hooks/useKeptLayer'
 import type { BoxLayer, KeptLayer, Writing } from '../hooks/useKeptLayer'
 import { useWordSelection, wordAt } from '../hooks/useWordSelection'
 import { useProject } from '../state/useProject'
+import { versionFiles } from '../store/ProjectStore'
 import { CameraEditor, MediaEditor, TitleEditor } from './LayerEditor'
+import { ShortBox } from './ShortsMenu'
 import { ScriptParagraph } from './ScriptParagraph'
 import type { Chip, Gap } from './ScriptParagraph'
 import { ScriptSearch } from './ScriptSearch'
@@ -175,8 +178,9 @@ export function ScriptView({ onSeek, currentKey, clipboardRef, keptLayer }: Scri
     const missing = own.filter((layer) => !marked.has(layer))
     if (missing.length === 0) return []
     const placed = new Set(placeLayers(missing, shotsOf(cuts, durations, settings.fps), settings.fps).map((p) => p.layer))
-    return missing.map((layer) => ({ layer, shown: placed.has(layer) }))
-  }, [own, chips, cuts, durations, settings.fps])
+    // a short plays a little of the footage: the layers on the rest are the other versions', not to be removed from here
+    return missing.map((layer) => ({ layer, shown: placed.has(layer) })).filter(({ shown }) => shown || state.version === null)
+  }, [own, chips, cuts, durations, settings.fps, state.version])
 
   const layersBlocked = blocked || state.layersError !== null || state.layersConflict !== null
   const [writing, setWriting] = useState<Writing | null>(() => {
@@ -304,6 +308,15 @@ export function ScriptView({ onSeek, currentKey, clipboardRef, keptLayer }: Scri
     return () => window.removeEventListener('beforeunload', warn)
   }, [editing])
 
+  /** The words chosen for a new short, and the edit they were chosen in. */
+  const [shortened, setShortened] = useState<{ cuts: Cut[]; on: Cut[]; words: number } | null>(null)
+  const shortButton = useRef<HTMLButtonElement>(null)
+  const closeShort = () => {
+    setShortened(null)
+    if (shortButton.current && !shortButton.current.disabled) shortButton.current.focus()
+    else root.current?.focus({ preventScroll: true })
+  }
+
   const set = (next: Cut[]) => dispatch({ type: 'edit', edit: { op: 'set', cuts: next } })
 
   /** `moving`: the footage is kept to be pasted, and takes its comments along. */
@@ -396,7 +409,7 @@ export function ScriptView({ onSeek, currentKey, clipboardRef, keptLayer }: Scri
   return (
     <section className="script">
       {Object.keys(transcripts).length === 0 && <p className="board__empty">Start the render command to transcribe your clips.</p>}
-      {cuts.length === 0 && <p className="board__empty">No cuts yet. Ask Claude to write cuts.txt, or add a cut in the storyboard.</p>}
+      {cuts.length === 0 && <p className="board__empty">No cuts yet. Ask Claude to write {versionFiles(state.version).cuts}, or add a cut in the storyboard.</p>}
       {words.length > 0 && (
         <p className="script__hint" id="script-keys">
           Click a word to jump to it, double-click or press Enter to correct it. Drag to select. Delete removes. ⌘/Ctrl with X,
@@ -410,6 +423,11 @@ export function ScriptView({ onSeek, currentKey, clipboardRef, keptLayer }: Scri
           </button>
           <button type="button" className="btn" disabled={addBlocked} aria-describedby={full ? fullId : undefined} title="Select words first: a video or picture shows while they play" onClick={addBroll}>
             Add B-roll
+          </button>
+          <button ref={shortButton} type="button" className="btn" disabled={blocked || state.settingsError !== null || selected.length === 0}
+            title="Select words first: they become a short of their own, leaving this edit as it is"
+            onClick={() => setShortened({ cuts: shortCuts(cuts, selected, transcripts), on: cuts, words: selected.length })}>
+            Make a short
           </button>
           {main !== null && (
             <button type="button" className="btn" disabled={addBlocked || elsewhere} aria-describedby={full ? fullId : elsewhere ? whyNot : undefined}
@@ -427,6 +445,7 @@ export function ScriptView({ onSeek, currentKey, clipboardRef, keptLayer }: Scri
       {elsewhere && (
         <p className="script__hint" id={whyNot}>Camera changes go on the main camera, {main}. These words are from {moment.file}.</p>
       )}
+      {shortened && <ShortBox {...shortened} onClose={closeShort} />}
       {writing && (() => {
         const box = {
           on: onWords(writing), isNew: writing.isNew, blocked: layersBlocked || (writing.isNew && full), autoFocus: !writing.resumed, onClose: closeBox,

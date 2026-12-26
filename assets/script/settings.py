@@ -6,8 +6,9 @@ import copy
 import json
 import posixpath
 import re
+import unicodedata
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Sequence
 
 SETTINGS_FILE = "reel.settings.json"
 
@@ -47,6 +48,32 @@ DEFAULTS: Dict[str, Any] = {
 }
 
 MAX_ANGLES = 4   # cameras on one conversation
+NAME_CHARS = 60  # of a short's name
+
+
+def name_key(name: str) -> str:
+    """Two names with one key are one file on a Mac, which takes no notice of case."""
+    return unicodedata.normalize("NFC", name).casefold()
+
+
+def short_name_problem(name: str, others: Sequence[str] = ()) -> Optional[str]:
+    """
+    Why `name` can't be a short's (it names its files), or None. `others` are the names taken. src/core/shorts.ts has
+    the same rule, pinned by tests/short_names.json.
+    """
+    if not name:
+        return "give it a name"
+    if name != name.strip():
+        return "a name can't start or end with a space"
+    if len(name) > NAME_CHARS:
+        return f"a name can be {NAME_CHARS} characters at most"
+    if not all(ch in " -_" or unicodedata.category(ch)[0] in "LM" or unicodedata.category(ch) == "Nd" for ch in name):
+        return "a name can have only letters, digits, spaces, - and _"
+    if name_key(name) == "reel":
+        return '"reel" is what the main video\'s files are called'
+    if name_key(name) in map(name_key, others):
+        return "there is already a short with that name (capitals make no difference)"
+    return None
 
 
 def is_number(v: Any) -> bool:
@@ -171,9 +198,9 @@ def own_folder(folder: Path, name: str) -> Path:
     return path
 
 
-def load(folder: Path, overrides: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
-    """The folder's settings (defaults when there is no file), then any command-line overrides on top."""
-    path = folder / SETTINGS_FILE
+def load(folder: Path, overrides: Optional[Dict[str, Any]] = None, name: str = SETTINGS_FILE) -> Dict[str, Any]:
+    """The settings in `name` (defaults when there is no such file), then any command-line overrides on top."""
+    path = folder / name
     settings = parse(path.read_text(encoding="utf-8")) if path.exists() else copy.deepcopy(DEFAULTS)
     for key, value in (overrides or {}).items():
         if value is not None:

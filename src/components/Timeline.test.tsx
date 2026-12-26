@@ -23,7 +23,7 @@ function show(cuts = CUTS, overrides: Partial<ProjectState> = {}) {
     const [state, dispatch] = useReducer(projectReducer, initial)
     now.state = state
     now.dispatch = dispatch
-    const api = { state, dispatch, store: null, openFolder: async () => {}, reopenRecent: async () => {} }
+    const api = { state, dispatch, store: null, openFolder: async () => {}, reopenRecent: async () => {}, openVersion: async () => {}, focusVersionRef: { current: false } }
     return (
       <ProjectContext.Provider value={api}>
         <Timeline playing={false} onTick={onTick} onSeek={onSeek} />

@@ -47,6 +47,7 @@ export class FakeFileHandle {
         buffer += typeof data === 'string' ? data : await data.text()
       },
       close: async () => {
+        if (this.dir.unwritable.has(this.name)) throw new DOMException('The disk is full', 'QuotaExceededError')
         this.dir.setEntry(this.name, buffer)
       },
     }
@@ -130,6 +131,14 @@ export class FakeDirectoryHandle {
     }
     return new FakeFileHandle(this, name)
   }
+
+  async removeEntry(name: string): Promise<void> {
+    checkName(name)
+    if (!this.files.delete(name)) throw new DOMException(`${name} was not found`, 'NotFoundError')
+  }
+
+  /** Test helper: writes to these files fail when they are closed, as on a full disk. */
+  readonly unwritable = new Set<string>()
 
   async *values(): AsyncGenerator<FakeFileHandle | FakeDirectoryHandle> {
     for (const name of [...this.files.keys()]) yield new FakeFileHandle(this, name)

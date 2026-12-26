@@ -35,6 +35,7 @@ The app can't run programs. That is on purpose, so it stays safe and simple. Ins
 - **Storyboard shot list** of every cut: edit In/Out times, drag to reorder, split, duplicate, delete, add a cut from the preview's playhead. Warnings for missing clips, cuts past a clip's end, and a running length against an optional cap (30, 60, 90 s).
 - **Titles and lower thirds** tied to the words they sit on. See [Titles](#titles).
 - **B-roll and pictures** over chosen words, while the voice carries on. See [B-roll](#b-roll).
+- **Shorts:** select words and press **Make a short** for another version of the edit from the same footage, with its own options and render. See [Shorts](#shorts).
 - **Several cameras** on one interview: the render lines them up by their sound and shows whoever is talking. See [Cameras](#cameras).
 - **Background** blurred, or replaced with a colour or a picture, behind the people in your clips. See [Background](#background).
 - **Timeline** under the script or storyboard: every cut with its sound, a playhead, zoom, and edges you drag to trim.
@@ -147,6 +148,7 @@ If a link can't be downloaded (Instagram and TikTok sometimes refuse, or ask for
 | **Captions** | Drawn from the transcripts, so a word you cut is gone and a word you corrected reads right. White outline, a dark box, or each word highlighted as it is said; at the bottom, middle or top. | **Burn in captions** |
 | **Titles** | A name and job at the bottom left (lower third) or a headline near the top, on screen while the words it sits on play. See [Titles](#titles). | **Add title** in the script |
 | **B-roll** | A video or picture from your folder over chosen words, full frame or in a corner, while the voice carries on. See [B-roll](#b-roll). | **Add B-roll** in the script |
+| **Shorts** | Renders every short in `shorts/` after the main video, when something it is made from has changed. See [Shorts](#shorts). | **Make a short** in the script |
 | **Cameras** | Lines up several recordings of one conversation by their sound and switches the picture between them. See [Cameras](#cameras). | **Cameras** panel, and **Change camera** in the script |
 | **Background** | Cuts the people out of your footage and blurs what is behind them, or puts a colour or a picture there. See [Background](#background). | **Background** |
 | **Subtitle files** | `exports/reel.srt`, `reel.vtt` and `reel.txt` are written with every render, captions on or off. | automatic |
@@ -171,6 +173,19 @@ If a link can't be downloaded (Instagram and TikTok sometimes refuse, or ask for
 - **The mix:** the clips' sound, the song (fade in and out, optional ducking) and the voice, levelled so each can be heard. Every cut lands on its planned frame, so music and voice stay in time.
 
 Everything runs on your machine. Nothing is uploaded, and the app itself still never renders or calls an LLM.
+
+### Shorts
+
+A short is another cut of the same footage: a clip for social media from a long interview, say. Select words in the script, press **Make a short** and give it a name. It plays exactly those words, in the order they play now, and is made 9:16 with captions on. Your other options are copied, cameras, background and Studio Sound included. The main video is not changed.
+
+- **Which one you are in:** the **Version** menu in the header opens the main video or a short, and shows its length and the files its render makes. Script, storyboard, timeline, options, preview and render are that version's own. Everything unsaved is written before it switches; if something can't be, you stay where you are and the app says why. Undo stays within one version.
+- **Turned off in a new short**, so that nothing is cut from it that you didn't cut: **Length cap**, **Remove pauses**, **Cut on the beat**, **Cut at song times**, **Match its pacing** and the **Voiceover file**. The music itself stays. Change any of them in the short's options if you want them.
+- **Shared with the main video:** the clips, the transcripts, titles, B-roll and camera changes, the editing plan and the reference. A word you correct or a speaker you rename in one version is changed in all of them. A title belongs to the footage, so it shows in every version that has its words: changing or removing it in a short does so everywhere.
+- **Left to the main video:** `narration.txt` has one line for each of its cuts, so shorts are not narrated, and the reference shapes only the main video.
+- **Rendering:** the same command as before. `reel.py` makes `reel.mp4`, then each short (in name order) that has changed; with `--watch` only what a change touches is made again. A short that can't be rendered is named, and the others still are. Its words are written to `exports/<name>.srt`, `.vtt` and `.txt`.
+- **Names:** letters, digits, spaces, `-` and `_`, up to 60. Not `reel`, and two names that differ only in capitals are one name.
+- **By hand, or by Claude:** `shorts/<name>.txt` has the same format as `cuts.txt`, naming clips from the project folder (`interview.mp4 1:02 1:31`), and `shorts/<name>.settings.json` the same fields as `reel.settings.json` (defaults when there is none, so set `"captions": true` if you want them).
+- **Renaming or deleting** is done in the folder: rename or delete `shorts/<name>.txt`, `.settings.json` and `.mp4` together (and `exports/<name>.*`). The next render clears what it had cached for a deleted one.
 
 ### Speakers
 
@@ -307,7 +322,7 @@ Whatever the voice, it is levelled to sit above the music, and the music dips un
 
 | Field | What it does |
 | --- | --- |
-| **Keep rendering while I edit** | Copy this command and run it once in a terminal. It renders now and again every time you change the cuts, the options, `narration.txt`, the titles, the B-roll, a recording, the reference, a transcript or the clips. |
+| **Keep rendering while I edit** | Copy this command and run it once in a terminal. It renders now and again every time you change the cuts, the options, `narration.txt`, the titles, the B-roll, a recording, the reference, a transcript, a short or the clips. |
 | **Render once** | Copy this command to render a single time and stop. |
 | **Folder path (optional)** | The command finds your folder by name under your home folder. If you have several folders with the same name, paste the full path of the one you want here (`/Users/you/...`). A path with spaces is quoted for you. |
 | **Script path** | Where `reel.py` lives. It is filled in for you; change it only if you moved the repo. |
@@ -411,10 +426,12 @@ The app and `reel.py` work with these files:
 | `style.json`, `style.txt`, `style-sheet.jpg` | `reel.py` (`style.py`) | The breakdown of your reference video |
 | `summary.txt`, `summary.json` | `summarize.py` | What's in each clip |
 | `reel.mp4` | `reel.py` | The latest render |
-| `exports/reel.srt`, `reel.vtt`, `reel.txt` | `reel.py` | Subtitles and the transcript of the reel as it now plays |
+| `shorts/<name>.txt`, `<name>.settings.json` | the app, or Claude | A short's cuts and options. See [Shorts](#shorts). |
+| `shorts/<name>.mp4` | `reel.py` | A short's latest render |
+| `exports/reel.srt`, `reel.vtt`, `reel.txt` | `reel.py` | Subtitles and the transcript of the reel as it now plays; a short's are `<name>.srt` and so on |
 | `transcripts/<clip>.json` | `reel.py`, once per clip | Each word, when it is said and who says it, for the script and the waveform. A clip in `sub/` has its file in `transcripts/sub/`. Your corrections are kept; it is only made again if the clip's size changes, or if it has no words and you then set another language. |
 | `status.json` | `reel.py` | What the render is doing now, or why it failed; shown in the app |
-| `.reel-cache/` | `reel.py` | Encoded shots, decoded and cleaned sound, face positions, where the people are (for **Background**) and how the cameras line up, so a re-render only does what changed. Safe to delete. |
+| `.reel-cache/` | `reel.py` | Encoded shots, decoded and cleaned sound, face positions, where the people are (for **Background**) and how the cameras line up, so a re-render only does what changed. Each short's shots are in a folder of its own in it. Safe to delete. |
 | `.analysis-cache.json`, `.summary-cache.json` | the scripts | Hidden caches so a second run is fast |
 
 ### `cuts.txt` format

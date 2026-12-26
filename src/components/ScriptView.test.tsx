@@ -39,7 +39,7 @@ function Harness({ initial, currentKey }: { initial: ProjectState; currentKey: s
     sent.push(action)
     send(action)
   }
-  const api = { state: current, dispatch: record, store: null, openFolder: async () => {}, reopenRecent: async () => {} }
+  const api = { state: current, dispatch: record, store: null, openFolder: async () => {}, reopenRecent: async () => {}, openVersion: async () => {}, focusVersionRef: { current: false } }
   return (
     <ProjectContext.Provider value={api}>
       <ScriptView onSeek={onSeek} currentKey={currentKey} clipboardRef={clipboardRef} keptLayer={keptLayer} />

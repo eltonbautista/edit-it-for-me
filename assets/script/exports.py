@@ -9,7 +9,7 @@ from captions import Caption, Word, wrap
 from render import replacing
 
 FOLDER = "exports"
-NAMES = ("reel.srt", "reel.vtt", "reel.txt")
+SUFFIXES = (".srt", ".vtt", ".txt")
 
 
 def _time(seconds: float, separator: str) -> str:
@@ -32,17 +32,18 @@ def _vtt_text(text: str) -> str:
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-def write_exports(folder: Path, captions: Sequence[Caption], words: Sequence[Word]) -> None:
-    """Writes exports/reel.srt, reel.vtt and reel.txt, or takes away old ones when the reel now says nothing."""
+def write_exports(folder: Path, captions: Sequence[Caption], words: Sequence[Word], stem: str = "reel") -> None:
+    """Writes exports/<stem>.srt, .vtt and .txt, or takes away old ones when the reel now says nothing."""
     out = settings.own_folder(folder, FOLDER)
+    names = [stem + suffix for suffix in SUFFIXES]
     if not words:
-        for name in NAMES:
+        for name in names:
             (out / name).unlink(missing_ok=True)
         return
     out.mkdir(exist_ok=True)
     srt = "".join(f"{n}\n{cue}" for n, cue in enumerate(_cues(captions, ",", _srt_text), 1))
     vtt = "WEBVTT\n\n" + "".join(_cues(captions, ".", _vtt_text))
     said = "".join(w.text + ("\n" if w.text.endswith((".", "?", "!")) else " ") for w in words)   # a sentence a line
-    for name, text in zip(NAMES, (srt, vtt, said.rstrip() + "\n")):
+    for name, text in zip(names, (srt, vtt, said.rstrip() + "\n")):
         with replacing(out / name) as part:
             part.write_text(text, encoding="utf-8")

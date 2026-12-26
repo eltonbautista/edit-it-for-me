@@ -1,4 +1,5 @@
 import { useProject } from '../state/useProject'
+import { versionFiles } from '../store/ProjectStore'
 
 /** reel.settings.json, summary.json, layers.json or a transcript exists but cannot be read. Said out loud instead of silently showing defaults. */
 export function FileProblemBanner() {
@@ -8,7 +9,7 @@ export function FileProblemBanner() {
   return (
     <div className="banner" role="alert">
       <div>
-        {settingsError && <p>{`${settingsError}. The options show defaults and changes are not saved, so the file is not overwritten.`}</p>}
+        {settingsError && <p>{`${settingsError.replace('reel.settings.json', versionFiles(state.version).settings)}. The options show defaults and changes are not saved, so the file is not overwritten.`}</p>}
         {summaryError && <p>{`${summaryError}. Summary notes are hidden until summarize.py writes a valid one.`}</p>}
         {layersError && <p>{`${layersError}. Titles can't be changed until it is fixed, so the file is not overwritten.`}</p>}
         {transcriptError && <p>{`Can't read ${transcriptError}. The other transcripts are not affected.`}</p>}

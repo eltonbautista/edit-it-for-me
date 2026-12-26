@@ -4,6 +4,7 @@ import { clipName, nameOf } from '../core/clipName'
 import { isPicture, TITLE_CHARS } from '../core/layers'
 import { cleanText } from '../core/script'
 import type { AngleLayer, CameraAngle, MediaLayer, TitleLayer } from '../core/types'
+import { useProject } from '../state/useProject'
 
 /** What the title box, the B-roll box and the camera box are given. */
 interface BoxProps<L> {
@@ -54,12 +55,17 @@ function Box({ what, isNew, on, blocked, onSubmit, onClose, onRemove, children }
     if (event.key === 'Escape' && !event.nativeEvent.isComposing) onClose()
   }
   const name = `${isNew ? 'Add' : 'Edit'} ${what}`
+  const { version, shorts } = useProject().state
+  const versions = version !== null || shorts.length > 0
 
   return (
     <form className="layer-edit" aria-label={name} onSubmit={submit} onKeyDown={onKeyDown}>
       <p className="layer-edit__on">
         <strong>{name}</strong> on {on}
       </p>
+      {versions && (
+        <p className="layer-edit__on">This {what} belongs to the footage: it shows in every version that has these words.</p>
+      )}
       {children}
       <div className="layer-edit__actions">
         <button type="submit" className="btn btn--primary" disabled={blocked}>Save {what}</button>

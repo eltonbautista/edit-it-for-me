@@ -771,6 +771,6 @@ def render_picture(shots: Sequence[Shot], fmt: Format, fit: str, cache: Path,
 
     for still in stills.values():
         still.unlink(missing_ok=True)
-    for old in set(cache.glob("shot-*")) - set(files):
+    for old in set(cache.glob("shot-*.*")) - set(files):   # not a short's folder, which has no dot
         old.unlink()
     return picture

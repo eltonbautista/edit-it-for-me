@@ -27,7 +27,7 @@ function Harness({ initial }: { initial: ProjectState }) {
     state = current
     dispatch = (action) => act(() => send(action))
   })
-  const api = { state: current, dispatch: send, store: null, openFolder: async () => {}, reopenRecent: async () => {} }
+  const api = { state: current, dispatch: send, store: null, openFolder: async () => {}, reopenRecent: async () => {}, openVersion: async () => {}, focusVersionRef: { current: false } }
   return (
     <ProjectContext.Provider value={api}>
       <CleanupPanel onPlay={onPlay} />

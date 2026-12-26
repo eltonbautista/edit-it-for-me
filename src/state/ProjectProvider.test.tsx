@@ -1,8 +1,9 @@
 import { useEffect } from 'react'
-import { act, render, screen } from '@testing-library/react'
+import { act, fireEvent, render, screen } from '@testing-library/react'
 import { FakeDirectoryHandle, asHandle } from '../test/fakeFs'
 import { renameSpeaker } from '../core/script'
-import type { Layer, TitleLayer } from '../core/types'
+import type { Layer, TitleLayer, Transcript } from '../core/types'
+import { PlanBox } from '../components/PlanBox'
 import { useKeptLayer } from '../hooks/useKeptLayer'
 import { MemoryStore } from '../store/MemoryStore'
 import { ProjectProvider } from './ProjectProvider'
@@ -843,5 +844,190 @@ describe('ProjectProvider: layers', () => {
     act(() => api.dispatch({ type: 'setLayers', layers: [title('u')] }))
     await act(async () => { await api.reopenRecent(recent(new FakeDirectoryHandle('second'))) })
     expect(first.entryOf('layers.json')?.text).toContain('"u"')
+  })
+})
+
+describe('ProjectProvider: versions', () => {
+  const FILES = {
+    'cuts.txt': 'a.mp4 0 5\n', 'a.mp4': 'video', 'reel.settings.json': '{"fit":"blur"}', 'reel.mp4': 'main',
+    'shorts/teaser.txt': 'a.mp4 1 2\n', 'shorts/teaser.settings.json': '{"fit":"crop","captions":true}',
+  }
+  const open = (name: string | null) => act(async () => {
+    const done = api.openVersion(name)
+    await vi.advanceTimersByTimeAsync(0)
+    await done
+  })
+  const arrived = async () => {
+    vi.useRealTimers()
+    await vi.waitFor(() => expect(api.state.phase).toBe('ready'))
+    vi.useFakeTimers()
+  }
+  const text = async (store: MemoryStore, name: string | null = null) => (await (name ? store.forShort(name) : store).readCuts())?.text
+  const trim = (end: number) => act(async () => api.dispatch({ type: 'edit', edit: { op: 'trim', index: 0, patch: { end } } }))
+  const shown = () => api.state.doc.cuts.map((cut) => [cut.start, cut.end])
+  const transcript = (speaker: string): Transcript => ({
+    version: 1, clip: 'a.mp4', size: 1, language: 'en', peaks: [], words: [{ start: 1.2, end: 1.6, text: 'hello', speaker }],
+  })
+
+  it('lists the shorts and opens one with its own cuts and options', async () => {
+    await mount(FILES)
+    expect([api.state.version, api.state.shorts]).toEqual([null, ['teaser']])
+    await open('teaser')
+    await arrived()
+    expect([api.state.version, api.state.storeName, api.store?.short]).toEqual(['teaser', 'trip', 'teaser'])
+    expect(shown()).toEqual([[1, 2]])
+    expect([api.state.settings.fit, api.state.settings.captions]).toEqual(['crop', true])
+    await open(null)
+    await arrived()
+    expect([api.state.version, shown()]).toEqual([null, [[0, 5]]])
+  })
+
+  it('writes what was waiting before it switches, to the version it was made in', async () => {
+    const { store } = await mount(FILES)
+    await open('teaser')
+    await arrived()
+    await trim(3)
+    await act(async () => api.dispatch({ type: 'setSettings', settings: { ...api.state.settings, fit: 'blur', studioSound: true } }))
+    await open(null)
+    await arrived()
+    expect(await text(store, 'teaser')).toBe('a.mp4 0:01.00 0:03.00\n')
+    expect((await store.forShort('teaser').readSettings())?.studioSound).toBe(true)
+    expect(await text(store)).toBe('a.mp4 0 5\n')
+    expect((await store.readSettings())?.studioSound).toBe(false)
+    await settle(2000)
+    expect(await text(store)).toBe('a.mp4 0 5\n')
+  })
+
+  it('keeps each version its own undo history', async () => {
+    const { store } = await mount(FILES)
+    await trim(4)
+    await open('teaser')
+    await arrived()
+    await act(async () => api.dispatch({ type: 'undo' }))
+    await settle(1000)
+    expect([shown(), await text(store, 'teaser')]).toEqual([[[1, 2]], 'a.mp4 1 2\n'])
+    expect(await text(store)).toBe('a.mp4 0:00.00 0:04.00\n')
+  })
+
+  it.each([
+    ['cuts.txt', (store: MemoryStore) => vi.spyOn(store, 'writeCuts').mockRejectedValue(new Error('disk full')),
+      () => api.dispatch({ type: 'edit', edit: { op: 'trim', index: 0, patch: { end: 4 } } })],
+    ['reel.settings.json', (store: MemoryStore) => vi.spyOn(store, 'writeSettings').mockRejectedValue(new Error('disk full')),
+      () => api.dispatch({ type: 'setSettings', settings: { ...api.state.settings, fit: 'crop' as const } })],
+    ['layers.json', (store: MemoryStore) => vi.spyOn(store, 'writeLayers').mockRejectedValue(new Error('disk full')),
+      () => api.dispatch({ type: 'setLayers', layers: [{ id: '1', file: 'a.mp4', start: 0, end: 1, kind: 'title', text: 'Hi', subtitle: null, style: 'headline' } as TitleLayer] })],
+  ])('stays, and says why, when %s cannot be written', async (file, fail, change) => {
+    const { store } = await mount(FILES)
+    fail(store)
+    await act(async () => change())
+    await open('teaser')
+    expect([api.state.version, api.state.phase]).toEqual([null, 'ready'])
+    expect(api.state.openError).toBe(`Still on the main video. ${file} could not be saved (disk full).`)
+  })
+
+  it('stays when a correction cannot be written', async () => {
+    const { store } = await mount({ ...FILES, 'transcripts/a.mp4.json': JSON.stringify(transcript('Ann')) })
+    vi.spyOn(store, 'writeTranscript').mockRejectedValue(new Error('disk full'))
+    await settle(0)
+    await act(async () => api.dispatch({ type: 'setTranscript', transcript: transcript('Bea') }))
+    await open('teaser')
+    expect(api.state.version).toBeNull()
+    expect(api.state.openError).toContain('transcripts/a.mp4.json')
+  })
+
+  it('stays while cuts.txt is in conflict', async () => {
+    const { store } = await mount(FILES)
+    await trim(4)
+    await external(store, 'a.mp4 0 2\n')
+    await open('teaser')
+    expect(api.state.version).toBeNull()
+    expect(api.state.openError).toContain('cuts.txt changed on disk')
+    expect(await text(store)).toBe('a.mp4 0 2\n')
+  })
+
+  it('waits for a save that is under way, and does not take it for someone else\'s', async () => {
+    const { store } = await mount(FILES)
+    const write = store.writeCuts.bind(store)
+    let answer = () => {}
+    vi.spyOn(store, 'writeCuts').mockImplementationOnce(async (...args) => {
+      await new Promise<void>((resolve) => (answer = resolve))
+      return write(...args)
+    })
+    await trim(4)
+    await settle(500) // the pause is over: the write is under way
+    await trim(3)
+    let done!: Promise<void>
+    await act(async () => {
+      done = api.openVersion('teaser')
+    })
+    expect(api.state.version).toBeNull()
+    await act(async () => {
+      answer()
+      await done
+    })
+    await arrived()
+    expect([api.state.version, api.state.conflict]).toEqual(['teaser', null])
+    expect(await text(store)).toBe('a.mp4 0:00.00 0:03.00\n')
+  })
+
+  it('writes the editing plan first, and keeps it for another try when that fails', async () => {
+    const store = new MemoryStore({ name: 'trip', files: FILES })
+    render(
+      <ProjectProvider store={store}>
+        <Probe />
+        <PlanBox />
+      </ProjectProvider>,
+    )
+    await vi.waitFor(() => expect(api.state.phase).toBe('ready'))
+    await vi.waitFor(() => expect(screen.getByRole('textbox', { name: 'Editing plan' })).toBeEnabled())
+    const write = vi.spyOn(store, 'writePlan').mockRejectedValueOnce(new Error('disk full'))
+    fireEvent.change(screen.getByRole('textbox', { name: 'Editing plan' }), { target: { value: 'open on the boat' } })
+    await act(() => api.openVersion('teaser'))
+    expect([api.state.version, api.state.openError]).toEqual([null, 'Still on the main video. plan.txt could not be saved.'])
+    await act(() => api.openVersion('teaser'))
+    await vi.waitFor(() => expect(api.state.version).toBe('teaser'))
+    expect((await store.readPlan())?.text).toBe('open on the boat')
+    expect(write).toHaveBeenCalled()
+  })
+
+  it('asks before a half-typed box is left, as when another folder is opened', async () => {
+    await mount(FILES)
+    let kept!: ReturnType<typeof useKeptLayer>
+    function Box() {
+      const holder = useKeptLayer()
+      useEffect(() => {
+        kept = holder
+      })
+      return null
+    }
+    const box = render(<Box />)
+    const layer: TitleLayer = { id: '1', file: 'a.mp4', start: 0, end: 1, kind: 'title', text: '', subtitle: null, style: 'headline' }
+    kept.keep({ layer, draft: { ...layer, text: 'Maria' }, isNew: true })
+    vi.stubGlobal('confirm', vi.fn(() => false))
+    await open('teaser')
+    expect(api.state.version).toBeNull()
+    box.unmount()
+    vi.unstubAllGlobals()
+  })
+
+  it('renames a speaker in the cameras of every version', async () => {
+    const cameras = JSON.stringify({ angles: [{ file: 'a.mp4', speaker: null }, { file: 'b.mp4', speaker: 'Ann' }] })
+    const { store } = await mount({
+      ...FILES, 'reel.settings.json': cameras, 'shorts/teaser.settings.json': cameras,
+      'transcripts/a.mp4.json': JSON.stringify(transcript('Ann')),
+    })
+    await settle(0)
+    await act(async () => api.dispatch({ type: 'setTranscript', transcript: transcript('Maria') }))
+    await settle(1000)
+    expect((await store.readSettings())?.angles[1].speaker).toBe('Maria')
+    expect((await store.forShort('teaser').readSettings())?.angles[1].speaker).toBe('Maria')
+  })
+
+  it('does not switch to a short that has gone', async () => {
+    const { store } = await mount(FILES)
+    store.externalDelete('shorts/teaser.txt')
+    await open('teaser')
+    expect(api.state.version).toBeNull()
+    expect(api.state.openError).toContain('shorts/teaser.txt is not there')
   })
 })

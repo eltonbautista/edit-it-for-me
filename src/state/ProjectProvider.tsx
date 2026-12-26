@@ -6,10 +6,11 @@ import { serializeCuts } from '../core/cutsFile'
 import { mediaNames } from '../core/layers'
 import { lookup } from '../core/lookup'
 import { DEFAULT_SETTINGS } from '../core/types'
-import type { ReelSettings } from '../core/types'
+import type { CutsDoc, Layer, ReelSettings, Transcript } from '../core/types'
+import { beforeSwitch } from '../hooks/beforeSwitch'
 import { mayDropBoxes } from '../hooks/useKeptLayer'
 import { FsAccessStore, grantPermission, openProjectFolder, reopen } from '../store/FsAccessStore'
-import { WriteConflictError } from '../store/ProjectStore'
+import { WriteConflictError, versionFiles } from '../store/ProjectStore'
 import type { ChangeKind, ProjectStore } from '../store/ProjectStore'
 import { saveRecent } from '../store/recents'
 import type { Recent } from '../store/recents'
@@ -44,10 +45,69 @@ async function attempt<T>(read: Promise<T | null>): Promise<{ value: T | null; e
   }
 }
 
+/** A write of cuts.txt or layers.json that has not answered yet. */
+interface Flying {
+  store: ProjectStore
+  what: object
+  done: Promise<number>
+}
+
+/**
+ * Writes a file that is refused when it has changed. A write of the same content that is under way is shared, and one
+ * of earlier content is waited for, so that the app's own writes are never taken for someone else's.
+ */
+function writeOnce(
+  flying: { current: Flying | null }, store: ProjectStore, what: object, expected: number | null,
+  write: (expected: number | null) => Promise<number>,
+): Promise<number> {
+  const before = flying.current?.store === store ? flying.current : null
+  if (before?.what === what) return before.done
+  const done = before ? before.done.catch(() => expected).then(write) : write(expected)
+  const mine = { store, what, done }
+  flying.current = mine
+  const over = () => {
+    if (flying.current === mine) flying.current = null
+  }
+  done.then(over, over)
+  return done
+}
+
+/**
+ * The other versions' cameras are known by speaker names too, so they follow a rename. Gives the settings files that
+ * could not be changed.
+ */
+async function renameElsewhere(root: ProjectStore, open: string | null, before: Transcript, after: Transcript): Promise<string[]> {
+  const left: string[] = []
+  for (const name of [null, ...(await root.listShorts())]) {
+    if (name === open) continue
+    try {
+      const other = name === null ? root : root.forShort(name)
+      const settings = await other.readSettings()
+      if (!settings) continue
+      const angles = followRename(settings.angles, before, after)
+      if (angles !== settings.angles) await other.writeSettings({ ...settings, angles })
+    } catch {
+      left.push(versionFiles(name).settings)
+    }
+  }
+  return left
+}
+
 export function ProjectProvider({ store: injected, children }: { store?: ProjectStore; children: ReactNode }) {
   const [state, baseDispatch] = useReducer(projectReducer, initialState)
   const [opened, setOpened] = useState<ProjectStore | null>(null)
-  const store = injected ?? opened
+  /** The short that is open, of the folder that is. */
+  const [short, setShort] = useState<string | null>(null)
+  const root = injected ?? opened
+  // the store of the open version: switching version is switching store
+  const store = useMemo(() => (root && short !== null ? root.forShort(short) : root), [root, short])
+  const focusVersionRef = useRef(false)
+  const switching = useRef(false)
+  const writingCutsNow = useRef<Flying | null>(null)
+  const writingLayersNow = useRef<Flying | null>(null)
+  /** Settings changed here and not known to be on disk; and the last write of them. */
+  const unsavedSettings = useRef<ReelSettings | null>(null)
+  const settingsWrite = useRef<Promise<unknown>>(Promise.resolve())
   const settingsTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const settingsPending = useRef(false)
   /** Text of the cuts.txt write in flight: seeing it on disk before the write answers is our own echo, not a change. */
@@ -101,7 +161,10 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
     }
 
     const refreshClips = () => {
-      Promise.all([listClips(store), listMedia(store)]).then(([clips, media]) => dispatchLive({ type: 'refreshed', clips, media }), () => {})
+      Promise.all([listClips(store), listMedia(store), store.listShorts()]).then(
+        ([clips, media, shorts]) => dispatchLive({ type: 'refreshed', clips, media, shorts }),
+        () => {},
+      )
     }
 
     const onChange = async (kind: ChangeKind) => {
@@ -119,11 +182,13 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
       } else if (kind === 'settings') {
         const settings = await attempt(store.readSettings())
         dispatchLive({ type: 'refreshed', settings: settings.value, settingsError: settings.error })
+        unsavedSettings.current = null
         if (settingsPending.current) {
           // The file changed under an options change we had not written yet: the file wins, and we say so.
           clearTimeout(settingsTimer.current)
           settingsPending.current = false
-          dispatchLive({ type: 'saveFailed', what: 'settings', message: 'reel.settings.json changed on disk, so your last change was not saved' })
+          const file = versionFiles(store.short).settings
+          dispatchLive({ type: 'saveFailed', what: 'settings', message: `${file} changed on disk, so your last change was not saved` })
         }
       } else if (kind === 'status') {
         dispatchLive({ type: 'refreshed', status: await store.readStatus() })
@@ -133,8 +198,8 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
     }
 
     baseDispatch({ type: 'loading' })
-    Promise.all([store.readCuts(), attempt(store.readSettings()), attempt(store.readSummary()), store.listClips(), store.getRenderUrl(), store.readStatus(), attempt(store.readLayers()), store.listMedia()])
-      .then(([cuts, settings, summary, clips, render, status, layers, media]) => {
+    Promise.all([store.readCuts(), attempt(store.readSettings()), attempt(store.readSummary()), store.listClips(), store.getRenderUrl(), store.readStatus(), attempt(store.readLayers()), store.listMedia(), store.listShorts()])
+      .then(([cuts, settings, summary, clips, render, status, layers, media, shorts]) => {
         if (cancelled) {
           if (render) URL.revokeObjectURL(render.url)
           return
@@ -143,6 +208,8 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
         baseDispatch({
           type: 'loaded',
           storeName: store.name,
+          version: store.short,
+          shorts,
           cuts,
           settings: settings.value,
           summary: summary.value,
@@ -168,6 +235,7 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
     return () => {
       cancelled = true
       transcriptSync.current = null // switchTo has written what was waiting; a timer still running writes all the same
+      unsavedSettings.current = null
       stopWatching?.()
       clearTimeout(renderTimer)
       clearInterval(clipsTimer)
@@ -220,9 +288,8 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
     const timer = setTimeout(() => {
       const text = serializeCuts(doc)
       writing.current = text
-      store
-        // Passing the version we last saw makes the store refuse to overwrite a cuts.txt someone else changed since.
-        .writeCuts(text, expected)
+      // Passing the version we last saw makes the store refuse to overwrite a cuts.txt someone else changed since.
+      writeOnce(writingCutsNow, store, doc, expected, (from) => store.writeCuts(text, from))
         .then((modified) => {
           if (currentStore.current === store) baseDispatch({ type: 'saved', doc, modified })
         })
@@ -259,8 +326,7 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
     const timer = setTimeout(() => {
       const text = JSON.stringify(layers)
       writingLayers.current = text
-      store
-        .writeLayers(layers, expected)
+      writeOnce(writingLayersNow, store, layers, expected, (from) => store.writeLayers(layers, from))
         .then((modified) => {
           if (currentStore.current === store) baseDispatch({ type: 'layersSaved', layers, modified })
         })
@@ -305,20 +371,30 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
     }
   }, [state.renderUrl])
 
+  const writeSettings = useCallback((to: ProjectStore, settings: ReelSettings) => {
+    const write = settingsWrite.current.then(async () => {
+      await to.writeSettings(settings)
+      if (unsavedSettings.current === settings) unsavedSettings.current = null
+    })
+    settingsWrite.current = write.catch(() => {})
+    return write
+  }, [])
+
   // Settings are saved through the same pause, as a side effect of the action itself.
   const writeSettingsSoon = useCallback(
     (settings: ReelSettings) => {
       if (!store) return
       clearTimeout(settingsTimer.current)
       settingsPending.current = true
+      unsavedSettings.current = settings
       settingsTimer.current = setTimeout(() => {
         settingsPending.current = false
-        store.writeSettings(settings).catch((error: unknown) => {
+        writeSettings(store, settings).catch((error: unknown) => {
           if (currentStore.current === store) baseDispatch({ type: 'saveFailed', what: 'settings', message: messageOf(error) })
         })
       }, WRITE_DELAY_MS)
     },
-    [store],
+    [store, writeSettings],
   )
   const dispatch = useCallback(
     (action: ProjectAction) => {
@@ -337,11 +413,22 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
           baseDispatch({ type: 'setSettings', settings: { ...settings, angles } })
           writeSettingsSoon({ ...settings, angles })
         }
+        const renamed = before?.words.some((word, i) => word.speaker !== action.transcript.words[i]?.speaker)
+        if (before && renamed && root && store) {
+          settingsWrite.current = settingsWrite.current
+            .then(() => renameElsewhere(root, store.short, before, action.transcript))
+            .then((left) => {
+              if (left.length === 0 || currentStore.current !== store) return
+              const message = `the cameras in ${left.join(', ')} did not follow the new name`
+              baseDispatch({ type: 'saveFailed', what: 'settings', message })
+            })
+            .catch(console.error)
+        }
       }
       // a failed cuts.txt is written again by its own effect, once the notice is gone
       if (action.type === 'retrySave' && state.saveError?.what === 'transcript') void transcriptSync.current?.flush()
     },
-    [writeSettingsSoon, state.settingsError, state.saveError],
+    [writeSettingsSoon, state.settingsError, state.saveError, root, store],
   )
   useEffect(() => () => clearTimeout(settingsTimer.current), [])
 
@@ -353,7 +440,10 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
     const current = currentStore.current
     const now = latest.current
     if (!current || !now.dirty || now.readOnly) return true
-    if (now.conflict) return window.confirm('cuts.txt has unsaved edits in conflict with the file on disk. Open the other folder and lose them?')
+    if (now.conflict) {
+      const file = versionFiles(current.short).cuts
+      return window.confirm(`${file} has unsaved edits in conflict with the file on disk. Open the other folder and lose them?`)
+    }
     try {
       await current.writeCuts(serializeCuts(now.doc), now.lastModified)
       return true
@@ -388,7 +478,9 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
 
   const switchTo = useCallback(
     async (next: ProjectStore) => {
-      if (mayDropBoxes() && (await flushCuts()) && (await flushLayers()) && (await flushTranscripts())) setOpened(next)
+      if (!(mayDropBoxes() && (await flushCuts()) && (await flushLayers()) && (await flushTranscripts()))) return
+      setShort(null)
+      setOpened(next)
     },
     [flushCuts, flushLayers, flushTranscripts],
   )
@@ -420,6 +512,78 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
     [store, switchTo],
   )
 
-  const api = useMemo<ProjectApi>(() => ({ state, dispatch, store, openFolder, reopenRecent }), [state, dispatch, store, openFolder, reopenRecent])
+  /**
+   * Writes everything that is not on disk, before another version of the edit is shown. Unlike opening another folder
+   * there is no "lose it anyway": gives why something could not be written, and then the version stays.
+   */
+  const saveAll = useCallback(async (): Promise<string | null> => {
+    const current = currentStore.current!
+    const now = latest.current
+    const files = versionFiles(current.short)
+    if (now.conflict) return `${files.cuts} changed on disk: choose which version to keep first.`
+    if (now.layersConflict) return 'layers.json changed on disk: choose which titles to keep first.'
+    let writingWhat = files.cuts
+    try {
+      if (now.dirty && !now.readOnly) {
+        const text = serializeCuts(now.doc)
+        const modified = await writeOnce(writingCutsNow, current, now.doc, now.lastModified, (from) => current.writeCuts(text, from))
+        baseDispatch({ type: 'saved', doc: now.doc, modified })
+      }
+      writingWhat = 'layers.json'
+      if (now.layersDirty) {
+        if (now.layersError) return `Your titles can't be written: ${now.layersError}`
+        const modified = await writeOnce(writingLayersNow, current, now.layers, now.layersModified, (from) => current.writeLayers(now.layers, from))
+        baseDispatch({ type: 'layersSaved', layers: now.layers, modified })
+      }
+      writingWhat = files.settings
+      clearTimeout(settingsTimer.current)
+      settingsPending.current = false
+      if (unsavedSettings.current) await writeSettings(current, unsavedSettings.current)
+      else await settingsWrite.current
+    } catch (error) {
+      return `${writingWhat} could not be saved (${messageOf(error)}).`
+    }
+    const left = (await transcriptSync.current?.flush()) ?? []
+    if (left.length > 0) return `Your corrections to ${left.map((clip) => `transcripts/${clip}.json`).join(', ')} could not be saved.`
+    const boxes = await Promise.all([...beforeSwitch].map((save) => save()))
+    return boxes.every(Boolean) ? null : 'plan.txt could not be saved.'
+  }, [writeSettings])
+
+  const openVersion = useCallback(
+    async (name: string | null) => {
+      const current = currentStore.current
+      if (!current || !root || switching.current || name === current.short || !mayDropBoxes()) return
+      switching.current = true
+      try {
+        let problem: string | null
+        let written: [CutsDoc, Layer[]]
+        // once more for an edit made while the last ones were being written
+        do {
+          written = [latest.current.doc, latest.current.layers]
+          problem = await saveAll()
+        } while (!problem && (latest.current.doc !== written[0] || latest.current.layers !== written[1]))
+        if (!problem && name !== null && !(await root.listShorts()).includes(name)) problem = `shorts/${name}.txt is not there any more.`
+        if (currentStore.current !== current) return // another folder was opened meanwhile
+        if (problem) {
+          const still = current.short === null ? 'the main video' : `"${current.short}"`
+          baseDispatch({ type: 'openFailed', message: `Still on ${still}. ${problem}` })
+          return
+        }
+        focusVersionRef.current = true
+        baseDispatch({ type: 'loading' }) // now, so that nothing of this version is ever written to the next one's files
+        setShort(name)
+      } catch (error) {
+        baseDispatch({ type: 'openFailed', message: messageOf(error) })
+      } finally {
+        switching.current = false
+      }
+    },
+    [root, saveAll],
+  )
+
+  const api = useMemo<ProjectApi>(
+    () => ({ state, dispatch, store, openFolder, reopenRecent, openVersion, focusVersionRef }),
+    [state, dispatch, store, openFolder, reopenRecent, openVersion],
+  )
   return <ProjectContext.Provider value={api}>{children}</ProjectContext.Provider>
 }

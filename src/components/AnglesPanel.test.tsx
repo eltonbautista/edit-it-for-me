@@ -27,7 +27,7 @@ function Harness({ initial }: { initial: ProjectState }) {
     send = (settings) => act(() => dispatch({ type: 'setSettings', settings }))
   })
   const api = {
-    state: current, store: null, openFolder: async () => {}, reopenRecent: async () => {},
+    state: current, store: null, openFolder: async () => {}, reopenRecent: async () => {}, openVersion: async () => {}, focusVersionRef: { current: false },
     dispatch: (action: Parameters<typeof dispatch>[0]) => {
       if (action.type === 'setSettings') sent.push(action.settings)
       dispatch(action)

@@ -4,8 +4,8 @@ reel.py - one command from a folder of clips to a finished reel.
 
   python3 reel.py FOLDER            render once
   python3 reel.py FOLDER --watch    leave it running: it re-renders whenever cuts.txt, reel.settings.json,
-                                    narration.txt, layers.json, a transcript or the clips change (the app shows each
-                                    new reel.mp4)
+                                    narration.txt, layers.json, a transcript, a short or the clips change (the app
+                                    shows each new reel.mp4)
 
 It reads everything from the folder, so there is nothing to type:
   reel.settings.json   the options set in the app (fit, music, captions, beat sync, reframe, ...)
@@ -13,6 +13,8 @@ It reads everything from the folder, so there is nothing to type:
   narration.txt        optional voiceover, one line per cut, spoken with macOS `say`
   layers.json          titles, lower thirds, B-roll and changes of camera, each on a moment of a clip (layers.py;
                        added in the app)
+  shorts/              other versions from the same footage (shorts.py): each is rendered after reel.mp4, when
+                       something it is made from has changed
 
 With several cameras named in the settings ("angles"), the first is the one cuts.txt cuts; the others are lined up
 with it by their sound and the picture changes between them (angles.py).
@@ -23,7 +25,8 @@ each) -> pick the camera for each moment -> follow faces in landscape clips -> d
 and studiosound.py when Studio Sound is on)
 -> mix music and narration -> reel.mp4, and the words as subtitle files in exports/. Your cuts.txt is never changed by the beat snapping: the snapped
 timings are used for the render only.
-.reel-cache/ keeps what has been encoded and decoded, so the next render only does what changed.
+.reel-cache/ keeps what has been encoded and decoded, so the next render only does what changed. A short's shots are
+in a folder of their own in it, so that no version's render deletes another's.
 status.json says what the render is doing, for the app.
 """
 import argparse
@@ -61,7 +64,7 @@ def _imports():
     """The heavy modules, imported only when a reel is made (so the re-exec above can happen first)."""
     sys.path.insert(0, str(SCRIPT_DIR))
     try:
-        import angles, audiomix, background, beats, captions, exports, layers, media, models, narrate, reframe, render, settings, soundtrack, style, suggest, transcribe  # noqa: F401
+        import angles, audiomix, background, beats, captions, exports, layers, media, models, narrate, reframe, render, settings, shorts, soundtrack, style, suggest, transcribe  # noqa: F401
         import reel_maker, summarize  # noqa: F401
     except ImportError as err:
         sys.exit(f"Missing {err.name}. One-time setup: python3 -m venv .venv && .venv/bin/pip install -r assets/script/requirements.txt")
@@ -125,20 +128,209 @@ def _reporting(folder: Path, say: Callable[[str], None]) -> Iterator[Callable[[s
         heart.join()
 
 
-def run(folder: Path, overrides: Optional[Dict[str, Any]] = None, say: Callable[[str], None] = print,
-        transcriber: Optional[Callable] = None, made: Optional[Dict[str, int]] = None) -> Path:
-    """
-    Makes FOLDER/reel.mp4, keeping status.json up to date. `transcriber` replaces Whisper (for tests). `made`
-    collects the watched files this render wrote (see transcribe.ensure).
-    """
+def _folder(folder: Path) -> Path:
     if not folder.is_dir():
         sys.exit(f"{folder} is not a folder")
-    folder = folder.resolve()   # full paths, so ffmpeg can never take a file's name for a protocol
+    return folder.resolve()   # full paths, so ffmpeg can never take a file's name for a protocol
+
+
+def run(folder: Path, overrides: Optional[Dict[str, Any]] = None, say: Callable[[str], None] = print,
+        transcriber: Optional[Callable] = None, made: Optional[Dict[str, int]] = None,
+        short: Optional[str] = None) -> Path:
+    """
+    Makes FOLDER/reel.mp4, or the short of that name, keeping status.json up to date. `transcriber` replaces Whisper
+    (for tests). `made` collects the watched files this render wrote (see transcribe.ensure).
+    """
+    folder = _folder(folder)
     with _reporting(folder, say) as tell:
-        return _make(folder, overrides, tell, transcriber, made)
+        if short is not None:
+            m = _imports()
+            problem = m["settings"].short_name_problem(short)
+            if problem:
+                sys.exit(f'"{short}" is not the name of a short: {problem}')
+            if not (folder / m["shorts"].version(short).cuts).is_file():
+                sys.exit(f"{m['shorts'].version(short).cuts} is not there")
+        inputs = _inputs(folder, short, overrides)
+        return _version(folder, overrides, tell, transcriber, made, short, inputs, f'Short "{short}"' if short else "")
 
 
-def _check_names(folder: Path, s: Dict[str, Any], clips: Sequence[Path]) -> None:
+def _for(short: Optional[str], text: str) -> str:
+    """A message about a short names its own files, not the main video's."""
+    if short is None:
+        return text
+    mine = _imports()["shorts"].version(short)
+    for theirs, ours in ((_imports()["settings"].SETTINGS_FILE, mine.settings), ("cuts.txt", mine.cuts)):
+        # its own file's name may end in the main one's ("my cuts.txt"), so what already names it is left alone
+        text = ours.join(part.replace(theirs, ours) for part in text.split(ours))
+    return text
+
+
+def _version(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str], None],
+             transcriber: Optional[Callable], made: Optional[Dict[str, int]], short: Optional[str],
+             inputs: Dict[str, Any], label: str) -> Path:
+    """Makes one version, its messages headed `label`, and notes what a short was made from."""
+    shorts = _imports()["shorts"]
+    made = {} if made is None else made
+
+    def tell(message: str) -> None:
+        say(f"{label}: {_for(short, message)}" if label else message)
+
+    try:
+        output = _make(folder, overrides, tell, transcriber, made, short)
+    except SystemExit as err:
+        sys.exit(_for(short, str(err)))
+    if inputs["files"].get(shorts.version(short).cuts) is None:   # this render wrote the first cuts.txt
+        inputs.update(_inputs(folder, short, overrides))
+    # the transcripts it wrote itself are not changes to render again for
+    inputs["files"].update({name: when for name, when in made.items() if name in inputs["files"]})
+    if short is not None:
+        shorts.write(folder, short, {**shorts.read(folder, short), "inputs": inputs})
+    return output
+
+
+def render_all(folder: Path, overrides: Optional[Dict[str, Any]] = None, say: Callable[[str], None] = print,
+               transcriber: Optional[Callable] = None, made: Optional[Dict[str, int]] = None,
+               tried: Optional[Dict[Optional[str], Tuple[Dict[str, Any], str]]] = None) -> List[Path]:
+    """
+    The main video, then the shorts in name order, and what was made. A short is made again only when something it is
+    made from has changed. `tried`, for --watch, holds what each version was last made from and why that failed: then
+    the main video, too, is only made again after a change. A version that fails doesn't stop the others; they are all
+    named at the end.
+    """
+    folder = _folder(folder)
+    m = _imports()
+    shorts = m["shorts"]
+    notes: List[str] = []
+    try:
+        names = shorts.listed(folder, notes.append)
+        shorts.forget(folder, names)
+    except SystemExit:
+        with _reporting(folder, say):
+            raise   # so that the app says why, too
+    made = {} if made is None else made   # one for all: a short plays transcripts the main video wrote
+
+    todo: List[Tuple[Optional[str], Dict[str, Any]]] = []
+    failed: List[str] = []
+    for name in [None, *names]:
+        inputs = _inputs(folder, name, overrides)
+        if tried is not None and name in tried and tried[name][0] == inputs:
+            if tried[name][1]:
+                failed.append(tried[name][1])
+            continue
+        if name is not None and shorts.read(folder, name).get("inputs") == inputs \
+                and (folder / shorts.version(name).output).is_file():
+            continue
+        todo.append((name, inputs))
+    if not todo:
+        return []
+
+    out: List[Path] = []
+    last: List[str] = []   # what each version said last
+    with _reporting(folder, say) as tell:
+        for note in notes:
+            tell(note)
+        for name, inputs in todo:
+            label = f'Short "{name}"' if name else "Main video" if names else ""
+            said: List[str] = []
+
+            def heard(message: str) -> None:
+                said[:] = [message]
+                tell(message)
+
+            try:
+                out.append(_version(folder, overrides, heard, transcriber, made, name, inputs, label))
+                last += said
+                reason = ""
+            except (Exception, SystemExit) as err:
+                reason = f"{label} was not rendered: {_for(name, str(err))}" if label else str(err)
+                failed.append(reason)
+            if tried is not None:
+                tried[name] = (inputs, reason)
+            if reason:
+                if not names:
+                    raise   # the only version there is: fail as it always has
+                say(reason)
+        if failed:
+            sys.exit("; ".join(failed))
+        if notes or len(last) > 1:   # the app shows one message, so it gets every version's last one
+            tell(" · ".join(notes + last))
+    return out
+
+
+def _named(folder: Path, s: Dict[str, Any], main: bool) -> List[str]:
+    """
+    The files these settings and layers.json name, and for the main video the recordings in narration.txt and the
+    reference. `s` is {} while the settings are being written.
+    """
+    m = _imports()
+    names = [s[key] for key in ("music", "voiceover", "background") if s.get(key)]
+    names += [angle["file"] for angle in s.get("angles", [])]
+    try:
+        names += m["layers"].media_names(m["layers"].load(folder))
+    except (SystemExit, OSError):
+        pass   # being written right now, or not valid: the render says so
+    if not main:
+        return names
+    reference = s.get("reference")
+    if reference and not m["style"].is_link(reference):
+        names.append(reference)
+    try:
+        lines = m["narrate"].read_lines(folder / "narration.txt")
+        names += [name for name in map(m["narrate"].recording_name, lines) if name]
+    except OSError:
+        pass   # no narration.txt
+    return names
+
+
+def _settings(folder: Path, file: str) -> Dict[str, Any]:
+    try:
+        return _imports()["settings"].load(folder, name=file)
+    except (SystemExit, OSError):
+        return {}   # a settings file being edited right now may be half-written: the next look will see it whole
+
+
+def _footage(folder: Path) -> List[str]:
+    return sorted(f.name for f in folder.iterdir()
+                  if f.is_file() and f.suffix.lower() in {".mp4", ".mov", ".m4v", ".mkv", ".avi", ".webm", ".mts"}
+                  and f.name != OUTPUT and not f.name.startswith("."))
+
+
+def _stamps(folder: Path, names: Sequence[str]) -> Dict[str, Optional[int]]:
+    out: Dict[str, Optional[int]] = {}
+    for name in names:
+        try:
+            out[name] = (folder / name).stat().st_mtime_ns
+        except (OSError, ValueError):
+            out[name] = None
+    return out
+
+
+def _inputs(folder: Path, short: Optional[str], overrides: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    """
+    Everything one version is made from: when each of its files last changed, the command's options, and the way the
+    renderer encodes. A file shared with other versions counts for each that uses it.
+    """
+    m = _imports()
+    mine = m["shorts"].version(short)
+    s = _settings(folder, mine.settings)
+    if short is not None:
+        s.pop("reference", None)
+    try:
+        lines = (folder / mine.cuts).read_text(encoding="utf-8").splitlines()
+        parts = [line.strip().rsplit(maxsplit=2) for line in lines]
+        clips = [os.path.normpath(p[0]) for p in parts if len(p) == 3 and not p[0].startswith("#")]
+    except (OSError, ValueError):
+        clips = _footage(folder)   # no cut list yet: the first one is made from all of it
+    names = [mine.cuts, mine.settings, "layers.json", *_named(folder, s, short is None), *clips]
+    names += [f"{m['transcribe'].FOLDER}/{clip}.json" for clip in clips]
+    if short is None:
+        names.append("narration.txt")
+    options = sorted((key, value) for key, value in (overrides or {}).items() if value is not None)
+    return {"made_with": repr((m["render"].VERSION, options)), "files": _stamps(folder, names)}
+
+
+def _check_names(folder: Path, s: Dict[str, Any], clips: Sequence[Path], cuts_file: Path,
+                 narration_file: Optional[Path]) -> None:
     """
     Stops, before anything is opened, downloaded or rendered, if the project names a file outside its folder, or
     one that is not media. `clips` is the footage a first cut would look at (empty when there is a cuts.txt).
@@ -152,11 +344,10 @@ def _check_names(folder: Path, s: Dict[str, Any], clips: Sequence[Path]) -> None
         settings.inside(folder, reference, f'"reference" in {settings.SETTINGS_FILE}')
     named = [(s[key], f'"{key}" in {settings.SETTINGS_FILE}') for key in ("music", "voiceover") if s[key]]
     named += [(angle["file"], f'"angles" in {settings.SETTINGS_FILE}') for angle in _cameras(s)]
-    narration_file = folder / "narration.txt"
-    if not s["voiceover"] and narration_file.exists():
+    if not s["voiceover"] and narration_file and narration_file.exists():
         named += [(name, "narration.txt") for name in map(narrate.recording_name, narrate.read_lines(narration_file)) if name]
-    if (folder / "cuts.txt").exists():
-        named += media.cut_names(folder / "cuts.txt")
+    if cuts_file.exists():
+        named += media.cut_names(cuts_file)
     media.check(folder, named)
 
 
@@ -239,28 +430,33 @@ def _sounds(folder: Path, sources: Sequence[Path], cache: Path, studio: bool,
 
 
 def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str], None],
-          transcriber: Optional[Callable], made: Optional[Dict[str, int]]) -> Path:
+          transcriber: Optional[Callable], made: Optional[Dict[str, int]], short: Optional[str]) -> Path:
     m = _imports()
     media = m["media"]
     audiomix, beats, captions, narrate, reframe = m["audiomix"], m["beats"], m["captions"], m["narrate"], m["reframe"]
     style, render, soundtrack, transcribe, exports = m["style"], m["render"], m["soundtrack"], m["transcribe"], m["exports"]
     settings, suggest, reel_maker, summarize = m["settings"], m["suggest"], m["reel_maker"], m["summarize"]
     layers, angles, background, models = m["layers"], m["angles"], m["background"], m["models"]
+    shorts = m["shorts"]
     started = time.time()
-    for name in (render.CACHE, WORK, transcribe.FOLDER, exports.FOLDER):
+    mine = shorts.version(short)
+    for name in (mine.cache, shorts.FOLDER, WORK, transcribe.FOLDER, exports.FOLDER):
         settings.own_folder(folder, name)
 
-    s = settings.load(folder, overrides)
+    s = settings.load(folder, overrides, mine.settings)
+    if short is not None:
+        s["reference"] = None   # the reference is the main video's, and so is the style.json made from it
     fmt = render.output_format(s["aspect"], s["resolution"], s["fps"])
-    cuts_file = folder / "cuts.txt"
-    output = folder / OUTPUT
+    cuts_file = folder / mine.cuts
+    output = folder / mine.output
+    narration_file = folder / "narration.txt" if short is None else None   # a line for each of the main video's cuts
     reference = s["reference"] if s["reference"] and not style.is_link(s["reference"]) else None
     not_footage = [os.path.normpath(name) for name in (reference, s["music"], s["voiceover"]) if name]
     overlays = layers.load(folder)   # now, so that a bad file stops the render before the slow work
     not_footage += layers.media_names(overlays)   # B-roll is laid over the reel, never cut into it
     not_footage += [os.path.normpath(angle["file"]) for angle in _cameras(s)[1:]]   # the same talk as the main one
     clips = [] if cuts_file.exists() else suggest.footage(folder, not_footage)
-    _check_names(folder, s, clips)
+    _check_names(folder, s, clips, cuts_file, narration_file)
     layers.check_media(folder, overlays)
     look = background.check(folder, s["background"])
     if look:
@@ -360,16 +556,15 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
 
     # 4. narration: check it fits before spending time rendering
     voices: List = []
-    narration_file = folder / "narration.txt"
     spoken = None
     recording = None
     if s["voiceover"]:
         recording = folder / s["voiceover"]
         if not recording.is_file():
             sys.exit(f"The voiceover file {recording} is not there (reel.settings.json says \"voiceover\": \"{s['voiceover']}\")")
-        if narration_file.exists():
+        if narration_file and narration_file.exists():
             say("Using your voiceover file; narration.txt is ignored")
-    elif narration_file.exists():
+    elif narration_file and narration_file.exists():
         spoken = narrate.placements(narrate.read_lines(narration_file), lengths, 0.3)
         for text, _, _ in spoken:
             name = narrate.recording_name(text)
@@ -408,7 +603,8 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
         shots = render.make_shots([piece for cut in pieces for piece in cut], fmt.fps)
         if s["maxLength"]:
             shots = _trimmed(shots, round(s["maxLength"] * fmt.fps))
-        cache = folder / render.CACHE
+        cache = folder / render.CACHE   # what is made from a whole clip, shared by every version
+        own = folder / mine.cache       # this version's shots, joined picture and drawn text
         words = captions.reel_words(shots, by_clip, fmt.fps)
         cues = captions.group_words(words)
         try:
@@ -427,9 +623,9 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
             if s["captions"]:
                 say(f"Drawing {len(cues)} caption(s)" if cues else "No speech in the transcripts, so no captions")
                 track = captions.caption_track(cues, words, s["captionStyle"], s["captionPosition"], s["captionColor"],
-                                               fmt, cache)
+                                               fmt, own)
             captions_at = s["captionPosition"] if s["captions"] else None
-            titles = layers.title_tracks(placed, fmt, s["captionColor"], cache, captions_at)
+            titles = layers.title_tracks(placed, fmt, s["captionColor"], own, captions_at)
             inserts = layers.inserts(placed, fmt, folder, captions_at)
             tracks = titles + ([track] if track else [])
             avoid = layers.keep_off(placed, fmt, captions_at)
@@ -438,7 +634,7 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
             parts = [(part.src, part.start, shot.frames) for shot in pictured for part in (shot.panels or (shot,))]
             behind, unfound = background.backdrop(look, parts, fmt.fps, cache, say) if look else (None, [])
             say(f"Rendering {len(segments)} cuts...")
-            video = render.render_picture(pictured, fmt, s["fit"], cache, crops, say, tracks, inserts, avoid, behind)
+            video = render.render_picture(pictured, fmt, s["fit"], own, crops, say, tracks, inserts, avoid, behind)
             sources = list(dict.fromkeys(shot.src for shot in shots))
             sounds, uncleaned = _sounds(folder, sources, cache, s["studioSound"], say)
             sound = work / "sound.wav"
@@ -447,12 +643,17 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
             used = {*(soundtrack.clip_sound(src, cache) for src in sources),
                     *(soundtrack.clean_file(src, cache) for src in sources),
                     *(reframe.faces_file(cache, src, size) for src, size in sizes.items())}
-            used |= {png for each in tracks for _, _, png in each.items}
             used |= background.kept(parts, fmt.fps, cache)   # with the background off too, so turning it on costs less
-            stale = {*cache.glob("sound-*"), *cache.glob("faces-*.json"), *cache.glob("caption-*"), *cache.glob("title-*"),
-                     *cache.glob("matte-*")}
-            for unused in stale - used:   # decoded sound is 690 MB an hour
+            drawn = {png for each in tracks for _, _, png in each.items}
+            for unused in {*own.glob("caption-*.png"), *own.glob("title-*.png")} - drawn:
                 unused.unlink()
+            uses = sorted(path.name for path in used)
+            needed = shorts.needed(folder, short, uses)
+            shorts.write(folder, short, {"uses": uses})
+            if needed is not None:   # decoded sound is 690 MB an hour
+                for unused in [*cache.glob("sound-*.pcm"), *cache.glob("faces-*.json"), *cache.glob("matte-*.*")]:
+                    if unused.name not in needed:
+                        unused.unlink()
         except RuntimeError as err:
             sys.exit(f"The render failed:\n{str(err)[-1200:]}")
 
@@ -487,7 +688,7 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
         audiomix.mix(video, sound, final, music=music_file, music_volume=float(s["musicVolume"]), duck=bool(s["duck"]),
                      voices=voices, normalize=bool(s["normalize"]))
         os.replace(final, output)   # the app never sees a half-written reel
-        exports.write_exports(folder, cues, words)
+        exports.write_exports(folder, cues, words, mine.exports)
     finally:
         shutil.rmtree(work, ignore_errors=True)
 
@@ -504,40 +705,21 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
 
 def snapshot(folder: Path) -> Dict[str, Optional[int]]:
     """
-    When each file that affects the reel was last changed (None = missing): the clips, cuts, settings, narration,
-    music and transcripts.
+    When each file that affects the reel or a short was last changed (None = missing): the clips, cuts, settings,
+    narration, music and transcripts.
     """
-    names = list(WATCHED)
+    shorts = _imports()["shorts"]
+    names = [*WATCHED, *_named(folder, _settings(folder, _imports()["settings"].SETTINGS_FILE), True)]
     try:
-        loaded = _imports()["settings"].load(folder)
+        for name in shorts.listed(folder, lambda _: None):
+            mine = shorts.version(name)
+            names += [mine.cuts, mine.settings, *_named(folder, _settings(folder, mine.settings), False)]
     except SystemExit:
-        loaded = {}   # a settings file being edited right now may be half-written: the next look will see it whole
-    names += [loaded[key] for key in ("music", "voiceover", "background") if loaded.get(key)]
-    names += [angle["file"] for angle in loaded.get("angles", [])]
-    try:
-        names += _imports()["layers"].media_names(_imports()["layers"].load(folder))
-    except (SystemExit, OSError):
-        pass   # being written right now, or not valid: the render says so
-    ref = loaded.get("reference")
-    if ref and not _imports()["style"].is_link(ref):
-        names.append(ref)
-    try:
-        lines = _imports()["narrate"].read_lines(folder / "narration.txt")
-        names += [name for name in map(_imports()["narrate"].recording_name, lines) if name]
-    except OSError:
-        pass   # no narration.txt
-    names += sorted(f.name for f in folder.iterdir()
-                    if f.is_file() and f.suffix.lower() in {".mp4", ".mov", ".m4v", ".mkv", ".avi", ".webm", ".mts"}
-                    and f.name != OUTPUT and not f.name.startswith("."))
+        pass   # shorts/ is a link: the render says so
+    names += _footage(folder)
     names += sorted(f.relative_to(folder).as_posix() for f in (folder / _imports()["transcribe"].FOLDER).rglob("*.json")
                     if not f.name.endswith(".part.json"))
-    out: Dict[str, Optional[int]] = {}
-    for name in names:
-        try:
-            out[name] = (folder / name).stat().st_mtime_ns
-        except OSError:
-            out[name] = None
-    return out
+    return _stamps(folder, names)
 
 
 def watch(folder: Path, render: Callable[[], Any], interval: float = 1.0, settle: float = 2.0,
@@ -564,8 +746,8 @@ def watch(folder: Path, render: Callable[[], Any], interval: float = 1.0, settle
         now = snapshot(folder)
         seen.update(made)
         if now == seen:   # nothing changed while it rendered: wait for something to
-            say("Waiting for changes to cuts.txt, the settings, narration.txt, the titles and B-roll, the music, the transcripts or the clips "
-                "(Ctrl+C to stop)")
+            say("Waiting for changes to cuts.txt, the settings, narration.txt, the titles and B-roll, the music, the "
+                "transcripts, the shorts or the clips (Ctrl+C to stop)")
             while now == seen:
                 sleep(interval)
                 now = snapshot(folder)
@@ -600,12 +782,13 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
 
     if args.watch:
         made: Dict[str, int] = {}
+        tried: Dict = {}
         try:
-            watch(args.folder, lambda: run(args.folder, overrides, made=made), made=made)
+            watch(args.folder, lambda: render_all(args.folder, overrides, made=made, tried=tried), made=made)
         except KeyboardInterrupt:
             print("\nStopped.")
     else:
-        run(args.folder, overrides)
+        render_all(args.folder, overrides)
 
 
 if __name__ == "__main__":

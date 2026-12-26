@@ -25,6 +25,7 @@ import { ProjectList } from './ProjectList'
 import { Rail } from './Rail'
 import { SaveErrorBanner } from './SaveErrorBanner'
 import { ScriptView } from './ScriptView'
+import { VersionMenu } from './ShortsMenu'
 import { ShotList } from './ShotList'
 import { StatusLine } from './StatusLine'
 import { Timeline } from './Timeline'
@@ -41,7 +42,7 @@ function PlayingScript({ onTick, ...script }: Omit<ComponentProps<typeof ScriptV
   return <ScriptView {...script} currentKey={currentKey} />
 }
 
-/** One open folder. Rendered with key={storeName}, so the clip chosen for preview resets when another folder opens. */
+/** One open folder and version. Its key changes with either, so nothing chosen or copied crosses over to another. */
 function Project() {
   const { state } = useProject()
   const [previewClip, setPreviewClip] = useState<string | null>(null)
@@ -79,6 +80,7 @@ function Project() {
     <div className="project">
       <header className="main__head">
         <h1>{state.storeName}</h1>
+        <VersionMenu />
         <span className={`main__status${state.dirty || state.layersDirty || notSaved ? ' main__status--dirty' : ''}`}>
           {notSaved ? 'Not saved' : state.dirty || state.layersDirty ? 'Saving…' : 'Saved'}
         </span>
@@ -108,7 +110,7 @@ function Project() {
         <CleanupPanel onPlay={playSuggestion} />
         <MediaPanel selected={previewClip} onSelect={chooseClip} />
         <AnglesPanel />
-        <ReferenceBox />
+        {state.version === null && <ReferenceBox />}
         <OptionsPanel />
         <PlanBox />
         <CommandBox />
@@ -126,7 +128,7 @@ export function Shell() {
       <main className="main">
         {state.phase === 'welcome' && <Welcome />}
         {state.phase === 'loading' && <p className="main__notice">Opening folder…</p>}
-        {state.phase === 'ready' && <Project key={state.storeName} />}
+        {state.phase === 'ready' && <Project key={`${state.storeName}/${state.version ?? ''}`} />}
       </main>
     </div>
   )

@@ -13,6 +13,7 @@ import { build } from 'vite'
 
 const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.mp4': 'video/mp4', '.woff2': 'font/woff2' }
 const SCREENSHOT = join(tmpdir(), 'edit-it-for-me-e2e.png')
+const SHORT_SCREENSHOT = join(tmpdir(), 'edit-it-for-me-e2e-short.png')
 const CUTS = 'talk.mp4 0 6\n'
 // one word every half second
 const WORDS = 'one two three four five six seven eight nine ten eleven twelve.'.split(' ')
@@ -218,8 +219,58 @@ try {
   assert.deepEqual({ ...layers[0], id: '' }, { id: '', file: 'talk.mp4', start: 0.5, end: 1.4, kind: 'angle', show: 'guest.mp4' })
   await page.getByRole('button', { name: /^Camera guest\.mp4/ }).waitFor()
   await page.screenshot({ path: SCREENSHOT })
+
+  // a short from three words: a cut list and options of its own, in shorts/
+  const readText = (path) => page.evaluate(async (path) => {
+    const [folder, name] = path.split('/')
+    try {
+      const at = await (await (await navigator.storage.getDirectory()).getDirectoryHandle('interview')).getDirectoryHandle(folder)
+      return await (await (await at.getFileHandle(name)).getFile()).text()
+    } catch {
+      return null // not there yet, or being replaced
+    }
+  }, path)
+  const savedText = async (path, wanted) => {
+    let found
+    for (let tries = 0; tries < 100; tries++) {
+      found = await readText(path)
+      if (found !== null && wanted(found)) return found
+      await page.waitForTimeout(50)
+    }
+    assert.fail(`${path} was not saved as expected:\n${found}`)
+  }
+  const spoken = async () => (await page.locator('[data-w]').allTextContents()).map((text) => text.trim())
+  await word('two').click()
+  await word('four').click({ modifiers: ['Shift'] })
+  await page.getByRole('button', { name: 'Make a short' }).click()
+  await page.getByRole('textbox', { name: 'Name', exact: true }).fill('teaser')
+  await page.keyboard.press('Enter')
+  const version = page.getByRole('combobox', { name: 'Version' })
+  await page.locator('[data-w]').nth(2).waitFor()
+  await version.and(page.locator(':focus')).waitFor()
+  assert.equal(await version.inputValue(), 'teaser', 'the new short is open')
+  await page.waitForFunction(() => document.querySelectorAll('[data-w]').length === 3)
+  assert.deepEqual(await spoken(), ['two', 'three', 'four'], 'the short has exactly the selected words')
+  const made = await savedText('shorts/teaser.txt', (text) => text !== '')
+  const options = JSON.parse(await savedText('shorts/teaser.settings.json', () => true))
+  assert.deepEqual([options.aspect, options.captions, options.angles.length], ['9:16', true, 2])
+
+  await word('three').click()
+  await page.keyboard.press('Delete')
+  const edited = await savedText('shorts/teaser.txt', (text) => text !== made)
+  assert.equal(await readCuts(), cut, 'editing a short leaves cuts.txt alone')
+  await version.selectOption('')
+  await word('Kampot').waitFor()
+  assert.equal(await version.inputValue(), '', 'back on the main video')
+  await page.keyboard.press('ControlOrMeta+z') // the main video has no edit of its own to undo yet since it opened
+  await page.waitForTimeout(800)
+  assert.equal(await readCuts(), cut, 'undo never crosses from one version to another')
+  await version.selectOption('teaser')
+  await page.waitForFunction(() => document.querySelectorAll('[data-w]').length === 2)
+  assert.equal(await readText('shorts/teaser.txt'), edited, 'the edit is still there')
+  await page.screenshot({ path: SHORT_SCREENSHOT })
   assert.deepEqual(errors, [], 'no console errors')
-  console.log(`ok: script, delete, undo, playback, timeline trim, correction and cameras work (${((Date.now() - started) / 1000).toFixed(1)} s). Screenshot: ${SCREENSHOT}`)
+  console.log(`ok: script, delete, undo, playback, timeline trim, correction, cameras and shorts work (${((Date.now() - started) / 1000).toFixed(1)} s). Screenshots: ${SCREENSHOT} ${SHORT_SCREENSHOT}`)
 } finally {
   await browser?.close()
   server?.close()

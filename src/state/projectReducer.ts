@@ -14,6 +14,10 @@ export interface Step {
 export interface ProjectState {
   phase: 'welcome' | 'loading' | 'ready'
   storeName: string
+  /** The short that is open; null for the main video. */
+  version: string | null
+  /** The shorts in the folder. */
+  shorts: string[]
   doc: CutsDoc
   parseErrors: ParseError[]
   /** True while cuts.txt has lines we cannot parse: the app shows it but never writes over it. */
@@ -81,6 +85,8 @@ export type ProjectAction =
   | {
       type: 'loaded'
       storeName: string
+      version?: string | null
+      shorts?: string[]
       cuts: FileRead | null
       settings: ReelSettings | null
       summary: Summary | null
@@ -128,6 +134,7 @@ export type ProjectAction =
       settings?: ReelSettings | null
       clips?: string[]
       media?: string[]
+      shorts?: string[]
       renderUrl?: string | null
       status?: RenderStatus | null
       settingsError?: string | null
@@ -145,6 +152,8 @@ const EMPTY_DOC: CutsDoc = { cuts: [], trailingComments: [] }
 export const initialState: ProjectState = {
   phase: 'welcome',
   storeName: '',
+  version: null,
+  shorts: [],
   doc: EMPTY_DOC,
   parseErrors: [],
   readOnly: false,
@@ -311,6 +320,8 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
         ...initialState,
         phase: 'ready',
         storeName: action.storeName,
+        version: action.version ?? null,
+        shorts: action.shorts ?? [],
         ...docFields(action.cuts?.text ?? null),
         lastModified: action.cuts?.modified ?? null,
         settings: action.settings ?? DEFAULT_SETTINGS,
@@ -448,8 +459,9 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
     case 'refreshed': {
       const clipsSame = action.clips === undefined || sameList(action.clips, state.clips)
       const mediaSame = action.media === undefined || sameList(action.media, state.media)
-      const onlyFiles = Object.keys(action).every((key) => key === 'type' || key === 'clips' || key === 'media')
-      if (onlyFiles && clipsSame && mediaSame) return state // the periodic check of the folder found nothing new
+      const shortsSame = action.shorts === undefined || sameList(action.shorts, state.shorts)
+      const onlyFiles = Object.keys(action).every((key) => key === 'type' || key === 'clips' || key === 'media' || key === 'shorts')
+      if (onlyFiles && clipsSame && mediaSame && shortsSame) return state // the periodic check of the folder found nothing new
       const next = { ...state }
       if (action.summary !== undefined) {
         next.summary = action.summary
@@ -461,6 +473,7 @@ export function projectReducer(state: ProjectState, action: ProjectAction): Proj
       if (action.transcriptError !== undefined) next.transcriptError = action.transcriptError
       if (!clipsSame && action.clips !== undefined) next.clips = action.clips
       if (!mediaSame && action.media !== undefined) next.media = action.media
+      if (!shortsSame && action.shorts !== undefined) next.shorts = action.shorts
       if (action.renderUrl !== undefined) next.renderUrl = action.renderUrl
       if (action.status !== undefined) next.status = action.status
       if (action.transcripts !== undefined) {

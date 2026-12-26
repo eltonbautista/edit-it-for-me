@@ -129,6 +129,89 @@ export function runStoreContract(make: MakeHarness): void {
       })
     })
 
+    describe('shorts', () => {
+      const FILES = { 'cuts.txt': 'a.mp4 0 5\n', 'reel.settings.json': '{"fit":"blur"}', 'reel.mp4': 'main', 'plan.txt': 'boat' }
+      const short = { ...DEFAULT_SETTINGS, captions: true }
+
+      it('lists none when there is no shorts folder', async () => {
+        const { store } = await make({})
+        expect(await store.listShorts()).toEqual([])
+        expect(store.short).toBeNull()
+      })
+
+      it('lists the cut lists in shorts/ by name, leaving out bad names', async () => {
+        const { store } = await make({ 'shorts/b.txt': '', 'shorts/A.txt': '', 'shorts/reel.txt': '', 'shorts/a.b.txt': '', 'shorts/c.mp4': '' })
+        expect(await store.listShorts()).toEqual(['A', 'b'])
+      })
+
+      it('makes a short with its own cuts and settings, and leaves the main video alone', async () => {
+        const { store } = await make(FILES)
+        await store.createShort('teaser', 'a.mp4 1 2\n', short)
+        expect(await store.listShorts()).toEqual(['teaser'])
+        const other = store.forShort('teaser')
+        expect([other.short, other.name]).toEqual(['teaser', store.name])
+        expect((await other.readCuts())?.text).toBe('a.mp4 1 2\n')
+        expect(await other.readSettings()).toEqual(short)
+        expect(await other.getRenderUrl()).toBeNull()
+        await other.writeCuts('a.mp4 1 3\n')
+        await other.writeSettings({ ...short, fit: 'crop', studioSound: true })
+        expect((await store.readCuts())?.text).toBe('a.mp4 0 5\n')
+        expect((await store.readSettings())?.fit).toBe('blur')
+        expect((await other.readSettings())?.studioSound).toBe(true)
+        expect(await store.getRenderUrl()).not.toBeNull()
+      })
+
+      it('shares the plan, the layers and the transcripts with the main video', async () => {
+        const { store } = await make(FILES)
+        await store.createShort('teaser', 'a.mp4 1 2\n', short)
+        const other = store.forShort('teaser')
+        expect((await other.readPlan())?.text).toBe('boat')
+        await other.writeLayers([{ id: '1', file: 'a.mp4', start: 0, end: 1, kind: 'title', text: 'Hi', subtitle: null, style: 'headline' } as Layer])
+        await other.writeTranscript(transcript('a.mp4', 'put right'))
+        expect((await store.readLayers())?.layers).toHaveLength(1)
+        expect((await store.readTranscripts(['a.mp4']))['a.mp4'].words[0].text).toBe('put right')
+      })
+
+      it('refuses to write over a short that changed on disk, naming its file', async () => {
+        const { store, externalWrite } = await make(FILES)
+        await store.createShort('teaser', 'a.mp4 1 2\n', short)
+        const other = store.forShort('teaser')
+        const read = await other.readCuts()
+        await externalWrite('shorts/teaser.txt', 'a.mp4 2 3\n')
+        await expect(other.writeCuts('a.mp4 0 1\n', read!.modified)).rejects.toThrow('shorts/teaser.txt changed on disk')
+      })
+
+      it('watches the files of its own version', async () => {
+        const { store, externalWrite, tick } = await make(FILES)
+        await store.createShort('teaser', 'a.mp4 1 2\n', short)
+        const main: ChangeKind[] = []
+        const seen: ChangeKind[] = []
+        store.watch((kind) => main.push(kind), 50)
+        store.forShort('teaser').watch((kind) => seen.push(kind), 50)
+        await tick()
+        await externalWrite('shorts/teaser.txt', 'a.mp4 2 3\n')
+        await externalWrite('shorts/teaser.mp4', 'short render')
+        await tick()
+        expect(seen).toEqual(['cuts', 'render'])
+        expect(main).toEqual([])
+      })
+
+      it.each(['../x', '', 'a/b', 'reel', ' x', 'a.b'])('refuses the name "%s"', async (name) => {
+        const { store } = await make(FILES)
+        await expect(store.createShort(name, 'a.mp4 1 2\n', short)).rejects.toThrow()
+        expect(() => store.forShort(name)).toThrow()
+        expect(await store.listShorts()).toEqual([])
+        expect((await store.readCuts())?.text).toBe('a.mp4 0 5\n')
+      })
+
+      it.each(['shorts/Teaser.txt', 'shorts/teaser.settings.json', 'shorts/teaser.mp4'])('never writes over %s', async (file) => {
+        const { store } = await make({ [file]: 'mine' })
+        await expect(store.createShort('teaser', 'a.mp4 1 2\n', short)).rejects.toThrow(/already/)
+        expect(await store.listShorts()).toEqual(file.endsWith('.txt') ? ['Teaser'] : [])
+        if (file.endsWith('.txt')) expect((await store.forShort('Teaser').readCuts())?.text).toBe('mine')
+      })
+    })
+
     describe('plan.txt', () => {
       it('reads null when the file does not exist', async () => {
         const { store } = await make({})

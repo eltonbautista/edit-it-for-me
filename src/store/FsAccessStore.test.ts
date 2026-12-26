@@ -1,3 +1,4 @@
+import { DEFAULT_SETTINGS } from '../core/types'
 import { FakeDirectoryHandle, asHandle } from '../test/fakeFs'
 import { FsAccessStore, grantPermission, openProjectFolder, reopen } from './FsAccessStore'
 import { runStoreContract } from './storeContract'
@@ -68,6 +69,22 @@ describe('a file replaced while it is being read (the render command or an edito
     const dir = new FakeDirectoryHandle('trip', { 'cuts.txt': '' })
     dir.replaceWhileRead('cuts.txt', ...Array.from({ length: 20 }, (_, i) => String(i)))
     await expect(new FsAccessStore(asHandle(dir)).readCuts()).rejects.toThrow('could not be read')
+  })
+})
+
+describe('a short whose files cannot both be written', () => {
+  it.each(['teaser.settings.json', 'teaser.txt'])('leaves neither behind (%s failed)', async (failing) => {
+    const dir = new FakeDirectoryHandle('trip', { 'cuts.txt': 'a.mp4 0 5\n' })
+    const folder = await dir.getDirectoryHandle('shorts', { create: true })
+    folder.unwritable.add(failing)
+    const store = new FsAccessStore(asHandle(dir))
+    await expect(store.createShort('teaser', 'a.mp4 1 2\n', DEFAULT_SETTINGS)).rejects.toThrow('The disk is full')
+    const left: string[] = []
+    for await (const entry of folder.values()) left.push(entry.name)
+    expect(left).toEqual([])
+    folder.unwritable.clear()
+    await store.createShort('teaser', 'a.mp4 1 2\n', DEFAULT_SETTINGS)
+    expect(await store.listShorts()).toEqual(['teaser'])
   })
 })
 

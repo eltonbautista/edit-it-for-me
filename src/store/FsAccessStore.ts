@@ -1,10 +1,12 @@
 import type { Layer, ReelSettings, RenderStatus, Summary, Transcript } from '../core/types'
 import { parseLayers, parseStatus, parseStyle, parseSummary } from './parse'
-import { WATCHED_FILES, WriteConflictError, isClipName, isMediaName } from './ProjectStore'
+import { WATCHED_FILES, WriteConflictError, isClipName, isMediaName, versionFiles } from './ProjectStore'
 import type { ChangeKind, FileRead, LayersRead, ProjectStore, StyleReading } from './ProjectStore'
+import { writeShort } from './newShort'
 import { SettingsFile } from './SettingsFile'
 import { TranscriptFiles } from './TranscriptFiles'
 import { clipName } from '../core/clipName'
+import { SHORTS_FOLDER, shortNameProblem, shortNames } from '../core/shorts'
 
 const READ_WRITE = { mode: 'readwrite' } as const
 
@@ -24,6 +26,9 @@ type Seen = Map<string, number | null>
 export class FsAccessStore implements ProjectStore {
   /** Kept so the folder can be saved in the recent-projects list. */
   readonly handle: FileSystemDirectoryHandle
+  readonly short: string | null
+  /** The file behind each kind of change, for the version this store is. */
+  private readonly files: Record<ChangeKind, string>
   /** One entry per active watch(); our own writes update all of them so they are not reported. */
   private readonly watchers = new Set<Seen>()
   /** The files that were there when last looked for. */
@@ -33,27 +38,61 @@ export class FsAccessStore implements ProjectStore {
   private readonly settingsFile = new SettingsFile()
   private readonly transcripts = new TranscriptFiles({
     open: (path) => this.openNested(path),
-    write: async (path, text) => {
-      const { folder, name } = await this.folderOf(path, true)
-      return writeFile(folder, name, text)
-    },
+    write: (path, text) => this.write(path, text),
   })
 
-  constructor(handle: FileSystemDirectoryHandle) {
+  constructor(handle: FileSystemDirectoryHandle, short: string | null = null) {
     this.handle = handle
+    this.short = short
+    this.files = { ...WATCHED_FILES, ...versionFiles(short) }
   }
 
   get name(): string {
     return this.handle.name
   }
 
+  async listShorts(): Promise<string[]> {
+    return shortNames(await this.shortFiles())
+  }
+
+  forShort(name: string): FsAccessStore {
+    const problem = shortNameProblem(name)
+    if (problem) throw new Error(problem)
+    return new FsAccessStore(this.handle, name)
+  }
+
+  async createShort(name: string, cuts: string, settings: ReelSettings): Promise<void> {
+    await writeShort(
+      {
+        list: () => this.shortFiles(),
+        write: (path, text) => this.write(path, text),
+        remove: async (path) => {
+          const found = await this.folderOf(path)
+          await found.folder.removeEntry(found.name)
+        },
+      },
+      name, cuts, settings,
+    )
+  }
+
+  private async shortFiles(): Promise<string[]> {
+    const names: string[] = []
+    try {
+      const folder = await this.handle.getDirectoryHandle(SHORTS_FOLDER)
+      for await (const entry of folder.values()) if (entry.kind === 'file') names.push(entry.name)
+    } catch (error) {
+      if (!(error instanceof DOMException && (error.name === 'NotFoundError' || error.name === 'TypeMismatchError'))) throw error
+    }
+    return names
+  }
+
   async readCuts(): Promise<FileRead | null> {
-    return this.readFile(WATCHED_FILES.cuts)
+    return this.readFile(this.files.cuts)
   }
 
   async writeCuts(text: string, expectedModified?: number | null): Promise<number> {
-    await this.expect(WATCHED_FILES.cuts, expectedModified)
-    return this.writeOwn(WATCHED_FILES.cuts, text)
+    await this.expect(this.files.cuts, expectedModified)
+    return this.writeOwn(this.files.cuts, text)
   }
 
   async readLayers(): Promise<LayersRead | null> {
@@ -84,16 +123,16 @@ export class FsAccessStore implements ProjectStore {
   }
 
   async readSettings(): Promise<ReelSettings | null> {
-    const file = await this.readFile(WATCHED_FILES.settings)
+    const file = await this.readFile(this.files.settings)
     return this.settingsFile.read(file?.text ?? null)
   }
 
   async writeSettings(settings: ReelSettings): Promise<void> {
-    const file = await this.readFile(WATCHED_FILES.settings)
+    const file = await this.readFile(this.files.settings)
     const { text, all } = this.settingsFile.merge(file?.text ?? null, settings)
     // with someone else's change in it, the write is left for the watch to report, so that the app reads it
-    if (all) await this.writeOwn(WATCHED_FILES.settings, text)
-    else await writeFile(this.handle, WATCHED_FILES.settings, text)
+    if (all) await this.writeOwn(this.files.settings, text)
+    else await this.write(this.files.settings, text)
     this.settingsFile.wrote(settings)
   }
 
@@ -155,13 +194,13 @@ export class FsAccessStore implements ProjectStore {
   }
 
   async getRenderUrl(): Promise<{ url: string; modified: number } | null> {
-    const found = await this.getFile(WATCHED_FILES.render)
+    const found = await this.getFile(this.files.render)
     return found ? { url: URL.createObjectURL(found), modified: found.lastModified } : null
   }
 
   watch(onChange: (kind: ChangeKind) => void, intervalMs = 1000, known: Partial<Record<ChangeKind, number | null>> = {}): () => void {
     const seen: Seen = new Map()
-    for (const kind of Object.keys(known) as ChangeKind[]) seen.set(WATCHED_FILES[kind], known[kind] ?? null)
+    for (const kind of Object.keys(known) as ChangeKind[]) seen.set(this.files[kind], known[kind] ?? null)
     let polling = false
     this.watchers.add(seen)
 
@@ -169,8 +208,8 @@ export class FsAccessStore implements ProjectStore {
       if (polling) return // a slow poll must not overlap the next one
       polling = true
       try {
-        for (const kind of Object.keys(WATCHED_FILES) as ChangeKind[]) {
-          const name = WATCHED_FILES[kind]
+        for (const kind of Object.keys(this.files) as ChangeKind[]) {
+          const name = this.files[kind]
           const current = (await this.getFile(name))?.lastModified ?? null
           const before = seen.get(name)
           seen.set(name, current)
@@ -217,7 +256,7 @@ export class FsAccessStore implements ProjectStore {
    */
   private async lookFor<T>(path: string, look: () => Promise<T | null>): Promise<T | null> {
     let found = await look()
-    if (!found && (this.there.has(path) || path === WATCHED_FILES.cuts)) {
+    if (!found && (this.there.has(path) || path === this.files.cuts)) {
       await new Promise((resolve) => setTimeout(resolve, SECOND_LOOK_MS))
       found = await look()
     }
@@ -263,9 +302,15 @@ export class FsAccessStore implements ProjectStore {
     }
   }
 
+  /** Creates or overwrites the file at a name or "/" path, making any folders on the way. */
+  private async write(path: string, text: string): Promise<number> {
+    const { folder, name } = await this.folderOf(path, true)
+    return writeFile(folder, name, text)
+  }
+
   /** Writes a file, then tells every watcher this change was ours. Returns the new lastModified. */
   private async writeOwn(name: string, text: string): Promise<number> {
-    const modified = await writeFile(this.handle, name, text)
+    const modified = await this.write(name, text)
     this.there.add(name)
     for (const seen of this.watchers) seen.set(name, modified)
     return modified

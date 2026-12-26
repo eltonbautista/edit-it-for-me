@@ -1,4 +1,5 @@
 import { isPicture } from '../core/layers'
+import { SHORTS_FOLDER } from '../core/shorts'
 import type { Layer, ReelSettings, RenderStatus, StyleProfile, Summary, Transcript } from '../core/types'
 
 /** What changed on disk. Maps to cuts.txt, layers.json, summary.json, reel.settings.json, reel.mp4 and status.json. */
@@ -12,6 +13,14 @@ export const WATCHED_FILES: Record<ChangeKind, string> = {
   settings: 'reel.settings.json',
   render: 'reel.mp4',
   status: 'status.json',
+}
+
+/** The three files that are a version's own: the main video's, or a short's. Everything else in the folder is shared. */
+export function versionFiles(short: string | null): Record<'cuts' | 'settings' | 'render', string> {
+  const { cuts, settings, render } = WATCHED_FILES
+  if (short === null) return { cuts, settings, render }
+  const stem = `${SHORTS_FOLDER}/${short}`
+  return { cuts: `${stem}.txt`, settings: `${stem}.settings.json`, render: `${stem}.mp4` }
 }
 
 export const VIDEO_EXTENSIONS = ['.mp4', '.mov', '.m4v', '.mkv', '.avi', '.webm', '.mts']
@@ -57,6 +66,14 @@ export interface FileRead {
 export interface ProjectStore {
   /** The folder's name, e.g. "kampot-trip". */
   readonly name: string
+  /** The short this store's cuts, settings and render are; null for the main video. */
+  readonly short: string | null
+  /** The shorts in the folder, by name. */
+  listShorts(): Promise<string[]>
+  /** The same folder with a short's cut list, settings and render in place of the main ones. */
+  forShort(name: string): ProjectStore
+  /** Writes a new short. Rejects a bad or taken name, never writes over a file, and leaves no half-made short. */
+  createShort(name: string, cuts: string, settings: ReelSettings): Promise<void>
   /** null when cuts.txt does not exist yet. */
   readCuts(): Promise<FileRead | null>
   /**

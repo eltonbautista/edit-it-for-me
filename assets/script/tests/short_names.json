@@ -1,0 +1,158 @@
+{
+ "names": [
+  {
+   "name": "teaser",
+   "ok": true
+  },
+  {
+   "name": "Teaser 2",
+   "ok": true
+  },
+  {
+   "name": "cut_1-b",
+   "ok": true
+  },
+  {
+   "name": "été",
+   "ok": true
+  },
+  {
+   "name": "Zoë",
+   "ok": true
+  },
+  {
+   "name": "日本語",
+   "ok": true
+  },
+  {
+   "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "ok": true
+  },
+  {
+   "name": "reels",
+   "ok": true
+  },
+  {
+   "name": "x y",
+   "ok": true
+  },
+  {
+   "name": "chapters",
+   "ok": true
+  },
+  {
+   "name": "",
+   "ok": false
+  },
+  {
+   "name": "../x",
+   "ok": false
+  },
+  {
+   "name": "a/b",
+   "ok": false
+  },
+  {
+   "name": "a\\b",
+   "ok": false
+  },
+  {
+   "name": "a.b",
+   "ok": false
+  },
+  {
+   "name": ".hidden",
+   "ok": false
+  },
+  {
+   "name": "x\n",
+   "ok": false
+  },
+  {
+   "name": "tab\there",
+   "ok": false
+  },
+  {
+   "name": " x",
+   "ok": false
+  },
+  {
+   "name": "x ",
+   "ok": false
+  },
+  {
+   "name": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "ok": false
+  },
+  {
+   "name": "reel",
+   "ok": false
+  },
+  {
+   "name": "Reel",
+   "ok": false
+  },
+  {
+   "name": "REEL",
+   "ok": false
+  },
+  {
+   "name": "a:b",
+   "ok": false
+  },
+  {
+   "name": "a*b",
+   "ok": false
+  },
+  {
+   "name": "emoji 🎬",
+   "ok": false
+  },
+  {
+   "name": "a'b",
+   "ok": false
+  },
+  {
+   "name": "nul\u0000",
+   "ok": false
+  }
+ ],
+ "taken": [
+  {
+   "name": "Teaser",
+   "others": [
+    "teaser"
+   ],
+   "ok": false
+  },
+  {
+   "name": "TEASER",
+   "others": [
+    "x",
+    "Teaser"
+   ],
+   "ok": false
+  },
+  {
+   "name": "Straße",
+   "others": [
+    "STRASSE"
+   ],
+   "ok": false
+  },
+  {
+   "name": "été",
+   "others": [
+    "été"
+   ],
+   "ok": false
+  },
+  {
+   "name": "teaser 2",
+   "others": [
+    "teaser"
+   ],
+   "ok": true
+  }
+ ]
+}

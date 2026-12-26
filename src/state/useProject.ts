@@ -1,5 +1,5 @@
 import { createContext, useContext } from 'react'
-import type { Dispatch } from 'react'
+import type { Dispatch, RefObject } from 'react'
 import type { ProjectStore } from '../store/ProjectStore'
 import type { Recent } from '../store/recents'
 import type { ProjectAction, ProjectState } from './projectReducer'
@@ -16,6 +16,13 @@ export interface ProjectApi {
    * Does nothing for the folder already open. Failures show as state.openError.
    */
   reopenRecent(recent: Recent): Promise<void>
+  /**
+   * Opens a short of this folder, or the main video (null), once everything unsaved is written. When something can't
+   * be, the version stays and state.openError says why.
+   */
+  openVersion(name: string | null): Promise<void>
+  /** Set by openVersion, for the menu to take the focus back when the new version has opened. */
+  focusVersionRef: RefObject<boolean>
 }
 
 export const ProjectContext = createContext<ProjectApi | null>(null)

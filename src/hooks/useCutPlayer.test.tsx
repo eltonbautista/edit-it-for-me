@@ -61,7 +61,7 @@ async function play(cuts: Cut[], overrides: Partial<ProjectState> = {}) {
   const store = new MemoryStore({ name: 'trip', files: { 'a.mp4': 'video', 'b.mp4': 'video' } })
   const state = loadedState(null, { durations: { 'a.mp4': 10, 'b.mp4': 8 }, clips: ['a.mp4', 'b.mp4'], ...overrides })
   const dispatch = vi.fn()
-  const api = { state, dispatch, store, openFolder: async () => {}, reopenRecent: async () => {} }
+  const api = { state, dispatch, store, openFolder: async () => {}, reopenRecent: async () => {}, openVersion: async () => {}, focusVersionRef: { current: false } }
   const wrapper = ({ children }: { children: ReactNode }) => <ProjectContext.Provider value={api}>{children}</ProjectContext.Provider>
   const hook = renderHook((next: Cut[]) => useCutPlayer(next), { wrapper, initialProps: cuts })
   const video = new FakeVideo()

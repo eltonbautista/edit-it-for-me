@@ -1,4 +1,5 @@
 import { useProject } from '../state/useProject'
+import { versionFiles } from '../store/ProjectStore'
 
 /** The file changed, or went, under what is on screen: the person says which to keep. */
 function Question({ text, onChoose }: { text: string; onChoose(choice: 'reload' | 'keep'): void }) {
@@ -16,13 +17,14 @@ function Question({ text, onChoose }: { text: string; onChoose(choice: 'reload' 
 export function ConflictBanner() {
   const { state, dispatch } = useProject()
   const { conflict, layersConflict } = state
+  const cutsFile = versionFiles(state.version).cuts
   return (
     <>
       {conflict && (
         <Question
           text={conflict.diskModified === null
-            ? `cuts.txt was deleted on disk${conflict.clean ? '' : ' while you have unsaved edits'}. Reload (an empty list) or keep yours and write it again?`
-            : 'cuts.txt changed on disk while you have unsaved edits. Which version do you want?'}
+            ? `${cutsFile} was deleted on disk${conflict.clean ? '' : ' while you have unsaved edits'}. Reload (an empty list) or keep yours and write it again?`
+            : `${cutsFile} changed on disk while you have unsaved edits. Which version do you want?`}
           onChoose={(choice) => dispatch({ type: 'resolveConflict', choice })}
         />
       )}
