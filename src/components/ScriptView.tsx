@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, MouseEvent, RefObject } from 'react'
 import { mainCamera } from '../core/cameras'
 import { joinWords } from '../core/captions'
@@ -163,13 +163,13 @@ export function ScriptView({ onSeek, currentKey, clipboardRef, keptLayer }: Scri
     const text = naming ? (opened[0].word.speaker ?? '') : opened[0].word.text
     setEditing({ naming, words: opened, text })
   }
-  // Like closeEditor, only uses a state setter, so a memoized paragraph may hold an older copy.
-  const setDraft = (text: string) => setEditing((open) => open && { ...open, text })
-  // Memoized paragraphs may hold an older copy of this; it only uses a state setter and a ref, which never change.
-  const closeEditor = (refocus: boolean) => {
+  // Both are the same function on every render (useCallback with no dependencies, like a method in Vue's setup): a
+  // paragraph that is not redrawn keeps the ones it was given, and with a new pair, that whole render's script.
+  const setDraft = useCallback((text: string) => setEditing((open) => open && { ...open, text }), [])
+  const closeEditor = useCallback((refocus: boolean) => {
     setEditing(null)
     if (refocus) root.current?.focus({ preventScroll: true })
-  }
+  }, [])
 
   // the layers this version draws; others stay in layers.json untouched
   const own = useMemo(() => layers.filter((layer): layer is BoxLayer => isTitle(layer) || isMedia(layer) || isAngle(layer)), [layers])
