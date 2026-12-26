@@ -61,8 +61,8 @@ def clip(tmp_path_factory) -> Path:
 
 @pytest.fixture(autouse=True)
 def no_whisper(monkeypatch):
-    monkeypatch.setattr(transcribe, "whisper", lambda language: lambda wav: list(WORDS))
-    monkeypatch.setattr(captions, "words_of", lambda heard: heard)
+    monkeypatch.setattr(transcribe, "whisper", lambda language: lambda wav: [
+        {"start": w.start, "end": w.end, "text": w.text} for w in WORDS])   # segments, as Whisper's child gives them
     monkeypatch.setattr(transcribe.voices, "label", lambda wav, words, speakers: words)
 
 
