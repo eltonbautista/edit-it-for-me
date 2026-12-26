@@ -444,6 +444,16 @@ describe('ProjectProvider', () => {
         values.mockRestore()
       })
 
+      it('says the folder has gone, and keeps the edit on screen with no talk of a deleted file', async () => {
+        render(<ProjectProvider><Probe /></ProjectProvider>)
+        const dir = new FakeDirectoryHandle('trip', { 'cuts.txt': 'a.mp4 1 2\n' })
+        await act(async () => { await api.reopenRecent(recent(dir)) })
+        await vi.waitFor(() => expect(api.state.phase).toBe('ready'))
+        dir.gone = true
+        await vi.waitFor(() => expect(api.state.openError).toMatch(/moved, renamed or deleted/), { timeout: 3000 })
+        expect([api.state.conflict, api.state.doc.cuts.length]).toEqual([null, 1])
+      })
+
       it('does nothing when the folder clicked is the one already open', async () => {
         render(<ProjectProvider><Probe /><PhaseLog /></ProjectProvider>)
         const dir = new FakeDirectoryHandle('trip', { 'cuts.txt': 'a.mp4 1 2\n' })

@@ -70,6 +70,12 @@ export class FakeDirectoryHandle {
   private readonly folders = new Map<string, FakeDirectoryHandle>()
   private readonly replacing = new Map<string, string[]>()
   private readonly missing = new Map<string, number>()
+  /** Test helper: the folder itself has been moved or deleted, and everything asked of it fails. */
+  gone = false
+
+  private look(): void {
+    if (this.gone) throw new DOMException('The folder was not found', 'NotFoundError')
+  }
 
   constructor(name: string, files: Record<string, string> = {}) {
     this.name = name
@@ -114,6 +120,7 @@ export class FakeDirectoryHandle {
   }
 
   async getDirectoryHandle(name: string, options?: { create?: boolean }): Promise<FakeDirectoryHandle> {
+    this.look()
     checkName(name)
     if (this.files.has(name)) throw new DOMException(`${name} is a file`, 'TypeMismatchError')
     if (!this.folders.has(name) && !options?.create) throw new DOMException(`${name} was not found`, 'NotFoundError')
@@ -121,6 +128,7 @@ export class FakeDirectoryHandle {
   }
 
   async getFileHandle(name: string, options?: { create?: boolean }): Promise<FakeFileHandle> {
+    this.look()
     checkName(name)
     if (this.folders.has(name)) throw new DOMException(`${name} is a folder`, 'TypeMismatchError')
     const misses = this.missing.get(name)
@@ -144,6 +152,7 @@ export class FakeDirectoryHandle {
   readonly unwritable = new Set<string>()
 
   async *values(): AsyncGenerator<FakeFileHandle | FakeDirectoryHandle> {
+    this.look()
     for (const name of [...this.files.keys()]) yield new FakeFileHandle(this, name)
     yield* this.folders.values()
   }

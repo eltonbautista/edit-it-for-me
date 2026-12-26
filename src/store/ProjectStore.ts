@@ -40,6 +40,14 @@ export class WriteConflictError extends Error {
   }
 }
 
+/** The project folder itself is not where it was, so a file in it that can't be found says nothing about the file. */
+export class FolderGoneError extends Error {
+  constructor(folder: string) {
+    super(`The folder "${folder}" can't be found: it was moved, renamed or deleted. Open it from where it is now.`)
+    this.name = 'FolderGoneError'
+  }
+}
+
 /** The reference breakdown (style.json) and, when there is one, its contact sheet as an object URL the caller revokes. */
 export interface StyleReading {
   profile: StyleProfile

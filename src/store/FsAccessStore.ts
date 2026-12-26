@@ -1,6 +1,6 @@
 import type { Layer, ReelSettings, RenderStatus, Summary, Transcript } from '../core/types'
 import { parseLayers, parseStatus, parseStyle, parseSummary } from './parse'
-import { WATCHED_FILES, WriteConflictError, isClipName, isMediaName, versionFiles } from './ProjectStore'
+import { WATCHED_FILES, FolderGoneError, WriteConflictError, isClipName, isMediaName, versionFiles } from './ProjectStore'
 import type { ChangeKind, FileRead, LayersRead, ProjectStore, Recording, StyleReading } from './ProjectStore'
 import { freeName } from './freeName'
 import { writeShort } from './newShort'
@@ -235,6 +235,7 @@ export class FsAccessStore implements ProjectStore {
     const seen: Seen = new Map()
     for (const kind of Object.keys(known) as ChangeKind[]) seen.set(this.files[kind], known[kind] ?? null)
     let polling = false
+    let gone = false
     this.watchers.add(seen)
 
     const poll = async () => {
@@ -249,6 +250,11 @@ export class FsAccessStore implements ProjectStore {
           // The first look at a file with nothing known about it only sets the baseline.
           if (before !== undefined && before !== current) onChange(kind)
         }
+        gone = false
+      } catch (error) {
+        if (!(error instanceof FolderGoneError)) throw error
+        if (!gone) onChange('cuts') // reading it says what has happened, once
+        gone = true
       } finally {
         polling = false
       }
@@ -303,7 +309,18 @@ export class FsAccessStore implements ProjectStore {
       const { folder, name } = await this.folderOf(path)
       return await (await folder.getFileHandle(name)).getFile()
     } catch (error) {
-      if (error instanceof DOMException && error.name === 'NotFoundError') return null
+      if (!(error instanceof DOMException && error.name === 'NotFoundError')) throw error
+      await this.stillThere()
+      return null
+    }
+  }
+
+  /** Throws when the project folder itself has gone: listing it is the one way the browser says so. */
+  private async stillThere(): Promise<void> {
+    try {
+      await this.handle.values().next()
+    } catch (error) {
+      if (error instanceof DOMException && error.name === 'NotFoundError') throw new FolderGoneError(this.name)
       throw error
     }
   }

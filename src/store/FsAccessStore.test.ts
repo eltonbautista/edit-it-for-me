@@ -194,3 +194,27 @@ describe('a file missing for a moment (it is being replaced)', () => {
     await expect(store.writeCuts('mine\n', read!.modified)).rejects.toThrow(/changed on disk/)
   })
 })
+
+describe('FsAccessStore: the folder itself gone', () => {
+  it('says so, rather than that a file was deleted', async () => {
+    const folder = new FakeDirectoryHandle('trip', { 'cuts.txt': 'a.mp4 1 2\n' })
+    const store = new FsAccessStore(asHandle(folder))
+    const seen = (await store.readCuts())!.modified
+    folder.gone = true
+    await expect(store.readCuts()).rejects.toThrow('The folder "trip" can\'t be found')
+    await expect(store.writeCuts('b.mp4 1 2\n', seen)).rejects.toThrow('The folder "trip" can\'t be found')
+  })
+
+  it('has the watch report it once', async () => {
+    vi.useFakeTimers()
+    const folder = new FakeDirectoryHandle('trip', { 'cuts.txt': 'a.mp4 1 2\n' })
+    const onChange = vi.fn()
+    const stop = new FsAccessStore(asHandle(folder)).watch(onChange, 100)
+    await vi.advanceTimersByTimeAsync(150)
+    folder.gone = true
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(onChange.mock.calls).toEqual([['cuts']])
+    stop()
+    vi.useRealTimers()
+  })
+})

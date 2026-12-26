@@ -9,7 +9,7 @@ import type { Transcript } from '../core/types'
 import { holdsUnsaved, switchBlockers } from '../hooks/beforeSwitch'
 import { mayDropBoxes } from '../hooks/useKeptLayer'
 import { FsAccessStore, grantPermission, openProjectFolder, reopen } from '../store/FsAccessStore'
-import { versionFiles } from '../store/ProjectStore'
+import { FolderGoneError, versionFiles } from '../store/ProjectStore'
 import type { ChangeKind, ProjectStore } from '../store/ProjectStore'
 import { saveRecent } from '../store/recents'
 import type { Recent } from '../store/recents'
@@ -169,7 +169,9 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
         // Tell the watcher which cuts.txt we read, so a rewrite that landed right after that read is reported.
         // status "null" makes the first poll read status.json again, in case the render finished since we read it.
         const known = { cuts: cuts?.modified ?? null, status: null, ...(!layers.error && { layers: layers.value?.modified ?? null }) }
-        stopWatching = store.watch((kind) => void onChange(kind).catch(console.error), undefined, known)
+        const failed = (error: unknown) =>
+          error instanceof FolderGoneError ? dispatchLive({ type: 'openFailed', message: error.message }) : console.error(error)
+        stopWatching = store.watch((kind) => void onChange(kind).catch(failed), undefined, known)
         clipsTimer = setInterval(refreshClips, CLIPS_CHECK_MS)
         window.addEventListener('focus', refreshClips)
         if (store instanceof FsAccessStore) void saveRecent(store.handle).catch(console.error)
