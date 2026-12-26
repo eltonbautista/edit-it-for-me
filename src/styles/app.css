@@ -179,9 +179,11 @@ input[aria-invalid='true'] { border-color: var(--warn-ink); outline: 2px solid v
 .project { display: grid; grid-template-columns: 1fr 312px; grid-template-rows: 72px 1fr; min-height: 100vh; }
 .project .main__head { grid-column: 1 / -1; }
 .project__board { min-width: 0; display: flex; flex-direction: column; }
-/* the side stays in sight while the script scrolls, and scrolls by itself when it is taller than the window */
-.aside { position: sticky; top: 0; align-self: start; max-height: 100vh; border-left: 1px solid var(--ln); padding: 16px; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; }
+.aside { border-left: 1px solid var(--ln); padding: 16px; display: flex; flex-direction: column; gap: 14px; overflow-y: auto; }
 .aside > * { flex-shrink: 0; }
+/* the side stays in sight while the script scrolls, and scrolls by itself when it is taller than the window. Not in a
+   narrow one, where the storyboard's rows reach under it: it would cover their buttons */
+@media (min-width: 1200px) { .aside { position: sticky; top: 0; align-self: start; max-height: 100vh; } }
 .aside__head { font-size: 14px; font-weight: 700; margin-bottom: 8px; }
 
 .prev { display: flex; flex-direction: column; gap: 8px; }
