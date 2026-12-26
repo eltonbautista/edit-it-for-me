@@ -15,7 +15,6 @@ The pipeline uses the breakdown in two ways: suggest.py aims for the reference's
 and pace_lengths() reshapes the lengths of the cuts you already have so they follow its rhythm.
 """
 import argparse
-import fcntl
 import json
 import math
 import os
@@ -32,6 +31,11 @@ import numpy as np
 
 import media
 from render import replacing
+
+try:
+    import fcntl   # macOS and Linux; without it there are no links (nothing to hold their limits with)
+except ImportError:
+    fcntl = None   # type: ignore[assignment]
 
 STYLE_JSON = "style.json"
 STYLE_TXT = "style.txt"
@@ -79,6 +83,8 @@ def download(link: str, into: Path) -> Tuple[Path, Optional[str]]:
     fetch.py does it in a process group of its own, which it kills when the download is too big or too slow.
     """
     instead = "save the video into the project folder and name the file instead"
+    if fcntl is None:
+        raise RuntimeError(f"Links need macOS or Linux: {instead}")
     with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
         child = subprocess.Popen([sys.executable, str(FETCH), link, str(into), str(MAX_REFERENCE_BYTES), str(FETCH_SECONDS),
                                   str(MAX_REFERENCE_SECONDS), str(os.getpid())], stdout=out, stderr=err,
@@ -121,7 +127,7 @@ def sweep(folder: Path) -> None:
     Removes the download folders that a killed run left in the project. One that a run still going is using is locked;
     a link, or a folder holding anything that was not downloaded into it, is not ours.
     """
-    for path in folder.glob(SCRATCH + "*"):
+    for path in folder.glob(SCRATCH + "*") if fcntl else ():
         if not re.fullmatch(re.escape(SCRATCH) + r"[a-z0-9_]{8}", path.name):
             continue
         try:
@@ -388,9 +394,10 @@ def ensure(folder: Path, source: str, say: Callable[[str], None] = print,
         return _failed[key]
     sheet = folder / SHEET
     scratch = Path(tempfile.mkdtemp(prefix=SCRATCH, dir=folder))
-    lock = os.open(scratch, os.O_RDONLY)
+    lock = os.open(scratch, os.O_RDONLY) if fcntl else None
     try:
-        fcntl.flock(lock, fcntl.LOCK_EX)   # sweep() leaves it alone until this run ends, however it ends
+        if lock is not None:
+            fcntl.flock(lock, fcntl.LOCK_EX)   # sweep() leaves it alone until this run ends, however it ends
         title = None
         if link:
             say("Fetching the reference (low resolution, kept only while it is measured)...")
@@ -420,7 +427,8 @@ def ensure(folder: Path, source: str, say: Callable[[str], None] = print,
         return profile
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
-        os.close(lock)
+        if lock is not None:
+            os.close(lock)
 
 
 # ---------------------------------------------------------------- using it

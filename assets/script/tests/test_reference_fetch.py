@@ -350,3 +350,14 @@ def test_the_folder_of_a_download_in_progress_is_locked(tmp_path, clip):
 
     style.ensure(tmp_path, LINK, lambda _: None, fetch=fetch)
     assert seen == [True] and not list(tmp_path.glob(".reference-*"))
+
+
+def test_where_there_are_no_locks_or_process_groups_only_links_are_refused(tmp_path, clip, monkeypatch):
+    """Windows: a render must still run, and use a reference file."""
+    monkeypatch.setattr(style, "fcntl", None)
+    shutil.copy(clip, tmp_path / "ref.mp4")
+    (tmp_path / ".reference-abcd1234").mkdir()
+    style.sweep(tmp_path)
+    assert (tmp_path / ".reference-abcd1234").is_dir()   # no telling whether it is in use, so it stays
+    assert "error" not in style.ensure(tmp_path, "ref.mp4", lambda _: None)
+    assert "Links need macOS or Linux" in style.ensure(tmp_path, LINK, lambda _: None)["error"]
