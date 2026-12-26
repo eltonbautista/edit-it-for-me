@@ -277,6 +277,7 @@ try {
   // however far the script scrolls, the preview stays in sight; this project is short, so it is made longer
   const sideStays = await page.evaluate(async () => {
     const board = document.querySelector('.project__board')
+    document.querySelector('.aside').scrollTop = 0 // the groups clicked above scrolled the side itself
     board.style.minHeight = '4000px'
     scrollTo(0, 2000)
     await new Promise(requestAnimationFrame)
