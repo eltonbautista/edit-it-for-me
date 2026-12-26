@@ -98,9 +98,15 @@ def length(path: Path) -> float:
 
 
 def _probe_with_length(probe: Callable[[Path], reel_maker.ClipInfo]) -> Callable[[Path], reel_maker.ClipInfo]:
-    def told(path: Path) -> reel_maker.ClipInfo:
+    @lru_cache(maxsize=None)   # one that fails is not kept, so it is tried again
+    def once(path: Path, size: int, mtime: int) -> reel_maker.ClipInfo:
         info = probe(path)
         return info if info.duration > 0 else replace(info, duration=length(path))
+
+    def told(path: Path) -> reel_maker.ClipInfo:
+        """Asked once a file until it changes: a render asks for every cut of it. The answer is shared, not to be changed."""
+        stat = path.stat()
+        return once(path, stat.st_size, stat.st_mtime_ns)
 
     return told
 
