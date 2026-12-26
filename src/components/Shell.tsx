@@ -23,6 +23,7 @@ import { PlanBox } from './PlanBox'
 import { ReferenceBox } from './ReferenceBox'
 import { ProjectList } from './ProjectList'
 import { Rail } from './Rail'
+import { RecordPanel } from './RecordPanel'
 import { SaveErrorBanner } from './SaveErrorBanner'
 import { ScriptView } from './ScriptView'
 import { VersionMenu } from './ShortsMenu'
@@ -106,6 +107,7 @@ function Project() {
         <Timeline playing={player.playing} onTick={player.onTick} onSeek={seekTo} />
       </div>
       <aside className="aside">
+        <RecordPanel />
         <PhonePreview clip={previewClip} view={previewView} onView={setPreviewView} player={player} />
         <CleanupPanel onPlay={playSuggestion} />
         <MediaPanel selected={previewClip} onSelect={chooseClip} />

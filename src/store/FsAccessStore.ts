@@ -1,7 +1,8 @@
 import type { Layer, ReelSettings, RenderStatus, Summary, Transcript } from '../core/types'
 import { parseLayers, parseStatus, parseStyle, parseSummary } from './parse'
 import { WATCHED_FILES, WriteConflictError, isClipName, isMediaName, versionFiles } from './ProjectStore'
-import type { ChangeKind, FileRead, LayersRead, ProjectStore, StyleReading } from './ProjectStore'
+import type { ChangeKind, FileRead, LayersRead, ProjectStore, Recording, StyleReading } from './ProjectStore'
+import { freeName } from './freeName'
 import { writeShort } from './newShort'
 import { SettingsFile } from './SettingsFile'
 import { TranscriptFiles } from './TranscriptFiles'
@@ -168,6 +169,38 @@ export class FsAccessStore implements ProjectStore {
     return { profile: parseStyle(file.text), modified: file.modified, sheetUrl: sheet ? URL.createObjectURL(sheet) : null }
   }
 
+  async createRecording(wanted: string): Promise<Recording> {
+    const name = await freeName(wanted, async (each) => {
+      try {
+        await this.handle.getFileHandle(each)
+        return true
+      } catch (error) {
+        if (error instanceof DOMException && error.name === 'NotFoundError') return false
+        if (error instanceof DOMException && error.name === 'TypeMismatchError') return true // a folder has the name
+        throw error
+      }
+    })
+    const file = await this.handle.getFileHandle(name, { create: true })
+    const remove = () => this.handle.removeEntry(name)
+    let writable: FileSystemWritableFileStream
+    try {
+      writable = await file.createWritable()
+    } catch (error) {
+      await remove().catch(() => {})
+      throw error
+    }
+    // The browser keeps what is written in a file of its own and puts it here on close().
+    return {
+      name,
+      write: (chunk) => writable.write(chunk),
+      close: () => writable.close(),
+      abort: async () => {
+        await writable.abort().catch(() => {}) // it may have failed already
+        await remove()
+      },
+    }
+  }
+
   async listClips(named: string[] = []): Promise<string[]> {
     return this.list(isClipName, named)
   }
@@ -180,10 +213,10 @@ export class FsAccessStore implements ProjectStore {
   private async list(wanted: (name: string) => boolean, named: string[]): Promise<string[]> {
     const names: string[] = []
     for await (const entry of this.handle.values()) {
-      if (entry.kind === 'file' && wanted(entry.name)) names.push(entry.name)
+      if (entry.kind === 'file' && wanted(entry.name) && (await isFilled(entry))) names.push(entry.name)
     }
     for (const name of new Set(named.map(clipName))) {
-      if (name?.includes('/') && wanted(name.slice(name.lastIndexOf('/') + 1)) && (await this.openNested(name))) names.push(name)
+      if (name?.includes('/') && wanted(name.slice(name.lastIndexOf('/') + 1)) && (await this.openNested(name))?.size) names.push(name)
     }
     return names.sort()
   }
@@ -293,7 +326,7 @@ export class FsAccessStore implements ProjectStore {
     try {
       const { folder, name } = await this.folderOf(path)
       const file = await (await folder.getFileHandle(name)).getFile()
-      return { modified: file.lastModified, text: async () => (await this.readFile(path))?.text ?? '' }
+      return { modified: file.lastModified, size: file.size, text: async () => (await this.readFile(path))?.text ?? '' }
     } catch (error) {
       // TypeMismatch: a file where a folder should be, or the reverse. TypeError: a name the browser does not allow.
       if (error instanceof TypeError) return null
@@ -314,6 +347,16 @@ export class FsAccessStore implements ProjectStore {
     this.there.add(name)
     for (const seen of this.watchers) seen.set(name, modified)
     return modified
+  }
+}
+
+/** Not empty. One that goes while the folder is being listed counts as filled: the next listing has it right. */
+async function isFilled(entry: FileSystemFileHandle): Promise<boolean> {
+  try {
+    return (await entry.getFile()).size > 0
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'NotFoundError') return true
+    throw error
   }
 }
 

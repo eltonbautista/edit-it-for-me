@@ -5,6 +5,7 @@ import { renameSpeaker } from '../core/script'
 import type { Layer, TitleLayer, Transcript } from '../core/types'
 import { PlanBox } from '../components/PlanBox'
 import { useKeptLayer } from '../hooks/useKeptLayer'
+import { switchBlockers } from '../hooks/beforeSwitch'
 import { MemoryStore } from '../store/MemoryStore'
 import { ProjectProvider } from './ProjectProvider'
 import { useProject } from './useProject'
@@ -1029,5 +1030,26 @@ describe('ProjectProvider: versions', () => {
     await open('teaser')
     expect(api.state.version).toBeNull()
     expect(api.state.openError).toContain('shorts/teaser.txt is not there')
+  })
+})
+
+describe('ProjectProvider: while recording', () => {
+  afterEach(() => switchBlockers.clear())
+
+  it('opens neither another version nor another folder, and says why', async () => {
+    await mount({ 'cuts.txt': 'a.mp4 0 1\n', 'shorts/teaser.txt': 'a.mp4 0 1\n' })
+    vi.useRealTimers()
+    const picker = vi.fn()
+    vi.stubGlobal('showDirectoryPicker', picker)
+    switchBlockers.add({})
+    await act(() => api.openVersion('teaser'))
+    expect(api.state.version).toBeNull()
+    expect(api.state.openError).toMatch(/stop the recording first/i)
+    await act(() => api.openFolder())
+    expect(picker).not.toHaveBeenCalled()
+    switchBlockers.clear()
+    await act(() => api.openVersion('teaser'))
+    await vi.waitFor(() => expect(api.state.version).toBe('teaser'))
+    vi.unstubAllGlobals()
   })
 })

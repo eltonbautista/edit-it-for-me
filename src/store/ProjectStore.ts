@@ -53,6 +53,17 @@ export interface LayersRead {
   modified: number
 }
 
+/** A new clip being written. */
+export interface Recording {
+  /** The file's name: the one asked for, or when that was taken the next free one. */
+  readonly name: string
+  write(chunk: Blob): Promise<void>
+  /** Puts what was written in the file. Until then the file is empty, and it stays so if the page is closed. */
+  close(): Promise<void>
+  /** Takes the file away again. */
+  abort(): Promise<void>
+}
+
 export interface FileRead {
   text: string
   /** lastModified in ms. Changes whenever the file is written, by anyone. */
@@ -114,7 +125,13 @@ export interface ProjectStore {
   /** style.json from style.py, with its contact sheet. null when there is none yet. Rejects with an Error when it is not valid. */
   readStyle(): Promise<StyleReading | null>
   /**
-   * Video file names in the folder, sorted, skipping hidden files and reel.mp4 (the render, not a source clip).
+   * A new video file in the folder, to write piece by piece. It never writes over a file. It is not listed as a clip
+   * until it is closed.
+   */
+  createRecording(name: string): Promise<Recording>
+  /**
+   * Video file names in the folder, sorted, skipping hidden files, empty files (a recording going on) and reel.mp4
+   * (the render, not a source clip).
    * Subfolders are not searched: of the files in `named` (the cuts' clips), those in one are added when they are there.
    */
   listClips(named?: string[]): Promise<string[]>

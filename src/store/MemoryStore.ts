@@ -4,10 +4,11 @@ import type { Layer, ReelSettings, RenderStatus, Summary, Transcript } from '../
 import { parseLayers, parseStatus, parseStyle, parseSummary } from './parse'
 import { WATCHED_FILES, isClipName, isMediaName, versionFiles } from './ProjectStore'
 import { WriteConflictError } from './ProjectStore'
-import type { ChangeKind, FileRead, LayersRead, ProjectStore, StyleReading } from './ProjectStore'
+import type { ChangeKind, FileRead, LayersRead, ProjectStore, Recording, StyleReading } from './ProjectStore'
 import { writeShort } from './newShort'
 import { SettingsFile } from './SettingsFile'
 import { TranscriptFiles } from './TranscriptFiles'
+import { freeName } from './freeName'
 
 interface Watcher {
   files: Record<ChangeKind, string>
@@ -175,6 +176,24 @@ export class MemoryStore implements ProjectStore {
     return { profile: parseStyle(file.text), modified: file.modified, sheetUrl: sheet ? URL.createObjectURL(new Blob([sheet.text])) : null }
   }
 
+  async createRecording(wanted: string): Promise<Recording> {
+    const name = await freeName(wanted, (each) => this.disk.files.has(each))
+    this.put(name, '')
+    let written = ''
+    return {
+      name,
+      write: async (chunk) => {
+        written += await chunk.text()
+      },
+      close: async () => {
+        this.put(name, written)
+      },
+      abort: async () => {
+        this.disk.files.delete(name)
+      },
+    }
+  }
+
   async listClips(named: string[] = []): Promise<string[]> {
     return this.list(isClipName, named)
   }
@@ -184,9 +203,10 @@ export class MemoryStore implements ProjectStore {
   }
 
   private list(wanted: (name: string) => boolean, named: string[]): string[] {
-    const top = [...this.disk.files.keys()].filter((file) => !file.includes('/') && wanted(file))
+    const filled = (file: string) => (this.disk.files.get(file)?.text ?? '') !== ''
+    const top = [...this.disk.files.keys()].filter((file) => !file.includes('/') && wanted(file) && filled(file))
     const nested = [...new Set(named.map(clipName))].filter(
-      (name): name is string => name !== null && name.includes('/') && wanted(name.slice(name.lastIndexOf('/') + 1)) && this.disk.files.has(name),
+      (name): name is string => name !== null && name.includes('/') && wanted(name.slice(name.lastIndexOf('/') + 1)) && filled(name),
     )
     return [...top, ...nested].sort()
   }

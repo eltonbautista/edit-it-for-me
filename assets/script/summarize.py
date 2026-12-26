@@ -139,7 +139,8 @@ def save_cache(folder: Path, cache: dict) -> None:
 
 def run_summary(folder: Path, scene_threshold: float, transcribe: Optional[Transcriber]) -> List[dict]:
     paths = sorted(f for f in folder.iterdir()
-                   if f.is_file() and f.suffix.lower() in VIDEO_EXTS and not f.name.startswith("."))
+                   if f.is_file() and f.suffix.lower() in VIDEO_EXTS and not f.name.startswith(".")
+                   and f.stat().st_size)   # empty: a recording going on
     paths = media.playable(paths, print)
     if not paths:
         sys.exit(f"No video clips found in {folder}")

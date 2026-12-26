@@ -207,10 +207,14 @@ def _load_cache(folder: Path) -> Dict[str, dict]:
 
 
 def footage(folder: Path, exclude: Sequence[str] = ()) -> List[Path]:
-    """The clips in the folder, by name: not hidden files, not renders, not the names in `exclude`."""
+    """
+    The clips in the folder, by name: not hidden files, not renders, not the names in `exclude`, and not an empty file,
+    which is a recording going on.
+    """
     return sorted(f for f in folder.iterdir()
                   if f.is_file() and f.suffix.lower() in VIDEO_EXTS and not f.name.startswith(".")
-                  and f.name != "reel.mp4" and not f.name.startswith("reel_") and f.name not in exclude)
+                  and f.name != "reel.mp4" and not f.name.startswith("reel_") and f.name not in exclude
+                  and f.stat().st_size)
 
 
 def analyze_folder(folder: Path, say=print, exclude: Sequence[str] = ()) -> List[Analysis]:

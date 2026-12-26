@@ -1,8 +1,9 @@
 // The app in a real browser: npm run e2e. Needs Google Chrome and ffmpeg; downloads nothing.
 // It builds the app, makes a 6 s clip (and a copy, as a second camera), and uses the browser's private file system as the project folder.
+// It records with Chrome's fake camera and a tone made in the page for a microphone: never a real device.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { readFile } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -43,8 +44,8 @@ try {
   })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 
-  browser = await chromium.launch({ channel: 'chrome', headless: true })
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--use-fake-device-for-media-stream'] })
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, permissions: ['camera'] })
   page.setDefaultTimeout(5000)
   const errors = []
   page.on('pageerror', (error) => errors.push(error.message))
@@ -52,6 +53,30 @@ try {
 
   const transcript = { version: 1, clip: 'talk.mp4', size: 1, language: 'en', words: WORDS, peaks: [] }
   await page.addInitScript(({ cuts, transcript }) => {
+    // The camera is Chrome's fake one, and anything else is refused. The microphone is a tone made here: asking
+    // Chrome for one, even a fake one, can wait on the computer's own microphone permission
+    const devices = navigator.mediaDevices
+    const ask = devices.getUserMedia.bind(devices)
+    devices.getUserMedia = async (wanted) => {
+      const sound = new AudioContext()
+      const tone = sound.createOscillator()
+      const out = sound.createMediaStreamDestination()
+      tone.connect(out)
+      tone.start()
+      const tracks = out.stream.getAudioTracks()
+      if (wanted.video) {
+        const [camera] = (await ask({ video: wanted.video })).getVideoTracks()
+        if (!camera.label.startsWith('fake_device')) {
+          camera.stop()
+          throw new Error(`not the fake camera: ${camera.label}`)
+        }
+        tracks.push(camera)
+      }
+      return new MediaStream(tracks)
+    }
+    devices.getDisplayMedia = async () => {
+      throw new Error('this check records no screen')
+    }
     window.showDirectoryPicker = async () => {
       const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle('interview', { create: true })
       const write = async (at, name, content) => {
@@ -269,8 +294,49 @@ try {
   await page.waitForFunction(() => document.querySelectorAll('[data-w]').length === 2)
   assert.equal(await readText('shorts/teaser.txt'), edited, 'the edit is still there')
   await page.screenshot({ path: SHORT_SCREENSHOT })
+
+  // record two seconds with the camera: the file in the folder is one ffprobe reads, and it is added to the edit
+  await version.selectOption('')
+  await word('Kampot').waitFor()
+  const panel = page.getByRole('region', { name: 'Record' })
+  const recordTwoSeconds = async () => {
+    const before = await readCuts()
+    await panel.getByRole('button', { name: 'Start recording' }).click()
+    await panel.getByRole('status').filter({ hasText: 'Recording' }).waitFor()
+    await page.waitForTimeout(2000)
+    await panel.getByRole('button', { name: 'Stop recording' }).click()
+    const added = (await savedCuts((cuts) => cuts !== before)).slice(before.length)
+    assert.match(added, /^camera \d{4}-\d\d-\d\d \d\d\.\d\d( \(\d\))?\.(mp4|webm) 0:00\.00 end\n$/, 'added to the end of the edit')
+    return added.replace(/ 0:00\.00 end\n$/, '')
+  }
+  const probed = async (name) => {
+    const base64 = await page.evaluate(async (name) => {
+      const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle('interview')
+      const file = await (await folder.getFileHandle(name)).getFile()
+      return new Promise((resolve) => {
+        const reader = new FileReader()
+        reader.onload = () => resolve(reader.result.slice(reader.result.lastIndexOf('base64,') + 7))
+        reader.readAsDataURL(file)
+      })
+    }, name)
+    const path = join(work, `recorded${extname(name)}`)
+    writeFileSync(path, Buffer.from(base64, 'base64'))
+    return JSON.parse(execFileSync('ffprobe', ['-v', 'error', '-show_entries', 'format=duration:stream=codec_type', '-of', 'json', path]))
+  }
+  await panel.getByRole('button', { name: 'Record…' }).click()
+  await panel.locator('video').waitFor()
+  const mp4 = await recordTwoSeconds()
+  const read = await probed(mp4)
+  assert.deepEqual(read.streams.map((stream) => stream.codec_type).sort(), ['audio', 'video'])
+  assert.ok(Math.abs(Number(read.format.duration) - 2) < 1, `recorded ${read.format.duration} s`)
+  // where MP4 can't be recorded it is WebM, which doesn't say how long it is: the app finds out all the same
+  await page.evaluate(() => (MediaRecorder.isTypeSupported = (type) => !type.startsWith('video/mp4')))
+  const webm = await recordTwoSeconds()
+  assert.ok(webm.endsWith('.webm'), webm)
+  assert.equal((await probed(webm)).format.duration, undefined)
+  await page.getByRole('button', { name: webm, exact: true }).filter({ hasText: /0:0[1-3]/ }).waitFor()
   assert.deepEqual(errors, [], 'no console errors')
-  console.log(`ok: script, delete, undo, playback, timeline trim, correction, cameras and shorts work (${((Date.now() - started) / 1000).toFixed(1)} s). Screenshots: ${SCREENSHOT} ${SHORT_SCREENSHOT}`)
+  console.log(`ok: script, delete, undo, playback, timeline trim, correction, cameras, shorts and recording work (${((Date.now() - started) / 1000).toFixed(1)} s). Screenshots: ${SCREENSHOT} ${SHORT_SCREENSHOT}`)
 } finally {
   await browser?.close()
   server?.close()

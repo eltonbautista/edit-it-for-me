@@ -50,6 +50,9 @@ export class FakeFileHandle {
         if (this.dir.unwritable.has(this.name)) throw new DOMException('The disk is full', 'QuotaExceededError')
         this.dir.setEntry(this.name, buffer)
       },
+      abort: async () => {
+        buffer = ''
+      },
     }
   }
 }

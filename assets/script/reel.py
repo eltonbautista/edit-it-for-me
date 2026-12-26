@@ -293,7 +293,8 @@ def _settings(folder: Path, file: str) -> Dict[str, Any]:
 def _footage(folder: Path) -> List[str]:
     return sorted(f.name for f in folder.iterdir()
                   if f.is_file() and f.suffix.lower() in {".mp4", ".mov", ".m4v", ".mkv", ".avi", ".webm", ".mts"}
-                  and f.name != OUTPUT and not f.name.startswith("."))
+                  and f.name != OUTPUT and not f.name.startswith(".")
+                  and f.stat().st_size)   # empty: a recording going on
 
 
 def _stamps(folder: Path, names: Sequence[str]) -> Dict[str, Optional[int]]:

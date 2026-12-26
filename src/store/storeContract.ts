@@ -513,6 +513,12 @@ export function runStoreContract(make: MakeHarness): void {
         expect(await store.listClips()).toEqual(['a.mp4', 'b.MOV', 'c.webm'])
       })
 
+      it('does not list an empty file: a recording that is still going on', async () => {
+        const { store } = await make({ 'a.mp4': 'x', 'camera.mp4': '', 'sub/b.mp4': '', 'shot.png': '' })
+        expect(await store.listClips(['sub/b.mp4'])).toEqual(['a.mp4'])
+        expect(await store.listMedia(['sub/b.mp4'])).toEqual(['a.mp4'])
+      })
+
       it('lists a clip in a subfolder only when it is named and there', async () => {
         const { store } = await make({ 'a.mp4': 'x', 'sub/b.mp4': 'x', 'sub/c.mp4': 'x' })
         expect(await store.listClips()).toEqual(['a.mp4'])
@@ -615,6 +621,37 @@ export function runStoreContract(make: MakeHarness): void {
         await externalWrite('cuts.txt', 'e.mp4 1 2\n')
         await tick()
         expect(seen).toEqual([])
+      })
+    })
+
+    describe('recordings', () => {
+      it('keeps what is written, in order, under the name asked for, once closed', async () => {
+        const { store } = await make({})
+        const recording = await store.createRecording('camera 1.mp4')
+        expect(recording.name).toBe('camera 1.mp4')
+        await recording.write(new Blob(['one ']))
+        await recording.write(new Blob(['two']))
+        expect(await store.listClips()).toEqual([])
+        await recording.close()
+        expect(await store.listClips()).toEqual(['camera 1.mp4'])
+      })
+
+      it('never writes over a file, finished or still being recorded: it takes the next free name', async () => {
+        const { store } = await make({ 'camera 1.mp4': 'mine', 'camera 1 (2).mp4': '' })
+        const third = await store.createRecording('camera 1.mp4')
+        const fourth = await store.createRecording('camera 1.mp4')
+        expect([third.name, fourth.name]).toEqual(['camera 1 (3).mp4', 'camera 1 (4).mp4'])
+        await third.write(new Blob(['new']))
+        await third.close()
+        expect(await store.listClips()).toEqual(['camera 1 (3).mp4', 'camera 1.mp4'])
+      })
+
+      it('leaves no file behind when aborted', async () => {
+        const { store } = await make({})
+        const recording = await store.createRecording('camera 1.mp4')
+        await recording.write(new Blob(['one']))
+        await recording.abort()
+        expect((await store.createRecording('camera 1.mp4')).name).toBe('camera 1.mp4')
       })
     })
   })

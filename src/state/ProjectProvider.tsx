@@ -7,7 +7,7 @@ import { mediaNames } from '../core/layers'
 import { lookup } from '../core/lookup'
 import { DEFAULT_SETTINGS } from '../core/types'
 import type { CutsDoc, Layer, ReelSettings, Transcript } from '../core/types'
-import { beforeSwitch } from '../hooks/beforeSwitch'
+import { beforeSwitch, switchBlockers } from '../hooks/beforeSwitch'
 import { mayDropBoxes } from '../hooks/useKeptLayer'
 import { FsAccessStore, grantPermission, openProjectFolder, reopen } from '../store/FsAccessStore'
 import { WriteConflictError, versionFiles } from '../store/ProjectStore'
@@ -44,6 +44,9 @@ async function attempt<T>(read: Promise<T | null>): Promise<{ value: T | null; e
     return { value: null, error: messageOf(error) }
   }
 }
+
+/** A recording belongs to the folder and version it was started in, so they stay open until it is saved. */
+const BLOCKED = 'Stop the recording first: it is being saved into the folder and version that are open.'
 
 /** A write of cuts.txt or layers.json that has not answered yet. */
 interface Flying {
@@ -476,23 +479,32 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
     return window.confirm(`Your corrections to ${files} could not be saved. Open the other folder anyway and lose them?`)
   }, [])
 
+  /** True, having said why, while nothing else may be opened. */
+  const blocked = useCallback(() => {
+    if (switchBlockers.size === 0) return false
+    baseDispatch({ type: 'openFailed', message: BLOCKED })
+    return true
+  }, [])
+
   const switchTo = useCallback(
     async (next: ProjectStore) => {
+      if (blocked()) return
       if (!(mayDropBoxes() && (await flushCuts()) && (await flushLayers()) && (await flushTranscripts()))) return
       setShort(null)
       setOpened(next)
     },
-    [flushCuts, flushLayers, flushTranscripts],
+    [blocked, flushCuts, flushLayers, flushTranscripts],
   )
 
   const openFolder = useCallback(async () => {
+    if (blocked()) return
     try {
       const next = await openProjectFolder()
       if (next) await switchTo(next)
     } catch (error) {
       baseDispatch({ type: 'openFailed', message: messageOf(error) })
     }
-  }, [switchTo])
+  }, [blocked, switchTo])
 
   const reopenRecent = useCallback(
     async (recent: Recent) => {
@@ -552,7 +564,7 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
   const openVersion = useCallback(
     async (name: string | null) => {
       const current = currentStore.current
-      if (!current || !root || switching.current || name === current.short || !mayDropBoxes()) return
+      if (!current || !root || switching.current || name === current.short || blocked() || !mayDropBoxes()) return
       switching.current = true
       try {
         let problem: string | null
@@ -578,7 +590,7 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
         switching.current = false
       }
     },
-    [root, saveAll],
+    [root, blocked, saveAll],
   )
 
   const api = useMemo<ProjectApi>(

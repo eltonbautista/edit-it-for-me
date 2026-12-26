@@ -37,6 +37,7 @@ The app can't run programs. That is on purpose, so it stays safe and simple. Ins
 - **B-roll and pictures** over chosen words, while the voice carries on. See [B-roll](#b-roll).
 - **Shorts:** select words and press **Make a short** for another version of the edit from the same footage, with its own options and render. See [Shorts](#shorts).
 - **Several cameras** on one interview: the render lines them up by their sound and shows whoever is talking. See [Cameras](#cameras).
+- **Record** your camera, your screen or both into the folder, with a teleprompter. See [Recording](#recording).
 - **Background** blurred, or replaced with a colour or a picture, behind the people in your clips. See [Background](#background).
 - **Timeline** under the script or storyboard: every cut with its sound, a playhead, zoom, and edges you drag to trim.
 - **Safe sync with Claude.** Edits are saved to `cuts.txt` shortly after you make them. If Claude rewrites the file while you have unsaved edits, you choose which version to keep, so nothing is overwritten silently. If a line can't be parsed, the app goes read-only and leaves the file alone.
@@ -174,6 +175,18 @@ If a link can't be downloaded (Instagram and TikTok sometimes refuse, or ask for
 - **The mix:** the clips' sound, the song (fade in and out, optional ducking) and the voice, levelled so each can be heard. Every cut lands on its planned frame, so music and voice stay in time.
 
 Everything runs on your machine. Nothing is uploaded, and the app itself still never renders or calls an LLM.
+
+### Recording
+
+**Record…**, at the top of the right-hand column, records your **camera**, your **screen** or **both** straight into the project folder and adds the clip to the end of the edit (of the short, when one is open). Nothing leaves your computer. The browser asks for the camera and microphone, and each time for which screen, window or tab to share.
+
+- **Files:** `camera 2026-12-22 14.03.mp4` and `screen 2026-12-22 14.03.mp4`, named by your clock; a taken name gets `(2)`, so nothing is written over. MP4 (H.264 and AAC, up to 1080p), or WebM in a browser that can't record MP4. A WebM doesn't say how long it is; the app and the scripts work that out.
+- **Stop** ends it, as does the browser's own **Stop sharing**. Until then the file is empty (the browser writes to a temporary `.crswap` file beside it): the app and `reel.py` leave it alone. **If the tab closes or crashes before you stop, the recording is lost.** If it can't be written (a full disk), recording stops and says what could be kept. While recording, you can't open another folder or version.
+- **Sound** is your microphone's, in both files. The computer's own sound is not recorded.
+- **Camera and screen** make two files. Only the screen is added to the edit; the two are set under [Cameras](#cameras) with the camera in a corner of the screen, which shows in the render. The render lines them up by your voice, so say something: two silent recordings can't be lined up (untick the cameras then). Cameras you had already set are left as they are.
+- **A screen in a vertical reel** loses its sides, because the reel fills its frame: set **Fit** to **Blurred sides**, or **Shape** to **16:9**.
+- **Teleprompter:** paste your text, choose the speed and the size. It scrolls while you record; **Pause scrolling**, or Space with the text focused, holds it. If your system asks for reduced motion it waits until you press **Start scrolling**. The text is not saved anywhere.
+- **Undo** takes the clip out of the edit; the files stay in the folder.
 
 ### Shorts
 
@@ -441,6 +454,7 @@ Text and number boxes save when you click away (the Reference box also saves on 
 | --- | --- |
 | **Clips** | Every video in the folder. Click one to preview the source clip. |
 | **Preview** | **Edit** plays your cuts without rendering, with B-roll, titles and captions where the render puts them. It is a quick likeness: faces are not followed, a blurred fit shows black bars, and the background, music, narration, pause removal and the length cap are only in the render. **Render** plays the latest `reel.mp4`. **Source clip** has **Set In**, **Set Out** and **Add cut** to build cuts from the playhead. |
+| **Record** | Records your camera, screen or both into the folder, with a teleprompter. See [Recording](#recording). |
 | **Clean-up** | Filler words, repeats, long pauses and retakes to remove. See [Clean-up](#clean-up). |
 | **Cameras** | Which clips recorded one conversation, the main one, who is on each and the layout. See [Cameras](#cameras). |
 | **Summary notes** | For the selected cut: what was said, and where the picture changes inside it (needs `summary.json`). |
@@ -454,6 +468,7 @@ The app and `reel.py` work with these files:
 | File | Written by | Purpose |
 | --- | --- | --- |
 | `cuts.txt` | Claude, you in the app, or `reel.py` when there is none | Which parts of which clips, in order |
+| `camera <date> <time>.mp4`, `screen <date> <time>.mp4` | the app, when you record | New clips. See [Recording](#recording). |
 | `plan.txt` | you, in the app | Your editing plan, for Claude to read |
 | `reel.settings.json` | the app | Your options |
 | `layers.json` | the app, or Claude | Titles, lower thirds, B-roll and camera changes, each on a moment of a clip. See [the format](#layersjson-format). The app never writes over a change made elsewhere without asking, and keeps fields it does not know. |
@@ -524,6 +539,8 @@ And there it flies.
 | The script has no speaker names | Only one voice was heard, **Speakers** is **Off**, or the terminal says why it failed. To try again, delete the clip's file in `transcripts/`. |
 | The **Background** didn't change, or cut off part of you | The preview never shows it: look at the **Render** tab. If the app says no person was found, the model couldn't pick you out: better light and a plainer background help. |
 | **Studio Sound** made no difference | The preview always plays the original: listen on the **Render** tab. If the terminal says it was not used for a clip, it says why. |
+| Recording says access was not allowed | Allow the camera and microphone for the page (the icon in the address bar); on a Mac also under System Settings > Privacy & Security, where screen recording has its own switch. |
+| An empty `camera ...` or `screen ...` file is in the folder | A recording that was never stopped (the tab closed or crashed). It can be deleted. |
 | `couldn't line up ... were they recorded together?` | The cameras' sound doesn't match: check `angles` names recordings of the same conversation, and that neither recorder was paused part way. |
 | The picture never changes camera | Say **who is on** each camera in the **Cameras** panel: it flags a name the main camera's script no longer has. The terminal says when no word matches. |
 | A title doesn't show | Its words are cut from the edit (it is listed above the script), or `layers.json` isn't valid and the app or the render says why. |
