@@ -56,7 +56,7 @@ logic himself; the rule stands for later work.
 - `assets/script/reel_maker.py` is not modified. `cuts.txt` keeps its format and stays the only record of the edit.
 - `ProjectStore` is the only app code that touches the file system.
 - Python 3.9, no PyTorch. Chromium browsers only.
-- Scripts download only: a reference link the user gave, and the listed models, each checked against a fixed SHA-256.
+- Scripts download only: a reference link the user gave; the models listed in `models.py`, each checked against a fixed SHA-256; and Whisper's model, which faster-whisper fetches from Hugging Face the first time (neither pinned nor checked by us).
 
 ## Approaches considered
 
@@ -114,7 +114,7 @@ gaps, in half the time. So `reel.py` gets its own renderer:
 
 - File names from `layers.json`, settings and `cuts.txt` must stay inside the project folder.
 - No shell: every program is started with an argument list. Names written into ffmpeg list files are escaped.
-- Models are fetched over HTTPS to `~/.cache/edit-it-for-me/`, checked by SHA-256, and only the named file is taken from an archive.
+- The models listed in `models.py` are fetched over HTTPS to `~/.cache/edit-it-for-me/`, checked by SHA-256, and only the named file is taken from an archive. Whisper's model is kept in the Hugging Face cache; the copy there is used without asking the network.
 
 ## Known limits
 

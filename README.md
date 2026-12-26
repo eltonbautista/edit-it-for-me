@@ -41,7 +41,7 @@ npm install
 python3 -m venv .venv && .venv/bin/pip install -r assets/script/requirements.txt
 ```
 
-**What is downloaded later.** A speech model (Whisper) the first time a clip is transcribed. A few small models, only for the features that need them: telling [speakers](#speakers) apart (about 36 MB to download, 35 MB on disk; the `sherpa-onnx` package in `.venv` is about 40 MB more), [Studio Sound](#studio-sound) (11 MB) and [Background](#background) (6 MB). No account is needed, nothing is sent about you or your videos, and each of these small models is checked against a fixed checksum. They are kept in `~/.cache/edit-it-for-me/`; delete it and they are downloaded again when next needed. The only other download is a [reference video](#a-reference-video-to-copy), from a link you give.
+**What is downloaded later.** A speech model (Whisper) the first time a clip is transcribed: about 480 MB, from Hugging Face, so think twice on a metered connection. Once it is on your computer, transcribing asks nothing of the internet. A few small models, only for the features that need them: telling [speakers](#speakers) apart (about 36 MB to download, 35 MB on disk; the `sherpa-onnx` package in `.venv` is about 40 MB more), [Studio Sound](#studio-sound) (11 MB) and [Background](#background) (6 MB). No account is needed, nothing is sent about you or your videos, and each of these small models is checked against a fixed checksum. The small ones are kept in `~/.cache/edit-it-for-me/` (Whisper is in `~/.cache/huggingface/`); delete them and they are downloaded again when next needed. A download that fails is not tried again until you run the command again. The only other download is a [reference video](#a-reference-video-to-copy), from a link you give.
 
 ## 2. Edit a talking video
 
@@ -281,6 +281,8 @@ Neither changes `cuts.txt`. If your times can't work, the render stops first and
 
 Every voice is levelled, and the music dips under it.
 
+The macOS computer voices are licensed for personal, non-commercial use only. For a video that earns money or is for a business, use your own recording (`@file` or **Voiceover file**).
+
 ### A reference video to copy
 
 Show the tool an edit you like and your video follows its rhythm.
@@ -289,7 +291,7 @@ Show the tool an edit you like and your video follows its rhythm.
 2. With the render command running, the box fills in: **Pace** (how many shots, how long, speeding up or slowing), **Music** (tempo, and whether cuts land on it), **Sound**, **Look**, a bar chart of its shot lengths and twelve small frames.
 3. With **Match its pacing** on, the next render reshapes your cuts to it (same total length, same shape: slow start, quick finish...). A missing `cuts.txt` is suggested with its shot lengths and length, whatever **First cut** says, and if it ignores its beat yours isn't snapped to the song's either. `cuts.txt` itself is not rewritten.
 
-A link is downloaded at low resolution and deleted as soon as it is measured; only `style.json`, `style.txt` (a few lines, cheap to show Claude) and `style-sheet.jpg` stay. References over 10 minutes are refused. A breakdown captures rhythm, not mood: that is what the frames are for. Instagram and TikTok sometimes refuse downloads or ask for a login: the box says why, your video is made without the reference, and saving the video into the folder always works. **Opening a project someone else made can download the link in its settings.**
+A link is downloaded at low resolution and deleted as soon as it is measured; only `style.json`, `style.txt` (a few lines, cheap to show Claude) and `style-sheet.jpg` stay. References over 10 minutes and live streams are refused, and a download is stopped at 300 MB or after 10 minutes. A link that was downloaded but couldn't be used is not downloaded again until you change it (or delete `style.json`); one that couldn't be fetched is tried once each time you run the command. A breakdown captures rhythm, not mood: that is what the frames are for. Instagram and TikTok sometimes refuse downloads or ask for a login: the box says why, your video is made without the reference, and saving the video into the folder always works. **Opening a project someone else made can download the link in its settings.**
 
 ## 4. Every option
 
@@ -375,7 +377,7 @@ The app and `reel.py` work with these files:
 
 ### `cuts.txt` format
 
-One segment per line, in the order you want them. Files named here, in the settings or in `narration.txt` must be inside the project folder. Times are seconds, `mm:ss` or `hh:mm:ss`; `end` means the end of the clip. Filenames may contain spaces. Lines starting with `#` are comments, and the app shows the ones above a cut as that cut's note.
+One segment per line, in the order you want them. Files named here, in the settings or in `narration.txt` must be inside the project folder, and can't be something the render itself makes, such as `reel.mp4` (copy an older render under another name to use it). Times are seconds, `mm:ss` or `hh:mm:ss`; `end` means the end of the clip. Filenames may contain spaces. Lines starting with `#` are comments, and the app shows the ones above a cut as that cut's note.
 
 ```text
 # the river's on fire
@@ -445,7 +447,7 @@ And there it flies.
 | Cuts don't land where I want them | Type the exact moments into **Cut at song times**. |
 | `cutTimes ...: Cut 1 would run 12.00 s but its clip only has 9.49 s left` | That cut needs more footage than its clip has after its start. Start it earlier in `cuts.txt`, or move your time. |
 | The Reference box keeps saying "Waiting..." | The render command isn't running. Start **Keep rendering while I edit** (or **Render once**). |
-| The Reference box shows an error for a link | The site refused the download. Save the video into the folder and type its file name instead. |
+| The Reference box shows an error for a link | It says why. If you were offline, run the command again. If the site refused, save the video into the folder and type its file name instead. |
 | The narration is rushed | The line is too long for its cut. Shorten it, or make the cut longer. |
 | The script has no speaker names | Only one voice was heard, **Speakers** is **Off**, or the terminal says why it failed. To try again, delete the clip's file in `transcripts/`. |
 | The **Background** didn't change, or cut off part of you | Look at the **Render** tab. If the app says no person was found, the model couldn't pick you out: better light and a plainer background help. |
