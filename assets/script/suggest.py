@@ -13,21 +13,25 @@ Usage:
 """
 import argparse
 import json
-import os
 import sys
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
-import numpy as np
-
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import reel  # noqa: E402
+
+if __name__ == "__main__":
+    reel.use_project_python(__file__)   # before the imports below, which need what is in .venv
+
+import numpy as np  # noqa: E402
+
 import junk as junk_mod  # noqa: E402
 import layers  # noqa: E402
 import media  # noqa: E402
 import settings  # noqa: E402
 import summarize  # noqa: E402
-from reel_maker import VIDEO_EXTS, Segment, probe, speech_ranges  # noqa: E402
+from reel_maker import Segment, probe, speech_ranges  # noqa: E402
 from render import replacing  # noqa: E402
 
 CACHE_NAME = ".analysis-cache.json"
@@ -206,20 +210,9 @@ def _load_cache(folder: Path) -> Dict[str, dict]:
         return {}
 
 
-def footage(folder: Path, exclude: Sequence[str] = ()) -> List[Path]:
-    """
-    The clips in the folder, by name: not hidden files, not renders, not the names in `exclude`, and not an empty file,
-    which is a recording going on.
-    """
-    return sorted(f for f in folder.iterdir()
-                  if f.is_file() and f.suffix.lower() in VIDEO_EXTS and not f.name.startswith(".")
-                  and f.name != "reel.mp4" and not f.name.startswith("reel_") and f.name not in exclude
-                  and f.stat().st_size)
-
-
 def analyze_folder(folder: Path, say=print, exclude: Sequence[str] = ()) -> List[Analysis]:
     """Analyses of every clip in the folder (cached by file size and modified time, so a second run is instant)."""
-    paths = media.playable(footage(folder, exclude), say)
+    paths = media.playable(media.footage(folder, exclude), say)
     if not paths:
         raise SystemExit(f"No video clips found in {folder}")
     cache = _load_cache(folder)
@@ -260,9 +253,8 @@ def main(argv: Optional[List[str]] = None) -> None:
     args = p.parse_args(argv)
     if not args.folder.is_dir():
         sys.exit(f"{args.folder} is not a folder")
-    broll = layers.media_names(layers.load(args.folder))   # laid over the reel, so never a cut of it
-    others = [os.path.normpath(a["file"]) for a in settings.load(args.folder)["angles"][1:]]   # the same talk again
-    result = suggest_folder(args.folder, args.target, exclude=broll + others)
+    others = layers.not_footage(settings.load(args.folder), layers.load(args.folder))
+    result = suggest_folder(args.folder, args.target, exclude=others)
     if not result.picks:
         sys.exit("Nothing to suggest: every part of every clip was flagged. Lower the bar or pick cuts by hand.")
     text = format_cuts(result)

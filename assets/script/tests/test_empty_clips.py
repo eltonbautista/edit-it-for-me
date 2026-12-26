@@ -9,8 +9,8 @@ import pytest
 SCRIPT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPT_DIR))
 
+import media  # noqa: E402
 import reel  # noqa: E402
-import suggest  # noqa: E402
 import summarize  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
@@ -33,6 +33,6 @@ def test_it_does_not_count_as_a_change(folder):
 
 def test_it_is_not_in_a_first_cut_or_a_summary(folder, capsys):
     (folder / "camera.mp4").touch()
-    assert [path.name for path in suggest.footage(folder)] == ["a.mp4"]
+    assert [path.name for path in media.footage(folder)] == ["a.mp4"]
     assert [clip["file"] for clip in summarize.run_summary(folder, 0.4, None)] == ["a.mp4"]
     assert "camera.mp4" not in capsys.readouterr().out   # nothing to tell anyone about

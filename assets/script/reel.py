@@ -452,12 +452,9 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
     cuts_file = folder / mine.cuts
     output = folder / mine.output
     narration_file = folder / "narration.txt" if short is None else None   # a line for each of the main video's cuts
-    reference = s["reference"] if s["reference"] and not style.is_link(s["reference"]) else None
-    not_footage = [os.path.normpath(name) for name in (reference, s["music"], s["voiceover"]) if name]
     overlays = layers.load(folder)   # now, so that a bad file stops the render before the slow work
-    not_footage += layers.media_names(overlays)   # B-roll is laid over the reel, never cut into it
-    not_footage += [os.path.normpath(angle["file"]) for angle in _cameras(s)[1:]]   # the same talk as the main one
-    clips = [] if cuts_file.exists() else suggest.footage(folder, not_footage)
+    not_footage = layers.not_footage(s, overlays)
+    clips = [] if cuts_file.exists() else media.footage(folder, not_footage)
     _check_names(folder, s, clips, cuts_file, narration_file)
     layers.check_media(folder, overlays)
     look = background.check(folder, s["background"])

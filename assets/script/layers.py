@@ -132,6 +132,15 @@ def media_names(found: Sequence[dict]) -> List[str]:
     return list(dict.fromkeys(posixpath.normpath(layer["media"]) for layer in found if layer["kind"] == "media"))
 
 
+def not_footage(s: Mapping, found: Sequence[dict]) -> List[str]:
+    """
+    The names the settings and these layers put to another use than footage: the reference, the song and the voiceover,
+    B-roll (laid over the reel, never cut into it) and the other cameras (the same talk as the main one).
+    """
+    names = [os.path.normpath(s[key]) for key in ("reference", "music", "voiceover") if s.get(key)]
+    return names + media_names(found) + [os.path.normpath(angle["file"]) for angle in s.get("angles", [])[1:]]
+
+
 def check_media(folder: Path, found: Sequence[dict]) -> None:
     """
     Stops, naming the file, if B-roll is missing or can't be used: before anything slow, and before ffmpeg or Pillow

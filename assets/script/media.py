@@ -141,6 +141,17 @@ def cut_names(cuts_file: Path) -> List[Tuple[str, str]]:
     return named
 
 
+def footage(folder: Path, exclude: Sequence[str] = ()) -> List[Path]:
+    """
+    The clips in the folder, by name: not hidden files, not renders, not the names in `exclude`, and not an empty file,
+    which is a recording going on.
+    """
+    return sorted(f for f in folder.iterdir()
+                  if f.is_file() and f.suffix.lower() in reel_maker.VIDEO_EXTS and not f.name.startswith(".")
+                  and f.name != "reel.mp4" and not f.name.startswith("reel_") and f.name not in exclude
+                  and f.stat().st_size)
+
+
 def playable(clips: Sequence[Path], say: Callable[[str], None]) -> List[Path]:
     """The clips of a folder that a first cut or a summary can use; says why it leaves each of the others out."""
     out = []

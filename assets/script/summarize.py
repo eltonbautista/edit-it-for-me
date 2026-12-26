@@ -21,11 +21,19 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional
 
-import media
-from reel_maker import HDR_TRANSFERS, VIDEO_EXTS, run
-from render import display_size, replacing
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import reel  # noqa: E402
+
+if __name__ == "__main__":
+    reel.use_project_python(__file__)   # before the imports below, which need what is in .venv
+
+import layers  # noqa: E402
+import media  # noqa: E402
+import settings  # noqa: E402
+from reel_maker import HDR_TRANSFERS, run  # noqa: E402
+from render import display_size, replacing  # noqa: E402
 
 SUMMARY_VERSION = 1
 CACHE_NAME = ".summary-cache.json"
@@ -137,11 +145,24 @@ def save_cache(folder: Path, cache: dict) -> None:
         part.write_text(json.dumps(cache), encoding="utf-8")
 
 
+def clips_of(folder: Path) -> List[Path]:
+    """
+    The footage, as reel.py sees it: not renders, nor what the settings or layers.json name as something else. A file
+    of those that can't be read is warned about and left out of the reckoning.
+    """
+    def read(load, without):
+        try:
+            return load(folder)
+        except (SystemExit, OSError, ValueError) as err:
+            print(f"warning: {err}", file=sys.stderr)
+            return without
+
+    s = read(settings.load, settings.DEFAULTS)
+    return media.footage(folder, layers.not_footage(s, read(layers.load, [])))
+
+
 def run_summary(folder: Path, scene_threshold: float, transcribe: Optional[Transcriber]) -> List[dict]:
-    paths = sorted(f for f in folder.iterdir()
-                   if f.is_file() and f.suffix.lower() in VIDEO_EXTS and not f.name.startswith(".")
-                   and f.stat().st_size)   # empty: a recording going on
-    paths = media.playable(paths, print)
+    paths = media.playable(clips_of(folder), print)
     if not paths:
         sys.exit(f"No video clips found in {folder}")
 

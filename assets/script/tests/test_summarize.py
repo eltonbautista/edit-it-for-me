@@ -119,3 +119,51 @@ def test_cache_redoes_clip_when_transcript_requested_later(folder, scene_calls):
     segments = [{"start": 1.0, "end": 2.0, "text": "hello"}]
     clips = summarize.run_summary(folder, 0.4, lambda path: segments)
     assert clips[0]["transcript"] == segments
+
+
+def _named(folder: Path, clip: Path, *names: str) -> None:
+    for name in names:
+        shutil.copy(clip, folder / name)
+
+
+def test_leaves_out_what_the_settings_and_layers_put_to_another_use(folder, clip):
+    _named(folder, clip, "broll.mp4", "guest.mp4", "like-this.mp4", "reel.mp4")
+    (folder / "reel.settings.json").write_text(json.dumps(
+        {"angles": [{"file": "red_blue.mp4"}, {"file": "guest.mp4"}], "reference": "like-this.mp4"}), encoding="utf-8")
+    (folder / "layers.json").write_text(json.dumps({"version": 1, "layers": [
+        {"id": "1", "file": "red_blue.mp4", "start": 0, "end": 2, "kind": "media", "media": "broll.mp4",
+         "from": 0, "placement": "full"}]}), encoding="utf-8")
+
+    assert [c["file"] for c in summarize.run_summary(folder, 0.4, None)] == ["red_blue.mp4"]
+
+
+@pytest.mark.parametrize("bad", ["reel.settings.json", "layers.json"])
+def test_settings_or_layers_that_cant_be_read_do_not_stop_it(folder, clip, bad, capsys):
+    _named(folder, clip, "broll.mp4")
+    (folder / "layers.json").write_text(json.dumps({"version": 1, "layers": [
+        {"id": "1", "file": "red_blue.mp4", "start": 0, "end": 2, "kind": "media", "media": "broll.mp4",
+         "from": 0, "placement": "full"}]}), encoding="utf-8")
+    (folder / bad).write_text("{ half", encoding="utf-8")
+
+    files = [c["file"] for c in summarize.run_summary(folder, 0.4, None)]
+
+    # the file that can still be read is still obeyed
+    assert files == (["broll.mp4", "red_blue.mp4"] if bad == "layers.json" else ["red_blue.mp4"])
+    assert bad in capsys.readouterr().err
+
+
+def test_listing_the_footage_leaves_opencv_out_of_the_process_whisper_runs_in(folder):
+    code = ("import sys, pathlib; sys.path.insert(0, sys.argv[1]); import summarize; "
+            "summarize.clips_of(pathlib.Path(sys.argv[2])); print('cv2' in sys.modules)")
+    out = subprocess.run([sys.executable, "-c", code, str(SCRIPT_DIR), str(folder)], check=True,
+                         capture_output=True, text=True).stdout
+    assert out == "False\n"
+
+
+@pytest.mark.skipif(not (SCRIPT_DIR.parents[1] / ".venv").exists(), reason="no .venv to run under")
+@pytest.mark.parametrize("script, args", [("summarize.py", ["--no-transcript"]), ("suggest.py", [])])
+def test_a_plain_python3_runs_it_under_the_repos_venv(folder, script, args):
+    # -S: a Python that can't see the installed packages, as the system's can't
+    done = subprocess.run([sys.executable, "-S", str(SCRIPT_DIR / script), str(folder), *args], capture_output=True,
+                          text=True)
+    assert "ModuleNotFoundError" not in done.stderr, done.stderr
