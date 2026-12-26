@@ -112,3 +112,11 @@ def test_a_cut_from_the_middle_shows_the_right_moment(folder, quiet_models):
     (folder / "cuts.txt").write_text("camera.webm 4 5\ncamera.webm 1 2\n")
     reel.run(folder, say=lambda _: None)
     assert [colour(folder / "reel.mp4", at) for at in (0.1, 0.8, 1.2, 1.8)] == ["blue", "blue", "red", "red"]
+
+
+def test_a_millisecond_clock_is_not_taken_for_the_frame_rate(recorded, monkeypatch):
+    """A screen's recording can give no average rate, and then 1000/1, which is only how its times are counted."""
+    told = {"format": {}, "streams": [{"codec_type": "video", "width": 180, "height": 320, "avg_frame_rate": "0/0",
+                                       "r_frame_rate": "1000/1"}]}
+    monkeypatch.setattr(reel_maker, "run", lambda cmd: subprocess.CompletedProcess(cmd, 0, json.dumps(told), ""))
+    assert timeline_xml._probe(recorded, 30).base == 30

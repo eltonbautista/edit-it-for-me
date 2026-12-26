@@ -25,6 +25,7 @@ from render import Format, Insert, Shot, display_size, replacing, round_half_up
 
 HEADER = '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE xmeml>\n'
 NTSC_BASES = (24, 30, 48, 60, 120)   # the rates that also come as 1000/1001 of themselves
+FASTEST = 480   # no camera or screen is faster
 SAMPLE_RATE = 48000                  # of the reel's sound (soundtrack.py)
 
 
@@ -76,8 +77,10 @@ def _probe(path: Path, fps: int) -> _Source:
     streams = data["streams"]
     picture = next(s for s in streams if s["codec_type"] == "video")
     sound = next((s for s in streams if s["codec_type"] == "audio"), {})
-    # the average, which for a variable rate is the nearest there is to one
-    rate = _rate_of(picture.get("avg_frame_rate", "")) or _rate_of(picture.get("r_frame_rate", "")) or fps
+    # the average, which for a variable rate is the nearest there is to one. A WebM may give none, and then 1000, which
+    # is how finely its times are counted
+    rates = (_rate_of(picture.get(key, "")) for key in ("avg_frame_rate", "r_frame_rate"))
+    rate = next((r for r in rates if 0 < r <= FASTEST), fps)
     base = max(1, round_half_up(rate))
     ntsc = base in NTSC_BASES and abs(rate - base * 1000 / 1001) < 0.01
     codes = [each.get("tags", {}).get("timecode") for each in (data["format"], picture, *streams)]
