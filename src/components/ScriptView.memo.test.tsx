@@ -1,5 +1,5 @@
 import { act, render } from '@testing-library/react'
-import { useReducer, useRef } from 'react'
+import { useEffect, useReducer, useRef } from 'react'
 import type { ComponentProps } from 'react'
 import type { Cut, Transcript } from '../core/types'
 import { useKeptLayer } from '../hooks/useKeptLayer'
@@ -27,7 +27,9 @@ let dispatch: (action: ProjectAction) => void
 
 function Harness({ initial }: { initial: ProjectState }) {
   const [state, send] = useReducer(projectReducer, initial)
-  dispatch = send
+  useEffect(() => {
+    dispatch = send
+  })
   const clipboardRef = useRef<Cut[]>([])
   const keptLayer = useKeptLayer()
   const api = { state, dispatch: send, store: null, openFolder: async () => {}, reopenRecent: async () => {}, openVersion: async () => {}, focusVersionRef: { current: false } }
