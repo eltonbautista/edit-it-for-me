@@ -439,7 +439,7 @@ And there it flies.
 **Not yet tried on real footage.** Speakers, filler words, retakes, camera line-up, the background and Studio Sound have been tested on computer voices and drawn pictures. Check the result.
 
 **Words and speakers**
-- Whisper may leave out an "um" or a doubled word it heard; what isn't in the script can't be found or removed there. The filler lists are English, and other languages are untested.
+- Whisper may leave out an "um" or a doubled word it heard; what isn't in the script can't be found or removed there. The filler lists are English: in a clip of another language Clean-up offers fillers unticked, as `er` or `um` may be a real word there. A transcript made before the app recorded the language counts as English; delete it (it loses your corrections) to have it made again. Other languages are otherwise untested.
 - Word times are a little off now and then. Removing pauses can clip the quiet tail of a word, a word can get the previous speaker, and a very short last word before a long pause may be misplaced.
 - Clean-up compares no sentence under three words or over 200, and may miss a retake with a long hesitation inside it.
 - Undo covers cuts, titles, B-roll and camera changes. It does not cover corrected words, speaker names (so two merged names can't be split again that way) or options. A `cuts.txt` or `layers.json` changed outside the app clears the undo history.

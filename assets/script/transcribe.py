@@ -190,7 +190,10 @@ def _transcribe(folder: Path, clip: Path, name: str, language: Optional[str], tr
         with tempfile.TemporaryDirectory() as tmp:
             wav = Path(tmp) / "clip.wav"
             loudness, peaks = _listen_to(pcm, wav)
-            heard = captions.words_of(transcriber(wav))
+            segments = transcriber(wav)
+            # with no language chosen, the one Whisper heard: the app needs it to know which words are fillers
+            language = language or next((s["language"] for s in segments if s.get("language")), None)
+            heard = captions.words_of(segments)
             words = tighten([{"start": round(w.start, 3), "end": round(w.end, 3), "text": w.text, "speaker": None}
                              for w in heard], loudness)
             words = spread(words, loudness.size / 100)

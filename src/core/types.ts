@@ -172,6 +172,7 @@ export interface Transcript {
   clip: string
   /** The clip's size in bytes when it was transcribed: another size means the transcript is stale. */
   size: number
+  /** The language chosen for the clip, else the one Whisper heard; null when neither. */
   language: string | null
   words: Word[]
   /** Loudness for the waveform, 0..100, twenty a second. */

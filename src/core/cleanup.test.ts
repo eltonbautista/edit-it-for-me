@@ -27,6 +27,26 @@ const found = (text: string) => findFillers(project(said(text)).words)
 const labels = (suggestions: Suggestion[]) => suggestions.map((s) => [s.kind, s.label, startsTicked(s)])
 const times = (cuts: Cut[]) => cuts.map((c) => [c.start, c.end])
 
+describe('findCleanups in other languages', () => {
+  const ticks = (language: string | null, text = 'Er ging um die Ecke') => {
+    const words = said(text)
+    const cuts = [cut('1', 0, words.at(-1)!.end + 0.2)]
+    return labels(findCleanups(cuts, { 'a.mp4': { ...transcript('a.mp4', words), language } }, {}))
+  }
+
+  it.each(['de', 'pt', 'fr'])('offers what would be an English filler unticked in %s', (language) => {
+    expect(ticks(language)).toEqual([['filler', 'Er', false], ['filler', 'um', false]])
+  })
+
+  it.each(['en', 'EN', null])('ticks fillers when the language is %s', (language) => {
+    expect(ticks(language)).toEqual([['filler', 'Er', true], ['filler', 'um', true]])
+  })
+
+  it('still ticks a word said twice', () => {
+    expect(ticks('de', 'ich ich gehe')).toEqual([['repeat', 'ich', true]])
+  })
+})
+
 describe('findFillers', () => {
   it('finds the words that are always fillers, whatever their case and punctuation', () => {
     expect(labels(found('So, um, I started the company in, uh, 2019'))).toEqual([['filler', 'um', true], ['filler', 'uh', true]])

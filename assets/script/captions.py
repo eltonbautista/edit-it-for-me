@@ -207,7 +207,7 @@ def whisper_segments(path: Path, model_name: str, language: Optional[str], promp
                                       condition_on_previous_text=False, hotwords=prompt)
     if language is None and info.language_probability < LANGUAGE_MIN:
         return []   # Whisper could not even tell what language it is: there is no speech to caption
-    return [{"start": s.start, "end": s.end, "text": s.text, "no_speech_prob": s.no_speech_prob,
+    return [{"start": s.start, "end": s.end, "text": s.text, "language": info.language, "no_speech_prob": s.no_speech_prob,
              "avg_logprob": s.avg_logprob, "compression_ratio": s.compression_ratio,
              "words": [{"start": w.start, "end": w.end, "word": w.word} for w in (s.words or [])]}
             for s in segments]

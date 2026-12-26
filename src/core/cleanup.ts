@@ -42,6 +42,8 @@ export interface Suggestion extends Span {
   /** A retake's words in the cuts after the first. */
   more?: Span[]
   retake?: { removed: Take; kept: Take }
+  /** A filler by the English lists in a clip of another language, where it may well be a word. */
+  foreign?: true
 }
 
 /** Seconds by clip, as cuts.txt names it. */
@@ -75,9 +77,12 @@ const SHORTEST = MIN_CUT_SECONDS + 0.01
 const plain = (text: string) => text.toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, '')
 const bare = (text: string) => text.replace(/^[^\p{L}\p{N}]+|[^\p{L}\p{M}\p{N}]+$/gu, '')
 
-/** Retakes and the filler phrases that often mean something are for the person to tick; the rest start ticked. */
+/**
+ * Retakes, the filler phrases that often mean something, and fillers in a language the lists are not for, are for the
+ * person to tick; the rest start ticked.
+ */
 export function startsTicked(suggestion: Suggestion): boolean {
-  if (suggestion.kind === 'retake') return false
+  if (suggestion.kind === 'retake' || suggestion.foreign) return false
   return suggestion.kind !== 'filler' || FILLERS.has(plain(suggestion.label))
 }
 
@@ -406,7 +411,13 @@ export function findCleanups(cuts: Cut[], transcripts: Transcripts, durations: D
     const [head, ...more] = spans
     return { ...s, ...head, more }
   }
-  return [...findFillers(words), ...findPauses(words, LONG_PAUSE), ...findRetakes(words, transcripts, cuts)]
+  /** `er` is "he" in German and `um` is "a" in Portuguese. An unknown language is taken for English. */
+  const foreign = (s: Suggestion): Suggestion => {
+    const file = clipName(cuts[s.cutIndex].file)
+    const language = file === null ? null : lookup(transcripts, file)?.language
+    return s.kind === 'filler' && language && language.toLowerCase() !== 'en' ? { ...s, foreign: true } : s
+  }
+  return [...findFillers(words).map(foreign), ...findPauses(words, LONG_PAUSE), ...findRetakes(words, transcripts, cuts)]
     .map(toEdges)
     .sort((a, b) => a.cutIndex - b.cutIndex || a.from - b.from)
 }

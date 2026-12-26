@@ -4,14 +4,15 @@ import subprocess
 import sys
 import wave
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
-
 SCRIPT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPT_DIR))
 
 import captions  # noqa: E402
+import models  # noqa: E402
 import speakers  # noqa: E402
 import transcribe  # noqa: E402
 
@@ -271,6 +272,24 @@ def test_an_empty_transcript_is_made_again_when_the_language_is_set(tmp_path):
     transcribe.ensure(tmp_path, [clip], None, heard(), quiet)                       # Whisper was unsure: no words
     got = transcribe.ensure(tmp_path, [clip], "fr", heard((0.0, 0.5, "Bonjour")), quiet)["a.mp4"]
     assert got["words"][0]["text"] == "Bonjour" and got["language"] == "fr"
+
+
+def test_the_language_whisper_heard_is_recorded_when_none_is_chosen(tmp_path):
+    clip = make_clip(tmp_path / "a.mp4")
+    listen = heard((0.0, 0.5, "Ecke"))
+    got = transcribe.ensure(tmp_path, [clip], None, lambda wav: [{**s, "language": "de"} for s in listen(wav)], quiet)
+    assert got["a.mp4"]["language"] == "de"
+
+
+def test_each_segment_says_which_language_was_heard(monkeypatch):
+    class Model:
+        def transcribe(self, *_, **__):
+            segment = SimpleNamespace(start=0.0, end=1.0, text="Ecke", words=[], no_speech_prob=0, avg_logprob=0,
+                                      compression_ratio=1)
+            return [segment], SimpleNamespace(language="de", language_probability=0.9)
+
+    monkeypatch.setattr(models, "whisper", lambda name: Model())
+    assert captions.whisper_segments(Path("a.wav"), "small", None)[0]["language"] == "de"
 
 
 def test_a_transcript_with_words_is_kept_when_the_language_changes(tmp_path):

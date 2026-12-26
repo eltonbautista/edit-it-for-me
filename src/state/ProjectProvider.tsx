@@ -226,16 +226,18 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
   // (the person has not chosen yet) or after a failed save (they retry, or edit again). Each new edit restarts the timer.
   useEffect(() => {
     if (!state.dirty || state.readOnly || state.conflict || state.saveError?.what === 'cuts') return
-    const { doc, lastModified } = state
-    const timer = setTimeout(() => void saver.current?.cuts(doc, lastModified), WRITE_DELAY_MS)
+    const doc = state.doc
+    const expected = state.lastModified
+    const timer = setTimeout(() => void saver.current?.cuts(doc, expected), WRITE_DELAY_MS)
     return () => clearTimeout(timer)
   }, [store, state.dirty, state.doc, state.readOnly, state.conflict, state.saveError, state.lastModified])
 
   // layers.json is saved the same way. One that can't be read is never written over.
   useEffect(() => {
     if (!state.layersDirty || state.layersError || state.layersConflict || state.layersSaveError) return
-    const { layers, layersModified } = state
-    const timer = setTimeout(() => void saver.current?.layers(layers, layersModified), WRITE_DELAY_MS)
+    const layers = state.layers
+    const expected = state.layersModified
+    const timer = setTimeout(() => void saver.current?.layers(layers, expected), WRITE_DELAY_MS)
     return () => clearTimeout(timer)
   }, [store, state.layersDirty, state.layers, state.layersError, state.layersConflict, state.layersSaveError, state.layersModified])
 
