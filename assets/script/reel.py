@@ -626,6 +626,9 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
         if not song.exists():
             sys.exit(f"The music file {s['music']} is not there (\"music\" in reel.settings.json)")
         music_from = float(s["musicStart"])
+        length = audiomix.duration(song)
+        if 0 < length <= music_from:
+            sys.exit(f'"Music starts at (s)" is {music_from:g}, but {s["music"]} is only {length:.1f} s long')
         caps = [seg.info.duration - seg.start for seg in segments]
         if s["cutTimes"]:
             try:
@@ -798,6 +801,9 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
             reel_len = sum(lengths) + 5
             subprocess.run(["ffmpeg", "-y", "-v", "error", "-ss", f"{music_from:.3f}", "-t", f"{reel_len:.3f}", "-i", str(music),
                             "-vn", "-c:a", "pcm_s16le", str(music_file)], check=True, capture_output=True)
+            if not audiomix.duration(music_file):   # the mix loops the music, and would loop nothing for ever
+                sys.exit(f'There is nothing of {s["music"]} left to play from "Music starts at (s)" '
+                         f'({float(s["musicStart"]):g}): lower it')
         say("Mixing the sound...")
         final = work / "final.mp4"
         audiomix.mix(video, sound, final, music=music_file, music_volume=float(s["musicVolume"]), duck=bool(s["duck"]),

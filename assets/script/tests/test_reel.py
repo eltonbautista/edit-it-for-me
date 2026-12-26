@@ -13,6 +13,7 @@ import pytest
 SCRIPT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPT_DIR))
 
+import audiomix  # noqa: E402
 import background  # noqa: E402
 import models  # noqa: E402
 import reel  # noqa: E402
@@ -1112,3 +1113,28 @@ def test_a_model_that_cannot_be_downloaded_stops_before_anything_slow(project, t
         reel.run(project, {**QUICK, "background": "blur"}, say=lambda m: None,
                  transcriber=lambda wav: pytest.fail("transcribed"))
     assert not (project / "reel.mp4").exists() and json.loads((project / "status.json").read_text())["state"] == "failed"
+
+
+# ---------------------------------------------------------------- the music start
+
+def no_mix(monkeypatch):
+    """A mix that loops an empty input never ends, so these tests must not reach it."""
+    monkeypatch.setattr(audiomix, "mix", lambda *a, **k: pytest.fail("it went on to mix"))
+
+
+def test_a_music_start_past_the_end_of_the_song_stops_before_anything_slow(project, monkeypatch):
+    no_mix(monkeypatch)
+    monkeypatch.setattr(transcribe, "ensure", lambda *a, **k: pytest.fail("it went on to transcribe"))
+    (project / "reel.settings.json").write_text(json.dumps({"music": "song.wav", "musicStart": 60}))
+    with pytest.raises(SystemExit, match=r'"Music starts at \(s\)" is 60, but song.wav is only 40.0 s long'):
+        reel.run(project, say=lambda _: None)
+    assert status(project)["state"] == "failed"
+
+
+def test_a_song_with_nothing_left_after_the_start_is_never_looped(project, monkeypatch):
+    no_mix(monkeypatch)
+    real = audiomix.duration   # the song does not say how long it is, so only what is taken from it can tell
+    monkeypatch.setattr(audiomix, "duration", lambda path: 0.0 if Path(path).name == "song.wav" else real(path))
+    (project / "reel.settings.json").write_text(json.dumps({"music": "song.wav", "musicStart": 60}))
+    with pytest.raises(SystemExit, match=r'nothing of song.wav left to play from "Music starts at \(s\)"'):
+        reel.run(project, say=lambda _: None)
