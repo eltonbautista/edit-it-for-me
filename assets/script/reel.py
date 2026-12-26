@@ -399,7 +399,8 @@ def _footage(folder: Path) -> List[str]:
 
 def _sources(folder: Path, names: Sequence[str]) -> List[str]:
     """The names that are not the render's own work: watching one of those would set it off again and again."""
-    return [name for name in names if not _imports()["shorts"].is_output(folder, name)]
+    # each once: a clip is named by every cut of it, and --watch looks at all of them every second
+    return [name for name in dict.fromkeys(names) if not _imports()["shorts"].is_output(folder, name)]
 
 
 def _stamps(folder: Path, names: Sequence[str]) -> Dict[str, Optional[int]]:

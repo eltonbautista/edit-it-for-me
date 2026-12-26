@@ -98,3 +98,13 @@ def test_an_older_render_under_another_name_can_be_used(project):
     (project / "cuts.txt").write_text("old reel.mp4 0 1\n")
     reel.run(project, say=lambda _: None)
     assert json.loads((project / "status.json").read_text())["state"] == "idle"
+
+
+def test_a_look_of_watch_checks_each_name_once(project, monkeypatch):
+    once = reel.snapshot(project)
+    (project / "cuts.txt").write_text("a.mp4 0 1\na.mp4 0 0.5\n" * 20)
+    asked = []
+    real = shorts.is_output
+    monkeypatch.setattr(shorts, "is_output", lambda folder, name: asked.append(name) or real(folder, name))
+    assert list(reel.snapshot(project)) == list(once)
+    assert "a.mp4" in asked and len(asked) == len(set(asked))
