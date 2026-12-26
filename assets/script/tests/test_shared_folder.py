@@ -2,7 +2,6 @@
 A project folder can come from someone else, and may be sent on to someone else: what is in it, and what its names
 are, must not run anything, read other files or go along with it.
 """
-import fcntl
 import json
 import os
 import shlex
@@ -19,7 +18,6 @@ sys.path.insert(0, str(SCRIPT_DIR))
 
 import captions  # noqa: E402
 import layers  # noqa: E402
-import media  # noqa: E402
 import narrate  # noqa: E402
 import reel  # noqa: E402
 import render  # noqa: E402
