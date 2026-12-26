@@ -1,5 +1,6 @@
 import { screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { buildCommand } from '../core/command'
 import { DEFAULT_SETTINGS } from '../core/types'
 import { loadedState, renderWithProject } from '../test/renderWithProject'
 import { CommandBox } from './CommandBox'
@@ -14,10 +15,8 @@ afterEach(() => {
   script.path = ''
 })
 
-const FIND = (run: string) =>
-  'F=$(find ~ -maxdepth 6 \\( -name Library -o -name node_modules -o -name .git \\) -prune -o -type d -name trip -print 2>/dev/null | head -1); ' +
-  `if [ -n "$F" ]; then ${run}; ` +
-  "else echo 'Folder trip not found under your home folder'; fi"
+/** buildCommand's own tests say what the lookup is; here it matters which command the box shows. */
+const FIND = (run: string) => buildCommand({ folder: 'trip', findByName: true })!.replace('python3 reel.py "$F"', run)
 const FIND_TRIP = FIND('python3 reel.py "$F"')
 const FIND_TRIP_WATCH = FIND('python3 reel.py "$F" --watch')
 
@@ -124,5 +123,13 @@ describe('CommandBox: choosing the folder yourself', () => {
     renderWithProject(<CommandBox />, loadedState(null))
     await userEvent.type(screen.getByLabelText('Folder path (optional)'), '/clips/other')
     expect(screen.getByText(/ends in "other", but the open folder is "trip"/)).toBeInTheDocument()
+  })
+})
+
+describe('CommandBox: a folder name that could run a command of its own', () => {
+  it('gives no command to copy, and says why', () => {
+    renderWithProject(<CommandBox />, loadedState(null, { storeName: 'trip\x03\ntouch canary' }))
+    expect(screen.queryByRole('button', { name: /copy/i })).not.toBeInTheDocument()
+    expect(screen.getByText(/no command: .*rename the folder/i)).toBeInTheDocument()
   })
 })
