@@ -81,7 +81,8 @@ class CutPlayer {
       loadedmetadata: () => this.measured(),
       timeupdate: () => this.check(), // keeps going where frames are not shown: a hidden tab, sound without picture
       seeked: () => this.check(),
-      ended: () => this.playing && this.next(),
+      // queued with timeupdate and pause at a clip's end: by now check() may have seeked away, or changed the clip
+      ended: () => this.playing && video.ended && this.loaded !== null && this.next(),
       pause: () => this.playing && video.paused && !video.ended && this.loaded !== null && this.stop(), // e.g. a media key
       error: () => this.broken(),
     }

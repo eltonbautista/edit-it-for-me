@@ -334,4 +334,35 @@ describe('useCutPlayer', () => {
     expect(player().playing).toBe(true)
     expect(video.paused).toBe(false)
   })
+
+  /** At a clip's end a browser queues timeupdate, pause and ended together, and hidden tabs show no frames. */
+  const endOfClip = (video: FakeVideo) => () => {
+    video.duration = 10
+    video.reach(10)
+    video.ended = true
+    video.paused = true
+    for (const type of ['timeupdate', 'pause', 'ended']) video.dispatchEvent(new Event(type))
+  }
+
+  it.each(['a.mp4', 'b.mp4'])('plays each cut once after one that ends at its clip\'s end, the next in %s', async (file) => {
+    const { video, toggle, player, at } = await play([cut('a.mp4', 4, null), cut(file, 1, 2.5), cut('a.mp4', 3, 4, 'last')])
+    await toggle()
+    await act(async () => endOfClip(video)())
+    await settle()
+    expect(video.currentTime).toBe(1)
+    expect(at()).toBe(6)
+    expect(player().playing).toBe(true)
+    expect(video.paused).toBe(false)
+  })
+
+  it('stops after a last cut that ends at its clip\'s end', async () => {
+    const { video, toggle, player } = await play([cut('a.mp4', 1, 2), cut('a.mp4', 4, null)])
+    await toggle()
+    await act(async () => video.frame(2))
+    await act(async () => endOfClip(video)())
+    await settle()
+    expect(player().playing).toBe(false)
+    await toggle()
+    expect(video.currentTime).toBe(1)
+  })
 })
