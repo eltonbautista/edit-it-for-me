@@ -19,6 +19,9 @@ function parseJson(text: string, file: string): unknown {
 const isBoolean = (v: unknown) => typeof v === 'boolean'
 const isNumber = (v: unknown) => typeof v === 'number' && Number.isFinite(v)
 
+/** A number both sides can work with: the same bound as is_number in settings.py. */
+const isUsableNumber = (v: unknown): v is number => typeof v === 'number' && Math.abs(v) < 1e12
+
 /** Reads summary.json (written by summarize.py). Throws an Error naming the file when it is not a valid summary. */
 export function parseSummary(text: string): Summary {
   const data = parseJson(text, 'summary.json')
@@ -39,6 +42,9 @@ export function parseSummary(text: string): Summary {
 
 const MAX_ANGLES = 4
 
+/** A language as Whisper knows it, such as "en", or nothing. The same rule as settings.py. */
+export const LANGUAGE_CODE = /^\s*([a-z]{2,3})?\s*$/i
+
 /** Cameras, each file once. _angles in assets/script/settings.py refuses the same ones. */
 function isAngles(v: unknown): boolean {
   if (!Array.isArray(v) || v.length > MAX_ANGLES) return false
@@ -53,37 +59,37 @@ function isAngles(v: unknown): boolean {
 /** _background in assets/script/settings.py. */
 const isBackground = (v: unknown) =>
   v === null || v === 'blur' ||
-  (hasText(v, 500) && !/\0|\p{Surrogate}/u.test(v as string) && /^#[0-9a-f]{6}$|.\.(png|jpe?g|webp)$/i.test(v as string))
+  (hasText(v, 500) && !/\0|\p{Surrogate}/u.test(v as string) && /^(#[0-9a-f]{6}|[^\n]+\.(png|jpe?g|webp))$/i.test(v as string))
 
 const VALIDATORS: Record<keyof ReelSettings, (value: unknown) => boolean> = {
   fit: (v) => v === 'crop' || v === 'blur',
   removeSilence: isBoolean,
-  silenceDb: isNumber,
-  minSilence: isNumber,
+  silenceDb: isUsableNumber,
+  minSilence: isUsableNumber,
   music: (v) => v === null || typeof v === 'string',
-  musicVolume: isNumber,
+  musicVolume: isUsableNumber,
   duck: isBoolean,
   normalize: isBoolean,
   studioSound: isBoolean,
-  maxLength: (v) => v === null || isNumber(v),
+  maxLength: (v) => v === null || isUsableNumber(v),
   captions: isBoolean,
   captionStyle: (v) => v === 'outline' || v === 'box' || v === 'highlight',
   captionPosition: (v) => v === 'bottom' || v === 'middle' || v === 'top',
   captionColor: (v) => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v),
   beatSync: isBoolean,
   reframe: isBoolean,
-  musicStart: isNumber,
+  musicStart: isUsableNumber,
   voice: (v) => v === null || typeof v === 'string',
-  cutTimes: (v) => Array.isArray(v) && v.every((x: unknown) => typeof x === 'number' && Number.isFinite(x) && x >= 0),
+  cutTimes: (v) => Array.isArray(v) && v.every((x: unknown) => isUsableNumber(x) && x >= 0),
   voiceover: (v) => v === null || typeof v === 'string',
-  voiceoverStart: (v) => typeof v === 'number' && Number.isFinite(v) && v >= 0,
+  voiceoverStart: (v) => isUsableNumber(v) && v >= 0,
   reference: (v) => v === null || typeof v === 'string',
   matchPacing: isBoolean,
   aspect: (v) => v === '9:16' || v === '16:9' || v === '1:1' || v === '4:5',
   resolution: (v) => v === 720 || v === 1080 || v === 2160,
   fps: (v) => v === 24 || v === 25 || v === 30 || v === 60,
   firstCut: (v) => v === 'everything' || v === 'highlights',
-  language: (v) => v === null || typeof v === 'string',
+  language: (v) => v === null || (typeof v === 'string' && LANGUAGE_CODE.test(v)),
   speakers: (v) => v === null || (Number.isInteger(v) && (v as number) >= 1),
   angles: isAngles,
   angleLayout: (v) => v === 'auto' || v === 'speaker' || v === 'split' || v === 'corner',
@@ -104,6 +110,8 @@ export function parseSettings(text: string): ReelSettings {
     settings[key] = data[key]
   }
   const parsed = settings as unknown as ReelSettings
+  // 0 and null both mean no cap; another must hold at least one frame, as reel.py counts them
+  if (parsed.maxLength && parsed.maxLength * parsed.fps <= 0.5) throw new Error('reel.settings.json: "maxLength" has an invalid value')
   return { ...parsed, angles: parsed.angles.map((a) => ({ ...a, speaker: a.speaker ?? null })) }
 }
 
@@ -156,8 +164,6 @@ export function parseStyle(text: string): StyleProfile {
   }
 }
 
-/** A number both sides can work with: the same bound as is_number in settings.py. */
-const isUsableNumber = (v: unknown): v is number => typeof v === 'number' && Math.abs(v) < 1e12
 const isTextOrNull = (v: unknown) => v === null || typeof v === 'string'
 
 function isWord(value: unknown): value is Word {

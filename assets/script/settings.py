@@ -147,11 +147,11 @@ VALID = {
     "reference": lambda v: v is None or isinstance(v, str),
     "matchPacing": lambda v: isinstance(v, bool),
     "aspect": lambda v: v in ("9:16", "16:9", "1:1", "4:5"),
-    "resolution": lambda v: type(v) is int and v in (720, 1080, 2160),
-    "fps": lambda v: type(v) is int and v in (24, 25, 30, 60),   # whole numbers: the sound is cut in samples per frame
+    "resolution": lambda v: is_number(v) and v in (720, 1080, 2160),
+    "fps": lambda v: is_number(v) and v in (24, 25, 30, 60),
     "firstCut": lambda v: v in ("everything", "highlights"),
     "language": lambda v: v is None or isinstance(v, str) and re.fullmatch(r"\s*([A-Za-z]{2,3})?\s*", v) is not None,
-    "speakers": lambda v: v is None or type(v) is int and v >= 1,
+    "speakers": lambda v: v is None or is_number(v) and v >= 1 and v == int(v),
     "angles": _angles,
     "angleLayout": lambda v: v in ("auto", "speaker", "split", "corner"),
     "background": _background,
@@ -176,6 +176,9 @@ def parse(text: str) -> Dict[str, Any]:
             if not check(data[key]):
                 raise SystemExit(f'{SETTINGS_FILE}: "{key}" has an invalid value{HINTS.get(key, "")}')
             merged[key] = data[key]
+    for key in ("resolution", "fps", "speakers"):   # 30.0 is 30 (the app can't tell them apart); the render needs ints
+        if merged[key] is not None:
+            merged[key] = int(merged[key])
     if merged["language"] is not None:
         merged["language"] = merged["language"].strip().lower() or None
     if merged["maxLength"] and round(merged["maxLength"] * merged["fps"]) < 1:   # 0 and null both mean no limit

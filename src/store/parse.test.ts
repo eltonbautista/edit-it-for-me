@@ -1,3 +1,4 @@
+import shared from '../../assets/script/tests/settings_cases.json'
 import { DEFAULT_SETTINGS } from '../core/types'
 import { parseSettings, parseStatus, parseStyle, parseSummary } from './parse'
 
@@ -195,5 +196,12 @@ describe('parseSummary: a clip without its lists', () => {
   it('gives it empty ones, so the notes have something to read', () => {
     const summary = parseSummary('{"version":1,"clips":[{"file":"a.mp4"},{"file":"b.mp4","transcript":[null],"scenes":"x"}]}')
     expect(summary.clips.map((clip) => [clip.transcript, clip.scenes])).toEqual([[[], []], [[], []]])
+  })
+})
+
+describe('parseSettings: as reel.py does', () => {
+  it.each(shared.cases)('$settings', ({ settings, ok }) => {
+    if (ok) expect(() => parseSettings(settings)).not.toThrow()
+    else expect(() => parseSettings(settings)).toThrow(/reel\.settings\.json/)
   })
 })

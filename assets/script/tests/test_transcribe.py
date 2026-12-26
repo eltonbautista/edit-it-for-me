@@ -432,3 +432,12 @@ def test_sides_that_cancel_each_other_out_are_still_listened_to(tmp_path):
     with wave.open(str(tmp_path / "out.wav")) as f:
         heard = np.frombuffer(f.readframes(f.getnframes()), np.int16)
     assert np.array_equal(heard, voice) and loudness.min() > -20 and max(peaks) == 100
+
+
+@pytest.mark.parametrize("written, name", json.loads((Path(__file__).parent / "clip_names.json").read_text(encoding="utf-8"))["cases"])
+def test_names_a_clip_as_the_app_does(tmp_path, written, name):
+    if name is None:
+        with pytest.raises(ValueError):
+            transcribe.clip_name(tmp_path, tmp_path / written)
+    else:
+        assert transcribe.clip_name(tmp_path, tmp_path / written) == name

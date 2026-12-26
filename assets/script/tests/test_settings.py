@@ -8,6 +8,7 @@ import pytest
 SCRIPT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPT_DIR))
 
+import reel_maker  # noqa: E402
 import settings  # noqa: E402
 
 
@@ -108,7 +109,7 @@ def test_shape_size_first_cut_and_language_are_read(tmp_path):
 
 
 @pytest.mark.parametrize("bad", ['{"aspect": "3:2"}', '{"resolution": 480}', '{"resolution": "1080"}', '{"fps": 29.97}',
-                                 '{"fps": 30.0}', '{"firstCut": "all"}', '{"language": 5}'])
+                                 '{"firstCut": "all"}', '{"language": 5}'])
 def test_bad_shape_size_first_cut_and_language_are_refused(tmp_path, bad):
     (tmp_path / "reel.settings.json").write_text(bad)
     with pytest.raises(SystemExit, match=bad.split('"')[1]):
@@ -213,3 +214,36 @@ def test_a_name_the_system_refuses_is_said_plainly(tmp_path, name):
     (tmp_path / "sub").mkdir()
     with pytest.raises(SystemExit, match="^layers.json: .* can't be used as a file name"):
         settings.inside(tmp_path, name, "layers.json")
+
+
+HERE = Path(__file__).parent
+
+
+def cases(name):
+    return json.loads((HERE / name).read_text(encoding="utf-8"))["cases"]
+
+
+@pytest.mark.parametrize("case", cases("settings_cases.json"), ids=lambda case: case["settings"])
+def test_takes_and_refuses_what_the_app_does(case):
+    if not case["ok"]:
+        with pytest.raises(SystemExit):
+            settings.parse(case["settings"])
+        return
+    got = settings.parse(case["settings"])
+    assert all(type(got[key]) is int for key in ("resolution", "fps"))
+    assert got["speakers"] is None or type(got["speakers"]) is int
+
+
+@pytest.mark.parametrize("case", cases("cut_lines.json"), ids=lambda case: case["name"])
+def test_reel_maker_reads_cuts_as_the_app_writes_them(tmp_path, monkeypatch, case):
+    wanted = case.get("reel", case["cuts"])
+    for name, _, _ in wanted or []:
+        (tmp_path / name).touch()
+    (tmp_path / "cuts.txt").write_bytes(case["text"].encode("utf-8"))
+    monkeypatch.setattr(reel_maker, "probe", lambda path: reel_maker.ClipInfo(10000, True, False))
+    if wanted is None:
+        with pytest.raises(SystemExit):
+            reel_maker.load_segments(tmp_path, tmp_path / "cuts.txt", tmp_path / "reel.mp4")
+        return
+    got = reel_maker.load_segments(tmp_path, tmp_path / "cuts.txt", tmp_path / "reel.mp4")
+    assert [[s.src.relative_to(tmp_path).as_posix(), s.start, s.end] for s in got] == wanted

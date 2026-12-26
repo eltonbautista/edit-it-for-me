@@ -3,6 +3,7 @@ import { formatCutTimes, parseCutTimes } from '../core/cutTimes'
 import { isPicture } from '../core/layers'
 import type { ReelSettings } from '../core/types'
 import { useProject } from '../state/useProject'
+import { LANGUAGE_CODE } from '../store/parse'
 import { DraftBox } from './DraftBox'
 
 /** A number box. Text that is not a number goes back to the saved value; one out of bounds is brought inside them. */
@@ -63,9 +64,9 @@ function TextBox({ label, name = label, placeholder, value, check, onCommit }: {
   )
 }
 
-/** The same rule as settings.py: Whisper knows languages by code, not by name. */
+/** Whisper knows languages by code, not by name. */
 const languageProblem = (text: string) =>
-  /^\s*([a-z]{2,3})?\s*$/i.test(text) ? null : 'Write a short code such as en or fr, or leave it empty.'
+  LANGUAGE_CODE.test(text) ? null : 'Write a short code such as en or fr, or leave it empty.'
 
 const CAPS = ['none', '30', '60', '90']
 const SPEAKERS = [1, 2, 3, 4, 5, 6]

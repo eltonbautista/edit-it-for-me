@@ -21,11 +21,15 @@ function readCutLine(line: string): { file: string; start: number; end: number |
   const match = LINE.exec(line)
   if (!match) return { error: `Expected "filename start end", got: ${line}` }
   try {
-    return { file: match[1], start: parseTime(match[2]) ?? 0, end: parseTime(match[3]) }
+    // "./" is how a name that would read as a comment, or lose its first space, is written
+    return { file: match[1].replace(/^\.\/(?=[#\s])/, ''), start: parseTime(match[2]) ?? 0, end: parseTime(match[3]) }
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) }
   }
 }
+
+/** What Python's splitlines, which reel_maker.py uses, also breaks a line at. */
+const HIDDEN_BREAK = /[\r\v\f\x1c-\x1e\x85\u2028\u2029]/
 
 /**
  * Reads cuts.txt. Bad lines go to `errors` (never silently dropped); good lines still become cuts.
@@ -35,17 +39,18 @@ export function parseCuts(text: string): { doc: CutsDoc; errors: ParseError[] } 
   const cuts: Cut[] = []
   const errors: ParseError[] = []
   let lead: string[] = [] // raw blank/comment lines waiting for the next cut
-  const rows = text.split(/\r?\n/)
+  const rows = text.replace(/^\ufeff/, '').split(/\r?\n/) // reel_maker.py would take the mark for part of a name
   const finalNewline = /\n$/.test(text)
   if (finalNewline || text === '') rows.pop() // the "line" after the last line break is not a line
 
   rows.forEach((raw, index) => {
     const line = raw.trim()
+    const fail = (message: string) => errors.push({ line: index + 1, message })
+    if (HIDDEN_BREAK.test(raw)) return fail('The line holds an invisible line break, where the render would cut it in two')
     if (line === '' || line.startsWith('#')) {
       lead.push(raw)
       return
     }
-    const fail = (message: string) => errors.push({ line: index + 1, message })
     const read = readCutLine(line)
     if ('error' in read) return fail(read.error)
     if (read.end !== null && read.end - read.start <= MIN_CUT_SECONDS) {
@@ -98,7 +103,8 @@ export function serializeCuts(doc: CutsDoc): string {
     const notes = cut.note === undefined ? [] : cut.note.split('\n')
     if (cut.lead && sameList(commentsIn(cut.lead), notes)) lines.push(...cut.lead)
     else lines.push(...notes.map(commentLine))
-    lines.push(lineStillFits(cut) ? cut.line! : `${cut.file} ${writtenTime(cut.start)} ${cut.end === null ? 'end' : writtenTime(cut.end)}`)
+    const file = /^[#\s]/.test(cut.file) ? `./${cut.file}` : cut.file
+    lines.push(lineStillFits(cut) ? cut.line! : `${file} ${writtenTime(cut.start)} ${cut.end === null ? 'end' : writtenTime(cut.end)}`)
   }
   if (doc.trailingRaw && sameList(commentsIn(doc.trailingRaw), doc.trailingComments)) lines.push(...doc.trailingRaw)
   else lines.push(...doc.trailingComments.map(commentLine))
