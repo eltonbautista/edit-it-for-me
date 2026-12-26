@@ -25,7 +25,7 @@ export const joinWords = (words: string[]) => words.reduce((out, word) => (out ?
 /** Characters as Python counts them, so an emoji is one. */
 const length = (text: string) => [...text].length
 
-/** A caption ends at a pause, at the end of a sentence, or when it is full. */
+/** A caption ends at a pause, at the end of a sentence, at another speaker, or when it is full. */
 export function groupWords(words: TimedWord[]): Caption[] {
   const captions: Caption[] = []
   let current: TimedWord[] = []
@@ -41,7 +41,8 @@ export function groupWords(words: TimedWord[]): Caption[] {
       const slow = word.end - current[0].start > MAX_SECONDS
       const paused = word.start - last.end > MAX_GAP
       const sentenceOver = /[.?!]$/.test(last.text) && current.length >= 2
-      if (full || slow || paused || sentenceOver) flush()
+      const another = last.speaker && word.speaker && word.speaker !== last.speaker
+      if (full || slow || paused || sentenceOver || another) flush()
     }
     current.push(word)
   }

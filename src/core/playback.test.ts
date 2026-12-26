@@ -70,6 +70,12 @@ describe('editWords', () => {
     expect(got.map((w) => w.text)).toEqual(['New York'])
   })
 
+  it('keeps who says each word, for the captions to break at', () => {
+    const said = word(0, 'a.mp4', 0, 0.5, 'hi')
+    const got = editWords([{ ...said, word: { ...said.word, speaker: 'Jane' } }], [cut('a.mp4', 0, 1)], durations)
+    expect(got[0].speaker).toBe('Jane')
+  })
+
   it('counts the time of a clip without words', () => {
     const got = editWords([word(1, 'a.mp4', 0, 0.5, 'hi')], [cut('b.mp4', 0, 1), cut('a.mp4', 0, 1)], durations)
     expect(got[0].start).toBe(1)

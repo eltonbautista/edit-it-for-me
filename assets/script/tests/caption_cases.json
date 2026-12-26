@@ -1,5 +1,5 @@
 {
-  "about": "How words become captions. Read by test_captions.py and by src/core/captions.test.ts, so the preview and the render can't drift apart. Words and captions are [text, start, end].",
+  "about": "How words become captions. Read by test_captions.py and by src/core/captions.test.ts, so the preview and the render can't drift apart. Words are [text, start, end] and may add who speaks; captions are [text, start, end].",
   "group": [
     {
       "name": "a pause of more than 0.6 s starts a new caption",
@@ -25,6 +25,16 @@
       "name": "Chinese and Japanese words are joined without a space, others keep theirs",
       "words": [["今日は", 0, 0.2], ["良い", 0.2, 0.4], ["天気。", 0.4, 0.6], ["iPhone", 0.6, 0.8], ["の", 0.8, 1.0], ["오늘", 1.0, 1.2], ["날씨", 1.2, 1.4]],
       "captions": [["今日は良い天気。 iPhone の 오늘 날씨", 0, 1.4]]
+    },
+    {
+      "name": "a change of speaker starts a new caption, even after one word",
+      "words": [["morning.", 0, 0.3, "Speaker 1"], ["So", 0.3, 0.5, "Speaker 2"], ["how?", 0.5, 0.7, "Speaker 2"], ["Yes.", 0.7, 0.9, "Speaker 1"], ["How", 0.9, 1.1, "Speaker 2"]],
+      "captions": [["morning.", 0, 0.3], ["So how?", 0.3, 0.7], ["Yes.", 0.7, 0.9], ["How", 0.9, 1.1]]
+    },
+    {
+      "name": "a word without a speaker is not a change of speaker",
+      "words": [["one", 0, 0.2, "Speaker 1"], ["two", 0.2, 0.4], ["three", 0.4, 0.6, "Speaker 2"], ["four", 0.6, 0.8, null]],
+      "captions": [["one two three four", 0, 0.8]]
     }
   ],
   "wrapWords": [

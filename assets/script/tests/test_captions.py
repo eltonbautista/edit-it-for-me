@@ -115,7 +115,7 @@ CASES = json.loads((Path(__file__).parent / "caption_cases.json").read_text(enco
 
 @pytest.mark.parametrize("case", CASES["group"], ids=lambda case: case["name"])
 def test_shared_grouping_cases(case):
-    found = captions.group_words([Word(start, end, text) for text, start, end in case["words"]])
+    found = captions.group_words([Word(start, end, text, *who) for text, start, end, *who in case["words"]])
     assert [[c.text, c.start, c.end] for c in found] == case["captions"]
 
 
@@ -182,6 +182,12 @@ def test_words_follow_the_order_of_the_reel_not_of_the_clips():
     got = captions.reel_words([Shot(A, 30, 30), Shot(B, 0, 30), Shot(A, 0, 30)], transcripts, 30)
     assert [(w.text, w.start) for w in got] == [("second", 0.0), ("other", 1.0), ("first", 2.0)]
     assert captions.group_words(got)[0].text == "second other first"
+
+
+def test_each_word_keeps_who_says_it():
+    transcript = {str(A): {"words": [{"start": 0.0, "end": 0.5, "text": "Hi.", "speaker": "Jane"},
+                                     {"start": 0.5, "end": 1.0, "text": "Hello.", "speaker": 7}]}}   # edited by hand
+    assert [w.speaker for w in captions.reel_words([Shot(A, 0, 30)], transcript, 30)] == ["Jane", None]
 
 
 def test_a_corrected_word_is_captioned_as_corrected():

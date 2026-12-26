@@ -57,6 +57,7 @@ class Word:
     start: float
     end: float
     text: str
+    speaker: Optional[str] = None   # who says it, when the transcript names them
 
 
 @dataclass
@@ -199,7 +200,7 @@ def wrap(text: str, max_chars: int = MAX_CHARS) -> List[str]:
 
 def group_words(words: Sequence[Word], max_chars: int = MAX_CHARS, max_lines: int = MAX_LINES,
                 max_seconds: float = MAX_SECONDS, max_gap: float = MAX_GAP) -> List[Caption]:
-    """Words into captions: a caption ends at a pause, at the end of a sentence, or when it is full."""
+    """Words into captions: a caption ends at a pause, at the end of a sentence, at another speaker, or when full."""
     captions: List[Caption] = []
     current: List[Word] = []
 
@@ -216,7 +217,8 @@ def group_words(words: Sequence[Word], max_chars: int = MAX_CHARS, max_lines: in
             too_slow = w.end - current[0].start > max_seconds
             paused = w.start - current[-1].end > max_gap
             sentence_over = current[-1].text.endswith((".", "?", "!")) and len(current) >= 2
-            if too_long or too_slow or paused or sentence_over:
+            another = current[-1].speaker and w.speaker and w.speaker != current[-1].speaker
+            if too_long or too_slow or paused or sentence_over or another:
                 flush()
         current.append(w)
     flush()
@@ -301,7 +303,9 @@ def reel_words(shots: Sequence[Shot], transcripts: Mapping[str, dict], fps: int)
                 continue
             text = printable(word["text"])
             if text:
-                heard.append(Word(at + max(word["start"], start) - start, at + min(word["end"], end) - start, text))
+                who = word.get("speaker")
+                heard.append(Word(at + max(word["start"], start) - start, at + min(word["end"], end) - start, text,
+                                  who if isinstance(who, str) else None))
         words += sorted(heard, key=lambda w: w.start)
         offset += shot.frames
     return words

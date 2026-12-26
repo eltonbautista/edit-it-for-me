@@ -12,6 +12,8 @@ export interface TimedWord {
   start: number
   end: number
   text: string
+  /** Who says it, when the transcript names them. */
+  speaker?: string | null
 }
 
 /** The length given to a cut that runs to the end of a clip not measured yet: far past any real one. */
@@ -64,10 +66,10 @@ export function editWords(words: ScriptWord[], cuts: Cut[], durations: Durations
     if (!text) return []
     const cut = cuts[cutIndex]
     const at = (time: number) => offsets[cutIndex] + Math.min(Math.max(time - cut.start, 0), lengthOf(cut, durations))
-    return [{ key, cutIndex, start: at(word.start), end: at(word.end), text }]
+    return [{ key, cutIndex, start: at(word.start), end: at(word.end), text, speaker: word.speaker || undefined }]
   })
   timed.sort((a, b) => a.cutIndex - b.cutIndex || a.start - b.start)
-  return timed.map(({ key, start, end, text }) => ({ key, start, end, text }))
+  return timed.map(({ key, start, end, text, speaker }) => ({ key, start, end, text, speaker }))
 }
 
 /** The word being said at an edit time, if any. */
