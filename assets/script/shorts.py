@@ -17,6 +17,10 @@ from render import CACHE, replacing
 
 FOLDER = "shorts"
 RECORD = "made.json"   # in a version's cache folder: what of the shared cache it uses, and what it was made from
+# What a new short does not copy from the version it is taken from: it is tall and captioned, with nothing that would
+# cut it short or lay the main edit's words over it. shortSettings in src/core/shorts.ts, pinned by tests/keep_cases.json.
+OPTIONS = {"aspect": "9:16", "captions": True, "maxLength": None, "removeSilence": False, "beatSync": False,
+           "cutTimes": [], "matchPacing": False, "reference": None, "voiceover": None, "voiceoverStart": 0}
 
 
 @dataclass(frozen=True)

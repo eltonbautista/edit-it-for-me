@@ -187,6 +187,21 @@ A short is another cut of the same footage: a clip for social media from a long 
 - **By hand, or by Claude:** `shorts/<name>.txt` has the same format as `cuts.txt`, naming clips from the project folder (`interview.mp4 1:02 1:31`), and `shorts/<name>.settings.json` the same fields as `reel.settings.json` (defaults when there is none, so set `"captions": true` if you want them).
 - **Renaming or deleting** is done in the folder: rename or delete `shorts/<name>.txt`, `.settings.json` and `.mp4` together (and `exports/<name>.*`). The next render clears what it had cached for a deleted one.
 
+### Editing with Claude
+
+Claude can edit by what is said, without watching anything. Open this repository in Claude Code, give it your project folder and ask: *"tighten the interview in ~/Videos/ep4"*, *"find three shorts"*, *"write chapters and show notes"*, *"translate the captions to French"*, *"put a name title on Jane"*. The project skill in `.claude/skills/edit-video/` tells it how.
+
+It reads and edits through `script.py`, which you can use too:
+
+```bash
+python3 assets/script/script.py FOLDER                              # [12] 1:02.3 Jane: what is said
+python3 assets/script/script.py FOLDER --keep 1-5,8,20-24,12        # cuts.txt from those sentences, in that order
+python3 assets/script/script.py FOLDER --new-short "Big idea" --keep 8-11
+python3 assets/script/script.py FOLDER --short "Big idea"           # the same for a short
+```
+
+It needs the transcripts, so render once first. The old cut list is kept as `cuts.txt.bak`, one step back. Chapters, show notes, posts and translated subtitles go to `exports/`; take them again after another edit.
+
 ### Speakers
 
 When `reel.py` transcribes a clip, it also works out who is talking and names them `Speaker 1`, `Speaker 2` in the order they first speak. Click a name in the script to change it: Enter renames that speaker in this clip. A clip with only one voice gets no names.
@@ -429,6 +444,8 @@ The app and `reel.py` work with these files:
 | `shorts/<name>.txt`, `<name>.settings.json` | the app, or Claude | A short's cuts and options. See [Shorts](#shorts). |
 | `shorts/<name>.mp4` | `reel.py` | A short's latest render |
 | `exports/reel.srt`, `reel.vtt`, `reel.txt` | `reel.py` | Subtitles and the transcript of the reel as it now plays; a short's are `<name>.srt` and so on |
+| `exports/chapters.txt`, `show-notes.md`, `posts.md`, `reel.<language>.srt` | Claude | YouTube chapters, show notes, social posts and translated subtitles. See [Editing with Claude](#editing-with-claude). No short can be called `chapters`. |
+| `cuts.txt.bak`, `shorts/<name>.txt.bak` | `script.py` | The cut list as it was before the last `--keep` |
 | `transcripts/<clip>.json` | `reel.py`, once per clip | Each word, when it is said and who says it, for the script and the waveform. A clip in `sub/` has its file in `transcripts/sub/`. Your corrections are kept; it is only made again if the clip's size changes, or if it has no words and you then set another language. |
 | `status.json` | `reel.py` | What the render is doing now, or why it failed; shown in the app |
 | `.reel-cache/` | `reel.py` | Encoded shots, decoded and cleaned sound, face positions, where the people are (for **Background**) and how the cameras line up, so a re-render only does what changed. Each short's shots are in a folder of its own in it. Safe to delete. |

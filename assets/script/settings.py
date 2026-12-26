@@ -71,6 +71,8 @@ def short_name_problem(name: str, others: Sequence[str] = ()) -> Optional[str]:
         return "a name can have only letters, digits, spaces, - and _"
     if name_key(name) == "reel":
         return '"reel" is what the main video\'s files are called'
+    if name_key(name) == "chapters":
+        return '"chapters" is taken by the list of chapters in exports/'
     if name_key(name) in map(name_key, others):
         return "there is already a short with that name (capitals make no difference)"
     return None

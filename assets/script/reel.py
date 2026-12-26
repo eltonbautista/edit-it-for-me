@@ -52,12 +52,12 @@ HEARTBEAT = 60.0         # seconds; the app takes a "working" older than ten min
 WATCHED = ("cuts.txt", "reel.settings.json", "narration.txt", "layers.json")   # plus the files the settings name
 
 
-def _use_project_python() -> None:
+def use_project_python(script: str = __file__) -> None:
     """Re-run under the repo's .venv (it has numpy, OpenCV, Pillow and Whisper) when there is one and it is not active."""
     venv = REPO_DIR / ".venv"
     python = venv / "bin" / "python"
     if python.exists() and Path(sys.prefix).resolve() != venv.resolve() and not os.environ.get("REEL_NO_REEXEC"):
-        os.execv(str(python), [str(python), str(Path(__file__).resolve()), *sys.argv[1:]])
+        os.execv(str(python), [str(python), str(Path(script).resolve()), *sys.argv[1:]])
 
 
 def _imports():
@@ -762,7 +762,7 @@ def watch(folder: Path, render: Callable[[], Any], interval: float = 1.0, settle
 
 
 def main(argv: Optional[Sequence[str]] = None) -> None:
-    _use_project_python()
+    use_project_python()
     sys.stdout.reconfigure(line_buffering=True)   # progress shows live even when piped to a file or another program
     p = argparse.ArgumentParser(description="One command from a folder of clips to a finished reel.")
     p.add_argument("folder", type=Path, help="the project folder")

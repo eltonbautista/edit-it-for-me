@@ -22,6 +22,7 @@ export function shortNameProblem(name: string, others: string[] = []): string | 
   if ([...name].length > NAME_CHARS) return `A name can be ${NAME_CHARS} characters at most.`
   if (!/^[\p{L}\p{M}\p{Nd} _-]+$/u.test(name)) return 'A name can have only letters, digits, spaces, - and _.'
   if (nameKey(name) === 'reel') return '"reel" is what the main video\'s files are called.'
+  if (nameKey(name) === 'chapters') return '"chapters" is taken by the list of chapters in exports/.'
   if (others.some((other) => nameKey(other) === nameKey(name))) return 'There is already a short with that name (capitals make no difference).'
   return null
 }

@@ -1,3 +1,4 @@
+import keep from '../../assets/script/tests/keep_cases.json'
 import cases from '../../assets/script/tests/short_names.json'
 import { parseCuts, serializeCuts } from './cutsFile'
 import { scriptWords } from './script'
@@ -59,5 +60,24 @@ describe('shortCuts', () => {
 
   it('takes a whole cut as it is written', () => {
     expect(made('six', 'seven')).toBe('b.mp4 0 end\n')
+  })
+})
+
+describe('the same cases as script.py', () => {
+  const transcripts = Object.fromEntries(Object.entries(keep.transcripts).map(([clip, words]) => [clip, {
+    version: 1, clip, size: 1, language: 'en', peaks: [],
+    words: (words as [number, number, string][]).map(([start, end, text]) => ({ start, end, text, speaker: null })),
+  } satisfies Transcript]))
+  const { doc } = parseCuts(keep.cuts)
+  const words = scriptWords(doc.cuts, transcripts)
+
+  it.each(keep.selections)('a short of $words', (selection) => {
+    const chosen = words.filter((word) => selection.words.includes(word.word.text))
+    const cuts = shortCuts(doc.cuts, chosen, transcripts)
+    expect(serializeCuts({ cuts, trailingComments: [] })).toBe(selection.short)
+  })
+
+  it('gives a short the same options', () => {
+    expect(shortSettings(DEFAULT_SETTINGS)).toEqual({ ...DEFAULT_SETTINGS, ...keep.shortSettings })
   })
 })

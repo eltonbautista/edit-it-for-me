@@ -38,7 +38,11 @@
   },
   {
    "name": "chapters",
-   "ok": true
+   "ok": false
+  },
+  {
+   "name": "Chapters",
+   "ok": false
   },
   {
    "name": "",
