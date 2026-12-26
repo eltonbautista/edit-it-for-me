@@ -54,7 +54,8 @@ try {
   })
   await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve))
 
-  browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--use-fake-device-for-media-stream'] })
+  // no audio output: a video with sound waits for it, so a Mac whose sound output is stuck would fail the check
+  browser = await chromium.launch({ channel: 'chrome', headless: true, args: ['--use-fake-device-for-media-stream', '--disable-audio-output'] })
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, permissions: ['camera'] })
   page.setDefaultTimeout(5000)
   const errors = []
