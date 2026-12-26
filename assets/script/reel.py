@@ -309,6 +309,11 @@ def _footage(folder: Path) -> List[str]:
                   and f.stat().st_size)   # empty: a recording going on
 
 
+def _sources(folder: Path, names: Sequence[str]) -> List[str]:
+    """The names that are not the render's own work: watching one of those would set it off again and again."""
+    return [name for name in names if not _imports()["shorts"].is_output(folder, name)]
+
+
 def _stamps(folder: Path, names: Sequence[str]) -> Dict[str, Optional[int]]:
     out: Dict[str, Optional[int]] = {}
     for name in names:
@@ -340,14 +345,22 @@ def _inputs(folder: Path, short: Optional[str], overrides: Optional[Dict[str, An
     if short is None:
         names.append("narration.txt")
     options = sorted((key, value) for key, value in (overrides or {}).items() if value is not None)
-    return {"made_with": repr((m["render"].VERSION, options)), "files": _stamps(folder, names)}
+    return {"made_with": repr((m["render"].VERSION, options)), "files": _stamps(folder, _sources(folder, names))}
+
+
+def _refuse_outputs(folder: Path, named: Sequence[Tuple[str, str]]) -> None:
+    """Stops if the project names something the render makes: every render would change its own input, for ever."""
+    for name, where in named:
+        if _imports()["shorts"].is_output(folder, name):
+            sys.exit(f"{where}: {name} is made by the render itself, so it can't be used as an input. To use an earlier "
+                     "render, copy it under another name and name the copy.")
 
 
 def _check_names(folder: Path, s: Dict[str, Any], clips: Sequence[Path], cuts_file: Path,
-                 narration_file: Optional[Path]) -> None:
+                 narration_file: Optional[Path], overlays: Sequence[dict]) -> None:
     """
-    Stops, before anything is opened, downloaded or rendered, if the project names a file outside its folder, or
-    one that is not media. `clips` is the footage a first cut would look at (empty when there is a cuts.txt).
+    Stops, before anything is opened, downloaded or rendered, if the project names a file outside its folder, one
+    that the render makes, or one that is not media. `clips` is the footage a first cut would look at (empty when there is a cuts.txt).
     """
     m = _imports()
     settings, style, narrate, media = m["settings"], m["style"], m["narrate"], m["media"]
@@ -362,6 +375,11 @@ def _check_names(folder: Path, s: Dict[str, Any], clips: Sequence[Path], cuts_fi
         named += [(name, "narration.txt") for name in map(narrate.recording_name, narrate.read_lines(narration_file)) if name]
     if cuts_file.exists():
         named += media.cut_names(cuts_file)
+    others = [(name, m["layers"].FILE) for name in m["layers"].media_names(overlays)]
+    others += [(s[key], f'"{key}" in {settings.SETTINGS_FILE}') for key in ("background",) if s[key]]
+    if reference and not style.is_link(reference):
+        others.append((reference, f'"reference" in {settings.SETTINGS_FILE}'))
+    _refuse_outputs(folder, named + others)
     media.check(folder, named)
 
 
@@ -468,7 +486,7 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
     overlays = layers.load(folder)   # now, so that a bad file stops the render before the slow work
     not_footage = layers.not_footage(s, overlays)
     clips = [] if cuts_file.exists() else media.footage(folder, not_footage)
-    _check_names(folder, s, clips, cuts_file, narration_file)
+    _check_names(folder, s, clips, cuts_file, narration_file, overlays)
     layers.check_media(folder, overlays)
     look = background.check(folder, s["background"])
     if look:
@@ -513,6 +531,7 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
         _replace_text(cuts_file, suggest.format_cuts(found))
         say(f"Wrote cuts.txt with {len(found.picks)} cuts: delete the ones you don't want")
 
+    _refuse_outputs(folder, media.cut_names(cuts_file))
     media.check(folder, media.cut_names(cuts_file))   # again: it may have been rewritten while the reference was fetched
     segments = reel_maker.load_segments(folder, cuts_file, output)
     # before anything slow, so that cameras that can't be lined up stop the render at once
@@ -672,6 +691,9 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
         # 7. narration voices
         if spoken:
             say(f"Adding {len(spoken)} narration line(s)...")
+            if any(not narrate.recording_name(text) for text, _, _ in spoken):
+                say("Note: macOS voices are licensed for personal, non-commercial use only. For a video that earns money "
+                    "or is for a business, use your own recording (a voiceover file, or @file in narration.txt)")
             for n, (text, start, room) in enumerate(spoken, 1):
                 name = narrate.recording_name(text)
                 if name:
@@ -733,7 +755,7 @@ def snapshot(folder: Path) -> Dict[str, Optional[int]]:
     names += _footage(folder)
     names += sorted(f.relative_to(folder).as_posix() for f in (folder / _imports()["transcribe"].FOLDER).rglob("*.json")
                     if not f.name.endswith(".part.json"))
-    return _stamps(folder, names)
+    return _stamps(folder, _sources(folder, names))
 
 
 def watch(folder: Path, render: Callable[[], Any], interval: float = 1.0, settle: float = 2.0,

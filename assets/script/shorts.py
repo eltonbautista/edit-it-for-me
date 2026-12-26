@@ -41,6 +41,27 @@ def version(name: Optional[str]) -> Version:
                    f"{CACHE}/{name}")
 
 
+# what a render writes, apart from the videos: a project file that named one would be changed by its own render
+OUTPUT_FILES = ("status.json", "style.json", "style.txt", "style-sheet.jpg")
+OUTPUT_FOLDERS = ("exports", CACHE, ".reel-work")
+
+
+def is_output(folder: Path, name: str) -> bool:
+    """True when `name`, as a project file writes it, is something a render makes: reel.mp4, a short's video, ..."""
+    try:
+        parts = (folder / name).resolve().relative_to(folder.resolve()).parts
+    except (OSError, ValueError, RuntimeError):
+        return False   # outside the folder or no file name at all: settings.inside() says so
+    if not parts:
+        return False
+    keys = [settings.name_key(part) for part in parts]
+    if len(keys) == 1:
+        return keys[0] == "reel.mp4" or keys[0] in OUTPUT_FILES
+    if len(keys) == 2 and keys[0] == FOLDER and keys[1].endswith(".mp4"):
+        return (folder / FOLDER / f"{Path(parts[1]).stem}.txt").is_file()   # without its cut list it is just a video
+    return keys[0] in OUTPUT_FOLDERS
+
+
 def listed(folder: Path, say: Callable[[str], None]) -> List[str]:
     """
     The shorts in the folder, in name order. A cut list whose name is no short's, or that is a link (as its settings

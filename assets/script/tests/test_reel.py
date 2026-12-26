@@ -175,6 +175,7 @@ def test_narration_is_spoken_over_the_cuts(project):
     reel.run(project, {"music": None, "beatSync": False}, say=say)
     out = project / "reel.mp4"
     assert any("narration line" in m for m in log)
+    assert any("personal, non-commercial use only" in m for m in log)
     assert level(out, 0.4, 1.5) > level(project / "a.mp4", 0.4, 1.5) + 8
 
 
