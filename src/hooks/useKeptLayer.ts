@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { AngleLayer, MediaLayer, TitleLayer } from '../core/types'
+import { holdsUnsaved } from './beforeSwitch'
 
 /** What a box can write. */
 export type BoxLayer = TitleLayer | MediaLayer | AngleLayer
@@ -52,14 +53,13 @@ function holder(): KeptLayer {
 export function useKeptLayer(): KeptLayer {
   const [kept] = useState(holder)
   useEffect(() => {
-    const warn = (event: BeforeUnloadEvent) => {
+    const release = holdsUnsaved(() => {
       const writing = kept.read()
-      if (writing && unsaved(writing)) event.preventDefault()
-    }
-    window.addEventListener('beforeunload', warn)
+      return writing !== null && unsaved(writing)
+    })
     boxes.add(kept)
     return () => {
-      window.removeEventListener('beforeunload', warn)
+      release()
       boxes.delete(kept)
     }
   }, [kept])

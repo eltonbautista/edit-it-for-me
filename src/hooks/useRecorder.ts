@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useState } from 'react'
 import type { ProjectStore, Recording } from '../store/ProjectStore'
-import { switchBlockers } from './beforeSwitch'
+import { holdsUnsaved, switchBlockers } from './beforeSwitch'
 
 export type Source = 'camera' | 'screen' | 'both'
 
@@ -294,12 +294,7 @@ export function useRecorder(store: ProjectStore | null, onSaved: (saved: Saved, 
   useEffect(() => recorder.release, [recorder]) // like onUnmounted
 
   const busy = state.phase === 'starting' || state.phase === 'recording' || state.phase === 'saving'
-  useEffect(() => {
-    if (!busy) return
-    const warn = (event: BeforeUnloadEvent) => event.preventDefault()
-    window.addEventListener('beforeunload', warn)
-    return () => window.removeEventListener('beforeunload', warn)
-  }, [busy])
+  useEffect(() => (busy ? holdsUnsaved(() => true) : undefined), [busy])
 
   return { state, prepare: recorder.prepare, start: recorder.start, stop: recorder.stop, release: recorder.release }
 }

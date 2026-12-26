@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { beforeSwitch } from '../hooks/beforeSwitch'
+import { beforeSwitch, holdsUnsaved } from '../hooks/beforeSwitch'
 import { useProject } from '../state/useProject'
 
 /** How long typing must pause before plan.txt is written. */
@@ -22,6 +22,7 @@ export function PlanBox() {
     let alive = true
     let timer: ReturnType<typeof setTimeout> | undefined
     let pending: string | null = null
+    let underWay = false
 
     let writing = Promise.resolve(true)
     /** Writes what is waiting, after any write under way. What could not be written is kept for the next try. */
@@ -31,6 +32,7 @@ export function PlanBox() {
         if (pending === null) return true
         const next = pending
         pending = null
+        underWay = true
         try {
           await store.writePlan(next)
           if (alive && pending === null) setStatus('saved')
@@ -39,6 +41,8 @@ export function PlanBox() {
           pending ??= next
           if (alive) setStatus('error')
           return false
+        } finally {
+          underWay = false
         }
       })
       return writing
@@ -48,6 +52,7 @@ export function PlanBox() {
       return write()
     }
     beforeSwitch.add(writeNow)
+    const release = holdsUnsaved(() => pending !== null || underWay)
     writer.current = (next) => {
       pending = next
       setStatus('saving')
@@ -69,6 +74,7 @@ export function PlanBox() {
     return () => {
       alive = false
       beforeSwitch.delete(writeNow)
+      release()
       clearTimeout(timer)
       writer.current = null
       if (pending !== null) void store.writePlan(pending).catch(console.error)

@@ -15,6 +15,7 @@ import type { Cut } from '../core/types'
 import { mayDrop } from '../hooks/useKeptLayer'
 import type { BoxLayer, KeptLayer, Writing } from '../hooks/useKeptLayer'
 import { useWordSelection, wordAt } from '../hooks/useWordSelection'
+import { holdsUnsaved } from '../hooks/beforeSwitch'
 import { useProject } from '../state/useProject'
 import { versionFiles } from '../store/ProjectStore'
 import { CameraEditor, MediaEditor, TitleEditor } from './LayerEditor'
@@ -299,14 +300,7 @@ export function ScriptView({ onSeek, currentKey, clipboardRef, keptLayer }: Scri
   }, [lost, dispatch])
 
   // Closing the tab asks first while a box holds something not saved yet.
-  useEffect(() => {
-    if (!editing) return
-    const warn = (event: BeforeUnloadEvent) => {
-      if (typedText(editing)) event.preventDefault()
-    }
-    window.addEventListener('beforeunload', warn)
-    return () => window.removeEventListener('beforeunload', warn)
-  }, [editing])
+  useEffect(() => (editing ? holdsUnsaved(() => Boolean(typedText(editing))) : undefined), [editing])
 
   /** The words chosen for a new short, and the edit they were chosen in. */
   const [shortened, setShortened] = useState<{ cuts: Cut[]; on: Cut[]; words: number } | null>(null)

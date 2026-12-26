@@ -1053,3 +1053,103 @@ describe('ProjectProvider: while recording', () => {
     vi.unstubAllGlobals()
   })
 })
+
+describe('ProjectProvider: a slow disk while something else is opened', () => {
+  const recent = (dir: FakeDirectoryHandle) => ({ name: dir.name, handle: asHandle(dir), openedAt: 1 })
+  const openFirst = async (files: Record<string, string>) => {
+    render(<ProjectProvider><Probe /></ProjectProvider>)
+    const first = new FakeDirectoryHandle('first', files)
+    await act(async () => { await api.reopenRecent(recent(first)) })
+    await vi.waitFor(() => expect(api.state.phase).toBe('ready'))
+    return first
+  }
+  /** The next write of `method` waits until the returned function is called. */
+  const hold = (method: 'writeCuts' | 'writeTranscript') => {
+    const store = api.store!
+    const write = (store[method] as (...args: unknown[]) => Promise<unknown>).bind(store)
+    let release = () => {}
+    const gate = new Promise<void>((resolve) => (release = resolve))
+    vi.spyOn(store, method).mockImplementationOnce((async (...args: unknown[]) => {
+      await gate
+      return write(...args)
+    }) as never)
+    return () => release()
+  }
+  const remove = () => act(async () => api.dispatch({ type: 'edit', edit: { op: 'remove', index: 0 } }))
+  const pause = (ms = 500) => act(() => new Promise((resolve) => setTimeout(resolve, ms)))
+  const second = () => recent(new FakeDirectoryHandle('second'))
+  const CUTS = 'a.mp4 1 2\nb.mp4 3 4\nc.mp4 5 6\n'
+  afterEach(() => vi.restoreAllMocks())
+
+  it('writes the newer edit after the autosave under way, not before it', async () => {
+    const first = await openFirst({ 'cuts.txt': CUTS })
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const release = hold('writeCuts')
+    await remove()
+    await pause() // the autosave is under way
+    await remove()
+    let done!: Promise<void>
+    await act(async () => { done = api.reopenRecent(second()) })
+    await act(async () => { release(); await done })
+    await vi.waitFor(() => expect(api.state.storeName).toBe('second'))
+    expect(first.entryOf('cuts.txt')?.text).toBe('c.mp4 5 6\n')
+    expect(confirm).not.toHaveBeenCalled()
+  })
+
+  it('writes an edit made while a correction was still being written', async () => {
+    const word = { start: 1, end: 1.5, text: 'hello', speaker: null }
+    const transcript: Transcript = { version: 1, clip: 'a.mp4', size: 1, language: 'en', peaks: [], words: [word] }
+    const first = await openFirst({ 'cuts.txt': CUTS, 'a.mp4': 'x' })
+    const release = hold('writeTranscript')
+    await act(async () => api.dispatch({ type: 'setTranscript', transcript }))
+    let done!: Promise<void>
+    await act(async () => { done = api.reopenRecent(second()) })
+    await remove()
+    await act(async () => { release(); await done })
+    await vi.waitFor(() => expect(api.state.storeName).toBe('second'))
+    expect(first.entryOf('cuts.txt')?.text).toBe('b.mp4 3 4\nc.mp4 5 6\n')
+  })
+
+  it('asks before leaving options it cannot write', async () => {
+    await openFirst({ 'cuts.txt': CUTS })
+    vi.spyOn(api.store!, 'writeSettings').mockRejectedValue(new Error('disk full'))
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    await act(async () => api.dispatch({ type: 'setSettings', settings: { ...api.state.settings, fit: 'blur' } }))
+    await act(async () => { await api.reopenRecent(second()) })
+    expect(confirm).toHaveBeenCalledWith(expect.stringContaining('reel.settings.json could not be saved (disk full)'))
+    expect(api.state.storeName).toBe('first')
+  })
+})
+
+describe('ProjectProvider: closing the tab', () => {
+  const closing = () => {
+    const event = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+
+  it('asks while the editing plan is waiting to be written, or could not be', async () => {
+    const store = new MemoryStore({ name: 'trip', files: {} })
+    render(<ProjectProvider store={store}><Probe /><PlanBox /></ProjectProvider>)
+    const box = () => screen.getByRole('textbox', { name: 'Editing plan' })
+    await vi.waitFor(() => expect(box()).toBeEnabled())
+    vi.useFakeTimers()
+    expect(closing()).toBe(false)
+    vi.spyOn(store, 'writePlan').mockRejectedValueOnce(new Error('disk full'))
+    fireEvent.change(box(), { target: { value: 'open on the boat' } })
+    expect(closing()).toBe(true)
+    await settle(600)
+    expect(closing()).toBe(true)
+    fireEvent.change(box(), { target: { value: 'open on the boat!' } })
+    await settle(600)
+    expect(closing()).toBe(false)
+  })
+
+  it('asks while changed options are waiting to be written', async () => {
+    await mount({})
+    act(() => api.dispatch({ type: 'setSettings', settings: { ...api.state.settings, fit: 'blur' } }))
+    expect(closing()).toBe(true)
+    await settle(400)
+    expect(closing()).toBe(false)
+  })
+})
