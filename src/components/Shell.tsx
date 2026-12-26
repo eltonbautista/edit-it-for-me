@@ -15,6 +15,7 @@ import { CommandBox } from './CommandBox'
 import { ConflictBanner } from './ConflictBanner'
 import { ErrorBanner } from './ErrorBanner'
 import { FileProblemBanner } from './FileProblemBanner'
+import { GroupOpen } from './groupOpen'
 import { MediaPanel } from './MediaPanel'
 import { OptionsPanel } from './OptionsPanel'
 import { PhonePreview } from './PhonePreview'
@@ -47,11 +48,14 @@ function PlayingScript({ onTick, ...script }: Omit<ComponentProps<typeof ScriptV
  * A part of the side column that folds away. Folding only hides it, like Vue's v-show: what is half typed or ticked
  * inside stays. One with nothing to show is left out, and a problem inside marks its title (both in app.css).
  */
-function Group({ title, open, children }: { title: string; open?: boolean; children: ReactNode }) {
+function Group({ title, open: first = false, children }: { title: string; open?: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(first)
   return (
-    <details className="group" open={open}>
+    <details className="group" open={open} onToggle={(event) => setOpen(event.currentTarget.open)}>
       <summary className="group__title">{title}</summary>
-      <div className="group__body">{children}</div>
+      <div className="group__body">
+        <GroupOpen value={open}>{children}</GroupOpen>
+      </div>
     </details>
   )
 }

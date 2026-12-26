@@ -1,10 +1,11 @@
-import { memo, useId, useMemo, useRef, useState } from 'react'
+import { memo, useContext, useId, useMemo, useRef, useState } from 'react'
 import type { ChangeEvent, MouseEvent } from 'react'
 import { applySuggestions, findCleanups, isTicked, knownLengths, NO_TICKS, secondsSaved, setTick } from '../core/cleanup'
 import type { Suggestion, Take } from '../core/cleanup'
 import { cutStarts } from '../core/playback'
 import { keepComments } from '../core/script'
 import { useProject } from '../state/useProject'
+import { GroupOpen } from './groupOpen'
 import { mmss } from './mmss'
 
 const GROUPS = [
@@ -51,7 +52,8 @@ const TakesRow = memo(function TakesRow({ id, gone, at, kept, keptAt, ticked }: 
 
 /**
  * Filler words, repeats, long pauses and retakes, removed together. Nothing is saved: the list is worked out from the script, so
- * it follows every edit, undo and correction. Only the ticks the person changed are remembered (Ticks).
+ * it follows every edit, undo and correction. Only the ticks the person changed are remembered (Ticks). While its group
+ * is closed, nothing is worked out: on a long edit that is a good part of every change.
  */
 export function CleanupPanel({ onPlay }: { onPlay(suggestion: Suggestion, take?: Take): void }) {
   const { state, dispatch } = useProject()
@@ -59,19 +61,21 @@ export function CleanupPanel({ onPlay }: { onPlay(suggestion: Suggestion, take?:
   const cuts = doc.cuts
   const [ticks, setTicks] = useState(NO_TICKS)
   const panel = useRef<HTMLElement>(null)
+  const open = useContext(GroupOpen)
 
-  const found = useMemo(() => findCleanups(cuts, transcripts, durations), [cuts, transcripts, durations])
+  const found = useMemo(() => (open ? findCleanups(cuts, transcripts, durations) : []), [open, cuts, transcripts, durations])
   /** Where each is in the edit, and for a retake where the take that stays is. */
   const places = useMemo(() => {
     const starts = cutStarts(cuts, knownLengths(cuts, transcripts, durations))
     const place = ({ cutIndex, from }: { cutIndex: number; from: number }) => mmss(starts[cutIndex] + Math.max(0, from - cuts[cutIndex].start))
     return new Map(found.map((s) => [s.id, { at: place(s), keptAt: s.retake ? place(s.retake.kept) : '' }]))
   }, [found, cuts, transcripts, durations])
+
+  if (!open || Object.keys(transcripts).length === 0) return null
+
   const ticked = (s: Suggestion) => isTicked(ticks, s, reloads)
   const chosen = found.filter(ticked)
   const saved = secondsSaved(cuts, chosen, transcripts, durations)
-
-  if (Object.keys(transcripts).length === 0) return null
 
   // the list handles its rows' events, so rows need no callbacks of their own
   const onTick = (event: ChangeEvent<HTMLElement>) => {

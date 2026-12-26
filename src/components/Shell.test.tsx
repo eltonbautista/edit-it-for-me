@@ -1,9 +1,13 @@
 import { screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import * as cleanup from '../core/cleanup'
 import type { Transcript } from '../core/types'
+import { ProjectContext } from '../state/useProject'
 import { MemoryStore } from '../store/MemoryStore'
 import { loadedState, renderWithProject } from '../test/renderWithProject'
 import { Shell } from './Shell'
+
+vi.mock('../core/cleanup', { spy: true })
 
 const transcript: Transcript = {
   version: 1, clip: 'a.mp4', size: 1, language: 'en', peaks: [], words: [{ start: 0, end: 1, text: 'hello', speaker: null }],
@@ -164,5 +168,26 @@ describe('Shell: the groups of the side column', () => {
     const space = new KeyboardEvent('keydown', { key: ' ', bubbles: true, cancelable: true })
     summary('Look').dispatchEvent(space)
     expect(space.defaultPrevented).toBe(false)
+  })
+})
+
+describe('Shell: the Clean-up group', () => {
+  const words = ['we', 'um', 'go'].map((text, i) => ({ start: i, end: i + 0.8, text, speaker: null }))
+  const state = { ...loadedState('a.mp4 0 3\n', { clips: ['a.mp4'] }), transcripts: { 'a.mp4': { ...transcript, words } } }
+  const summary = () => screen.getByText('Clean-up', { selector: 'summary' })
+  const rows = () => document.querySelectorAll('.clean__row')
+
+  it('works nothing out while closed, and keeps the ticks for the next time it is open', async () => {
+    vi.mocked(cleanup.findCleanups).mockClear()
+    renderWithProject(<Shell />, state)
+    expect(cleanup.findCleanups).not.toHaveBeenCalled()
+    expect(rows()).toHaveLength(0)
+    await userEvent.click(summary())
+    await waitFor(() => expect(rows()).toHaveLength(1))
+    await userEvent.click(screen.getByRole('checkbox', { name: /^um/ }))
+    await userEvent.click(summary())
+    await waitFor(() => expect(rows()).toHaveLength(0))
+    await userEvent.click(summary())
+    expect(await screen.findByRole('checkbox', { name: /^um/ })).not.toBeChecked()
   })
 })
