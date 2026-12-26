@@ -64,9 +64,11 @@ If one names this folder, don't start another: it renders each change by itself,
 It takes minutes (run it in the background) and renders the main video and each short that has changed.
 
 **Before using anything in `exports/`**, make sure it is of the edit as it is now: `FOLDER/status.json` says
-`"state": "idle"`, and `ls -lT 'FOLDER/cuts.txt' 'FOLDER/exports'` shows `reel.srt` newer than your last change. With
-`--watch`, wait 10 seconds and check both again, as a change made during a render starts another. `"failed"` comes with
-the reason. For a short, look at `shorts/NAME.txt` and `NAME.srt` instead. The listing's times are of the edit as written; a render can move them (pauses, beat, length cap), so
+`"state": "idle"`, and `ls -lT 'FOLDER/cuts.txt' 'FOLDER/exports'` shows `reel.srt` newer than your last change (name the
+file you changed: `layers.json`, say, in place of `cuts.txt`). Read the `message` in `status.json` too: if something
+`changed while rendering`, render again; if an export `could not be written`, tell the user why. With `--watch`, wait 10
+seconds and check both again, as a change made during a render starts another. `"failed"` comes with the reason. For a
+short, look at `shorts/NAME.txt` and `exports/NAME.srt` instead. The listing's times are of the edit as written; a render can move them (pauses, beat, length cap), so
 **take every published time from `exports/reel.srt`**, never from the listing.
 
 ## Words to publish
