@@ -3,7 +3,7 @@ import type { KeyboardEvent, MouseEvent, RefObject } from 'react'
 import { mainCamera } from '../core/cameras'
 import { clipName, durationOf, nameOf } from '../core/clipName'
 import { newId } from '../core/id'
-import { chipsFor, isAngle, isMedia, isTitle, momentOf, place as placeLayers, shotsOf } from '../core/layers'
+import { chipsFor, isAngle, isMedia, isTitle, MAX_LAYERS, momentOf, place as placeLayers, shotsOf, TITLE_CHARS } from '../core/layers'
 import { lookup } from '../core/lookup'
 import {
   cleanText, hiddenAtEdges, hiddenBetween, insertCuts, keepComments, NAME_CHARS, paragraphs, removeWords, restoreAfter,
@@ -128,6 +128,15 @@ function quote(words: ScriptWord[]): string {
   return words.length <= 8 ? `"${text(words)}"` : `"${text(words.slice(0, 4))} … ${text(words.slice(-3))}"`
 }
 
+/** What a layer's box edits, as the box would save it. */
+function boxFields(layer: BoxLayer) {
+  if (isTitle(layer)) {
+    const { text, subtitle, style } = layer
+    return { text: cleanText(text, TITLE_CHARS), subtitle: cleanText(subtitle ?? '', TITLE_CHARS) || null, style }
+  }
+  return isMedia(layer) ? { media: layer.media, from: layer.from, placement: layer.placement } : { show: layer.show }
+}
+
 /**
  * The edit as a document: deleting, moving and restoring words changes which footage plays. Correcting a word or
  * naming a speaker changes only the transcript.
@@ -192,6 +201,10 @@ export function ScriptView({ onSeek, currentKey, clipboardRef, keptLayer }: Scri
   if (writing && !writing.isNew && !own.some((layer) => layer.id === writing.layer.id)) setWriting(null)
 
   const moment = momentOf(selected)
+  // a file with more would not load again, so no more are added
+  const full = layers.length >= MAX_LAYERS
+  const fullId = useId()
+  const addBlocked = layersBlocked || !moment || full
   const addTitle = () => {
     if (!moment) return
     const { file, start, end } = moment
@@ -215,16 +228,20 @@ export function ScriptView({ onSeek, currentKey, clipboardRef, keptLayer }: Scri
     const layer = own.find((each) => each.id === id)
     if (layer) openBox(layer, false)
   }
-  const removeLayer = (id: string) => dispatch({ type: 'setLayers', layers: layers.filter((layer) => layer.id !== id) })
+  const removeLayer = (id: string) => {
+    dispatch({ type: 'setLayers', layers: layers.filter((layer) => layer.id !== id) })
+    // its chip, its box and its row in the list all go with it
+    root.current?.focus({ preventScroll: true })
+  }
   const save = (saved: BoxLayer) => {
     if (writing?.isNew) dispatch({ type: 'setLayers', layers: [...layers, saved] })
-    else {
-      // only what the box edits, on the layer as it is now
-      const edited = isTitle(saved)
-        ? { text: saved.text, subtitle: saved.subtitle, style: saved.style }
-        : isMedia(saved) ? { media: saved.media, from: saved.from, placement: saved.placement } : { show: saved.show }
+    else if (writing) {
+      // only what was changed in the box, on the layer as it is now: the rest may have changed on disk meanwhile
+      const opened: Record<string, unknown> = boxFields(writing.layer)
+      const changed = Object.entries(boxFields(saved)).filter(([key, value]) => value !== opened[key])
       const now = own.find((layer) => layer.id === saved.id)
-      if (now && Object.entries(edited).some(([key, value]) => now[key as keyof typeof now] !== value)) {
+      if (now && changed.some(([key, value]) => now[key as keyof typeof now] !== value)) {
+        const edited = Object.fromEntries(changed)
         dispatch({ type: 'setLayers', layers: layers.map((l) => (l.id === saved.id ? { ...l, ...edited } : l)) })
       }
     }
@@ -388,29 +405,34 @@ export function ScriptView({ onSeek, currentKey, clipboardRef, keptLayer }: Scri
       )}
       {words.length > 0 && (
         <ScriptSearch words={words} root={root}>
-          <button type="button" className="btn" disabled={layersBlocked || !moment} title="Select words first: the title shows while they play" onClick={addTitle}>
+          <button type="button" className="btn" disabled={addBlocked} aria-describedby={full ? fullId : undefined} title="Select words first: the title shows while they play" onClick={addTitle}>
             Add title
           </button>
-          <button type="button" className="btn" disabled={layersBlocked || !moment} title="Select words first: a video or picture shows while they play" onClick={addBroll}>
+          <button type="button" className="btn" disabled={addBlocked} aria-describedby={full ? fullId : undefined} title="Select words first: a video or picture shows while they play" onClick={addBroll}>
             Add B-roll
           </button>
           {main !== null && (
-            <button type="button" className="btn" disabled={layersBlocked || !moment || elsewhere} aria-describedby={elsewhere ? whyNot : undefined}
+            <button type="button" className="btn" disabled={addBlocked || elsewhere} aria-describedby={full ? fullId : elsewhere ? whyNot : undefined}
               title="Select words first: another camera shows while they play" onClick={addCameraChange}>
               Change camera
             </button>
           )}
         </ScriptSearch>
       )}
+      {full && words.length > 0 && (
+        <p className="script__hint" id={fullId}>
+          There are {MAX_LAYERS} titles, B-roll and camera changes, the most a project holds. Remove one to add another.
+        </p>
+      )}
       {elsewhere && (
         <p className="script__hint" id={whyNot}>Camera changes go on the main camera, {main}. These words are from {moment.file}.</p>
       )}
       {writing && (() => {
         const box = {
-          on: onWords(writing), isNew: writing.isNew, blocked: layersBlocked, autoFocus: !writing.resumed, onClose: closeBox,
+          on: onWords(writing), isNew: writing.isNew, blocked: layersBlocked || (writing.isNew && full), autoFocus: !writing.resumed, onClose: closeBox,
           onRemove: () => {
+            setWriting(null)
             removeLayer(writing.layer.id)
-            closeBox()
           },
         }
         const keep = (draft: BoxLayer) => keptLayer.keep({ ...writing, draft })

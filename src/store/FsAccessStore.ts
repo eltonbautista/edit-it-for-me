@@ -1,7 +1,8 @@
 import type { Layer, ReelSettings, RenderStatus, Summary, Transcript } from '../core/types'
-import { parseLayers, parseSettings, parseStatus, parseStyle, parseSummary } from './parse'
+import { parseLayers, parseStatus, parseStyle, parseSummary } from './parse'
 import { WATCHED_FILES, WriteConflictError, isClipName, isMediaName } from './ProjectStore'
 import type { ChangeKind, FileRead, LayersRead, ProjectStore, StyleReading } from './ProjectStore'
+import { SettingsFile } from './SettingsFile'
 import { TranscriptFiles } from './TranscriptFiles'
 import { clipName } from '../core/clipName'
 
@@ -29,6 +30,7 @@ export class FsAccessStore implements ProjectStore {
   private readonly there = new Set<string>()
   /** What layers.json held besides its list when last read. */
   private layersRest: Record<string, unknown> = {}
+  private readonly settingsFile = new SettingsFile()
   private readonly transcripts = new TranscriptFiles({
     open: (path) => this.openNested(path),
     write: async (path, text) => {
@@ -83,11 +85,16 @@ export class FsAccessStore implements ProjectStore {
 
   async readSettings(): Promise<ReelSettings | null> {
     const file = await this.readFile(WATCHED_FILES.settings)
-    return file ? parseSettings(file.text) : null
+    return this.settingsFile.read(file?.text ?? null)
   }
 
   async writeSettings(settings: ReelSettings): Promise<void> {
-    await this.writeOwn(WATCHED_FILES.settings, JSON.stringify(settings, null, 2) + '\n')
+    const file = await this.readFile(WATCHED_FILES.settings)
+    const { text, all } = this.settingsFile.merge(file?.text ?? null, settings)
+    // with someone else's change in it, the write is left for the watch to report, so that the app reads it
+    if (all) await this.writeOwn(WATCHED_FILES.settings, text)
+    else await writeFile(this.handle, WATCHED_FILES.settings, text)
+    this.settingsFile.wrote(settings)
   }
 
   async readStatus(): Promise<RenderStatus | null> {

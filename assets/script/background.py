@@ -20,16 +20,18 @@ import numpy as np
 import media
 import models
 import settings
-from render import Backdrop, cache_name, footage_input, keyframes, last_frame_time, replacing, seek_frame, trimmed
+from render import (Backdrop, cache_name, footage_input, footage_size, keyframes, last_frame_time, replacing,
+                    round_half_up, seek_frame, trimmed)
 
-VERSION = 1          # raise when the way a matte is made changes, so it is made again
-SIZE = 192           # the model looks at frames squeezed to this square
+VERSION = 2          # raise when the way a matte is made changes, so it is made again
+SIZE = 192           # the model looks at a square this size, with the frame in it at its own shape
 MATTE = 384          # and its answer is made into a matte of this size, so that the edge can be smooth
 CHUNK = 10           # seconds of footage one kept file covers at most, so a long shot is never all in memory
 NEW = 0.6            # share of a frame's own answer in its matte; the rest is the matte before it
 PERSON = 0.005       # a person fills at least this share of some frame, or there is none
 THREADS = 2          # for the model: easy on a laptop
 NOBODY = 0.5         # a pixel is the person when the model says so more than this
+EDGE = 0.35          # where the matte's edge is, on the model's 0 to 1: it is unsure of clothes more than of walls
 
 Part = Tuple[Path, int, int]   # (clip, first frame, frames), in frames of the reel's rate
 
@@ -69,11 +71,25 @@ def _predict(rgb: np.ndarray) -> np.ndarray:
         cv2.setNumThreads(threads)
 
 
+def _inside(width: int, height: int) -> Tuple[slice, slice]:
+    """
+    The rows and columns of the model's square that a frame of this shape fills. Squeezed to fill the square, a wide
+    frame makes people thin, and the model sees through their clothes; so it has grey bars beside it instead.
+    """
+    scale = SIZE / max(width, height)
+    w, h = (max(1, round_half_up(side * scale)) for side in (width, height))
+    x, y = (SIZE - w) // 2, (SIZE - h) // 2
+    return slice(y, y + h), slice(x, x + w)
+
+
 def _look(src: Path, first: int, frames: int, fps: int) -> np.ndarray:
     """What the model says about each of these frames, as (frames, SIZE, SIZE) bytes."""
     seek_at = seek_frame(keyframes(src), first, fps)
     source, retime = footage_input(src, seek_at, fps, last_frame_time(src))
-    chain = trimmed(frames, fps, first - seek_at) + [f"scale={SIZE}:{SIZE}", "format=rgb24"]
+    rows, columns = _inside(*footage_size(src))
+    chain = trimmed(frames, fps, first - seek_at) + [
+        f"scale={columns.stop - columns.start}:{rows.stop - rows.start}:flags=area", "format=rgb24",
+        f"pad={SIZE}:{SIZE}:{columns.start}:{rows.start}:0x7F7F7F"]
     process = subprocess.Popen(["ffmpeg", "-v", "error", *source, "-map", "0:v:0", "-vf", retime + ",".join(chain),
                                 "-f", "rawvideo", "-"], stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     out = np.zeros((frames, SIZE, SIZE), np.uint8)
@@ -92,14 +108,14 @@ def _look(src: Path, first: int, frames: int, fps: int) -> np.ndarray:
 
 # ---------------------------------------------------------------- what is kept
 
-def _prefix(cache: Path, src: Path, fps: int) -> str:
+def _prefix(src: Path, fps: int) -> str:
     return cache_name("matte", src, VERSION, fps)
 
 
 def _ranges(src: Path, fps: int, cache: Path) -> List[Tuple[int, int, Path]]:
     """The kept answers about a clip, as (first frame, end, file)."""
     out = []
-    for path in cache.glob(f"{_prefix(cache, src, fps)}-*.npz"):
+    for path in cache.glob(f"{_prefix(src, fps)}-*.npz"):
         first, end = path.stem.split("-")[-2:]
         if first.isdigit() and end.isdigit():
             out.append((int(first), int(end), path))
@@ -142,12 +158,17 @@ def _load(path: Path, name: str) -> Optional[np.ndarray]:
     return found
 
 
+def _people(src: Path, answers: np.ndarray) -> np.ndarray:
+    """Which of these answers about a clip see a person."""
+    rows, columns = _inside(*footage_size(src))
+    return (answers[:, rows, columns] > NOBODY * 255).mean(axis=(1, 2)) >= PERSON
+
+
 def _keep(src: Path, first: int, end: int, fps: int, cache: Path) -> np.ndarray:
     answers = _look(src, first, end - first, fps)
     cache.mkdir(parents=True, exist_ok=True)
-    found = (answers > NOBODY * 255).mean(axis=(1, 2)) >= PERSON
-    with replacing(cache / f"{_prefix(cache, src, fps)}-{first}-{end}.npz") as part, part.open("wb") as out:
-        np.savez_compressed(out, answers=answers, person=found)
+    with replacing(cache / f"{_prefix(src, fps)}-{first}-{end}.npz") as part, part.open("wb") as out:
+        np.savez_compressed(out, answers=answers, person=_people(src, answers))
     return answers
 
 
@@ -166,10 +187,11 @@ def matte(src: Path, start: int, frames: int, fps: int, cache: Path) -> Path:
     A grey video, MATTE x MATTE, of where the person is in frames `start` to `start + frames` of the clip: smoothed
     over time from the first of them on, so nothing is carried over from before the shot, and with a soft edge.
     """
-    path = cache / f"{_prefix(cache, src, fps)}-{start}-{start + frames}.mkv"
+    path = cache / f"{_prefix(src, fps)}-{start}-{start + frames}.mkv"
     if path.exists():
         return path
     cache.mkdir(parents=True, exist_ok=True)
+    rows, columns = _inside(*footage_size(src))
     with replacing(path) as part:
         process = subprocess.Popen(["ffmpeg", "-y", "-v", "error", "-f", "rawvideo", "-pix_fmt", "gray", "-s",
                                     f"{MATTE}x{MATTE}", "-r", str(fps), "-i", "-", "-c:v", "ffv1", str(part)],
@@ -180,8 +202,8 @@ def matte(src: Path, start: int, frames: int, fps: int, cache: Path) -> Path:
                 for answer in piece:
                     new = answer.astype(np.float32) / 255
                     smooth = new if smooth is None else NEW * new + (1 - NEW) * smooth
-                    large = cv2.resize(smooth, (MATTE, MATTE), interpolation=cv2.INTER_LINEAR)
-                    edge = cv2.GaussianBlur(np.clip((large - 0.5) * 2 + 0.5, 0, 1), (5, 5), 0)
+                    large = cv2.resize(smooth[rows, columns], (MATTE, MATTE), interpolation=cv2.INTER_LINEAR)
+                    edge = cv2.GaussianBlur(np.clip((large - EDGE) * 2 + 0.5, 0, 1), (5, 5), 0)
                     process.stdin.write((edge * 255 + 0.5).astype(np.uint8).tobytes())
             process.stdin.close()
             if process.wait():
@@ -199,7 +221,7 @@ def has_person(src: Path, start: int, frames: int, fps: int, cache: Path) -> boo
     for at, stop, first, path in _plan(src, start, frames, fps, cache):
         found = None if path is None else _load(path, "person")
         if found is None:
-            found = _keep(src, at, stop, fps, cache).any(axis=(1, 2))   # rare: it was asked and the file is damaged
+            found = _people(src, _keep(src, at, stop, fps, cache))   # rare: it was asked and the file is damaged
         if found[at - first:stop - first].any():
             return True
     return False
@@ -210,7 +232,7 @@ def kept(parts: Sequence[Part], fps: int, cache: Path) -> Set[Path]:
     used: Set[Path] = set()
     for src, start, frames in parts:
         used |= {path for first, end, path in _ranges(src, fps, cache) if first < start + frames and end > start}
-        video = cache / f"{_prefix(cache, src, fps)}-{start}-{start + frames}.mkv"
+        video = cache / f"{_prefix(src, fps)}-{start}-{start + frames}.mkv"
         if video.exists():
             used.add(video)
     return used

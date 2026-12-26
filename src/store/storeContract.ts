@@ -234,6 +234,48 @@ export function runStoreContract(make: MakeHarness): void {
         const { store } = await make({ 'reel.settings.json': '{"fit":"stretch"}' })
         await expect(store.readSettings()).rejects.toThrow(/reel\.settings\.json/)
       })
+      it('writes only what the app changed over a change made meanwhile, which is then reported', async () => {
+        const { store, externalWrite, tick } = await make({ 'reel.settings.json': '{"fit":"blur","mine":1}' })
+        const read = (await store.readSettings())!
+        const seen: ChangeKind[] = []
+        const stop = store.watch((kind) => seen.push(kind), 50)
+        await tick()
+        await externalWrite('reel.settings.json', '{"fit":"blur","duck":false,"mine":2}')
+        await store.writeSettings({ ...read, maxLength: 60 })
+        expect(await store.readSettings()).toEqual({ ...DEFAULT_SETTINGS, fit: 'blur', duck: false, maxLength: 60 })
+        await tick()
+        expect(seen).toEqual(['settings'])
+        stop()
+      })
+      it('keeps an outside change through a second save made before the app has read it', async () => {
+        const { store, externalWrite } = await make({ 'reel.settings.json': '{"fit":"blur"}' })
+        const read = (await store.readSettings())!
+        await externalWrite('reel.settings.json', '{"fit":"blur","duck":false}')
+        await store.writeSettings({ ...read, maxLength: 60 })
+        await store.writeSettings({ ...read, maxLength: 60, fps: 25 })
+        expect(await store.readSettings()).toEqual({ ...DEFAULT_SETTINGS, fit: 'blur', duck: false, maxLength: 60, fps: 25 })
+      })
+      it('keeps a setting it does not know, and does not report a write over nothing new', async () => {
+        const { store, externalWrite, tick } = await make({ 'reel.settings.json': '{"fit":"blur","later":[1]}' })
+        const read = (await store.readSettings())!
+        const seen: ChangeKind[] = []
+        const stop = store.watch((kind) => seen.push(kind), 50)
+        await tick()
+        await store.writeSettings({ ...read, fit: 'crop' })
+        await tick()
+        expect(seen).toEqual([])
+        await externalWrite('reel.settings.json', '{"later":[2]}')
+        await store.writeSettings({ ...read, fit: 'crop', fps: 25 })
+        await externalWrite('reel.settings.json', 'half')
+        await expect(store.writeSettings({ ...read, fit: 'crop', fps: 60 })).rejects.toThrow(/reel\.settings\.json/)
+        stop()
+      })
+      it('writes over a file it could not read, once told to', async () => {
+        const { store } = await make({ 'reel.settings.json': 'not json' })
+        await expect(store.readSettings()).rejects.toThrow()
+        await store.writeSettings(DEFAULT_SETTINGS)
+        expect(await store.readSettings()).toEqual(DEFAULT_SETTINGS)
+      })
     })
 
     describe('transcripts', () => {

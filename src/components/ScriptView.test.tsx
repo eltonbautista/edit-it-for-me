@@ -2,7 +2,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { useEffect, useReducer, useRef } from 'react'
 import { DEFAULT_SETTINGS } from '../core/types'
-import type { AngleLayer, Cut, MediaLayer, TitleLayer, Transcript, Word } from '../core/types'
+import type { AngleLayer, Cut, Layer, MediaLayer, TitleLayer, Transcript, Word } from '../core/types'
 import { useKeptLayer } from '../hooks/useKeptLayer'
 import { projectReducer } from '../state/projectReducer'
 import type { ProjectAction, ProjectState } from '../state/projectReducer'
@@ -968,6 +968,56 @@ describe('ScriptView: titles', () => {
     expect(field('Title')).toHaveValue('Maria Lopez PhD')
     expect(ask).not.toHaveBeenCalled()
     ask.mockRestore()
+  })
+
+  it('saves only what was changed in the box, so a change made to the file meanwhile stays', async () => {
+    const outside = (layer: TitleLayer, modified: number) =>
+      dispatch({ type: 'externalLayers', read: { layers: [layer], modified } })
+    const { user } = setup(CUTS, { layers: [lopez] })
+    await user.click(chip())
+    outside({ ...lopez, text: 'Maria L. Lopez', subtitle: 'Fixed' }, 2)
+    await user.click(save())
+    expect(state.layers).toEqual([{ ...lopez, text: 'Maria L. Lopez', subtitle: 'Fixed' }])
+
+    await user.click(screen.getByRole('button', { name: /^Title Maria L/ }))
+    outside({ ...lopez, text: 'M. Lopez', subtitle: 'Fixed again' }, 3)
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Style' }), 'headline')
+    await user.click(save())
+    expect(state.layers).toEqual([{ ...lopez, text: 'M. Lopez', subtitle: 'Fixed again', style: 'headline' }])
+  })
+
+  it('puts what was typed over a change made to the same field meanwhile', async () => {
+    const { user } = setup(CUTS, { layers: [lopez] })
+    await user.click(chip())
+    await user.clear(field('Title'))
+    await user.type(field('Title'), 'Typed')
+    dispatch({ type: 'externalLayers', read: { layers: [{ ...lopez, text: 'Outside', subtitle: 'Kept' }], modified: 2 } })
+    await user.click(save())
+    expect(state.layers).toEqual([{ ...lopez, text: 'Typed', subtitle: 'Kept' }])
+  })
+
+  it('takes no more once a project holds 500, and says why', async () => {
+    const full = Array.from({ length: 500 }, (_, n): Layer => ({ id: `n${n}`, file: 'b.mp4', start: 1, end: 2, kind: 'future' }))
+    const { user } = setup(CUTS, { layers: full })
+    await drag(user, 'two', 'three')
+    expect(add()).toBeDisabled()
+    expect(screen.getByRole('button', { name: 'Add B-roll' })).toBeDisabled()
+    expect(screen.getByText(/the most a project holds/)).toBeInTheDocument()
+    expect(add()).toHaveAccessibleDescription(/the most a project holds/)
+    dispatch({ type: 'setLayers', layers: full.slice(1) })
+    expect(add()).toBeEnabled()
+    expect(screen.queryByText(/the most a project holds/)).toBeNull()
+  })
+
+  it('gives the focus to the script when a title is removed, from its box or from the list', async () => {
+    const { user } = setup(CUTS, { layers: [lopez, { ...lopez, id: 'u', file: 'c.mp4', text: 'Gone' }] })
+    chip().focus()
+    await user.keyboard('{Enter}')
+    screen.getByRole('button', { name: 'Remove title' }).focus()
+    await user.keyboard('{Enter}')
+    expect(script()).toHaveFocus()
+    await user.click(screen.getByRole('button', { name: 'Remove Gone' }))
+    expect(script()).toHaveFocus()
   })
 
   it('takes no changes while layers.json can not be read', async () => {

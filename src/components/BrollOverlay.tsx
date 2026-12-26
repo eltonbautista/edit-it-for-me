@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { CSSProperties } from 'react'
 import { nameOf } from '../core/clipName'
-import { brollAt, cornerBox, frameAt, frameSize, isMedia, isPicture, isTitle, keepOff, place, shotsOf, titleLines } from '../core/layers'
-import type { Placed, Size } from '../core/layers'
+import { brollAt, cornerBox, frameAt, frameSize, isMedia, isPicture, isTitle, keepOff, place, shotsOf, widestLowerThird } from '../core/layers'
+import type { Placed, Size, Strip } from '../core/layers'
 import type { MediaLayer } from '../core/types'
 import { useClipUrl } from '../hooks/useClipUrl'
 import type { CutPlayerApi } from '../hooks/useCutPlayer'
@@ -13,6 +13,14 @@ const MAX_VIDEOS = 2
 /** How far a playing B-roll video may drift from the edit before it is moved back, in seconds. */
 const DRIFT = 0.25
 
+/** How wide a line is in the bold font the render draws titles with. */
+function measured(text: string, size: number): number {
+  const pen = document.createElement('canvas').getContext('2d')
+  if (!pen) return Infinity // can't tell: keep clear of it
+  pen.font = `bold ${size}px Arial, Helvetica, sans-serif`
+  return pen.measureText(text).width
+}
+
 const keyOf = (p: Placed<MediaLayer>) => `${p.layer.id}\n${p.start}`
 
 interface ItemProps {
@@ -20,7 +28,7 @@ interface ItemProps {
   visible: boolean
   playing: boolean
   /** Text a corner picture keeps clear of, and the render's size, to put it where the render does. */
-  strips: [number, number][]
+  strips: Strip[]
   frame: Size
   fps: number
   frameOf(at: number): number | null
@@ -105,11 +113,11 @@ export function BrollOverlay({ onTick, playing, broken, onBroken }: BrollOverlay
     () => place(layers.filter(isMedia).filter((layer) => !broken.includes(nameOf(layer.media))), shots, fps),
     [layers, broken, shots, fps],
   )
-  const lowerThird = useMemo(
-    () => place(layers.filter(isTitle), shots, fps).some((p) => p.layer.style === 'lower-third' && titleLines(p.layer).length > 0),
-    [layers, shots, fps],
-  )
   const frame = useMemo(() => frameSize(aspect, resolution), [aspect, resolution])
+  const lowerThird = useMemo(
+    () => widestLowerThird(place(layers.filter(isTitle), shots, fps).map((p) => p.layer), frame, measured),
+    [layers, shots, fps, frame],
+  )
   const strips = useMemo(() => keepOff(frame, captions ? captionPosition : null, lowerThird), [frame, captions, captionPosition, lowerThird])
   const frameOf = useCallback((at: number) => frameAt(doc.cuts, durations, shots, fps, at), [doc.cuts, durations, shots, fps])
   // which are wanted and which of those show, as one string: it only redraws when that changes

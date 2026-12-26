@@ -188,7 +188,7 @@ def _camera_picks(folder: Path, s: Dict[str, Any], overlays: Sequence[dict], cam
     return picks
 
 
-def _faces(shots: Sequence, fmt, sizes: Dict[Path, Tuple[int, int]], avoid: Sequence[Tuple[int, int]], cache: Path,
+def _faces(shots: Sequence, fmt, sizes: Dict[Path, Tuple[int, int]], avoid: Sequence[Tuple[int, int, int]], cache: Path,
            say: Callable[[str], None]) -> Dict:
     """render_picture's crops: each thing on screen that is cropped, a whole shot or one panel, follows its faces."""
     m = _imports()

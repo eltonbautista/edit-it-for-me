@@ -13,7 +13,9 @@ sys.path.insert(0, str(SCRIPT_DIR))
 
 import layers  # noqa: E402
 import media  # noqa: E402
-from render import Format, Insert, Shot, Track, corner_box, render_picture  # noqa: E402
+import render  # noqa: E402
+from render import Backdrop, Format, Insert, Panel, Shot, Track, corner_box, render_picture  # noqa: E402
+from test_background import made_up  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
 
@@ -313,3 +315,69 @@ def test_an_hdr_video_is_brought_down_to_the_reels_colours(tmp_path, black):
        "-color_primaries", "bt2020", "-color_trc", "arib-std-b67", "-colorspace", "bt2020nc", str(tmp_path / "hdr.mp4"))
     frame = drawn(tmp_path, [Shot(black, 0, 2)], [Insert(0, 2, tmp_path / "hdr.mp4", 0, "full")])[1]
     assert frame[90, 160] > 100
+
+
+# ---------------------------------------------------------------- many at once
+
+def inserts_at_once(monkeypatch) -> list:
+    """How many B-roll spans each encode is given from here on."""
+    found = []
+    run = render._Encoders.run
+
+    def counted(self, cmd):
+        found.append(cmd[cmd.index("-filter_complex") + 1].count("eof_action=pass"))   # one for each B-roll
+        return run(self, cmd)
+    monkeypatch.setattr(render._Encoders, "run", counted)
+    return found
+
+
+@pytest.mark.parametrize("rate, name, look", [("30", "a.mp4", None), ("60", "a.mp4", "blur"), ("30000/1001", "a.mov", "#20C040")])
+def test_many_spans_over_one_shot_are_a_few_to_an_encode_and_the_picture_is_the_same(tmp_path, monkeypatch, rate,
+                                                                                    name, look):
+    # a square that moves every frame, so that a picture, a crop or a matte a frame out of step shows
+    src = tmp_path / name
+    ff("-f", "lavfi", "-i", f"color=0x283C50:s=320x240:r={rate}:d=5", "-f", "lavfi", "-i", f"color=0xE6C828:s=60x60:r={rate}:d=5",
+       "-filter_complex", "[0][1]overlay=x='mod(t*180,260)':y=90", "-pix_fmt", "yuv420p", "-c:v", "libx264", "-qp", "0",
+       str(src))
+    other = tmp_path / "b.mp4"
+    shutil.copy(src if name == "a.mp4" else numbered(tmp_path / "n.mp4", 150), other)
+    (tmp_path / "broll").mkdir()
+    video = numbered(tmp_path / "broll" / "v.mp4", 90)
+    Image.new("RGB", (64, 48), (250, 250, 250)).save(tmp_path / "broll" / "card.png")
+    Image.new("RGBA", (40, 20), (200, 30, 30, 255)).save(tmp_path / "text.png")
+    masks = []
+    for n in range(120):
+        mask = np.zeros((240, 320), np.uint8)
+        mask[60:200, (n * 6) % 240:(n * 6) % 240 + 80] = 255
+        masks.append(mask)
+    asked = []
+    behind = None
+    if look:
+        made = made_up(tmp_path, masks, look)
+        behind = Backdrop(look, (look,), lambda *part: asked.append(part) or made.matte(*part))
+    fmt = Format(240, 240, 30)
+    split = (Panel(src, 7, (0.0, 0.0, 1.0, 1.0)), Panel(other, 12, (0.66, 0.66, 0.3, 0.3)))
+    shots = [Shot(src, 7, 90, split), Shot(src, 110, 6)]
+    crops = {(shots[0], 0): "240:240:x='40*(1+sin(t*5))':y=0"}
+    inserts = [Insert(3 + 11 * n, 5, video, 3 + 11 * n, "full") for n in range(8)]
+    inserts += [Insert(6 + 25 * n, 14, tmp_path / "broll" / "card.png", 0, "corner") for n in range(3)]
+    inserts.append(Insert(75, 21, video, 4, "corner"))
+    tracks = [Track(10, 10, ((0, 40, tmp_path / "text.png"), (50, 46, tmp_path / "text.png")))]
+
+    def made_with(folder):
+        out = render_picture(shots, fmt, "crop", tmp_path / folder, crops, lambda _: None, tracks, inserts, behind=behind)
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(out), "-f", "rawvideo", "-pix_fmt", "rgb24", "-"],
+                             check=True, capture_output=True).stdout
+        return np.frombuffer(raw, np.uint8).reshape(-1, 240, 240, 3).astype(int)
+
+    at_once = inserts_at_once(monkeypatch)
+    got = made_with("split")
+
+    assert max(at_once) <= 2 and len(got) == 96
+    parts = set(asked)
+    monkeypatch.setattr(render, "BROLL_AT_ONCE", 100)
+    whole = made_with("whole")
+    assert max(at_once) == 12                                  # the check does see them
+    # the encoder differs a little where one stretch ends and the next begins; a frame out of step differs a lot
+    assert max((np.abs(a - b).max(axis=2) > 60).sum() for a, b in zip(got, whole)) < 40
+    assert parts == set(asked)                                 # each matte is of a whole shot: smoothing runs through

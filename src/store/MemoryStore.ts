@@ -1,9 +1,10 @@
 import { clipName } from '../core/clipName'
 import type { Layer, ReelSettings, RenderStatus, Summary, Transcript } from '../core/types'
-import { parseLayers, parseSettings, parseStatus, parseStyle, parseSummary } from './parse'
+import { parseLayers, parseStatus, parseStyle, parseSummary } from './parse'
 import { WATCHED_FILES, isClipName, isMediaName } from './ProjectStore'
 import { WriteConflictError } from './ProjectStore'
 import type { ChangeKind, FileRead, LayersRead, ProjectStore, StyleReading } from './ProjectStore'
+import { SettingsFile } from './SettingsFile'
 import { TranscriptFiles } from './TranscriptFiles'
 
 interface Watcher {
@@ -22,6 +23,7 @@ export class MemoryStore implements ProjectStore {
   private readonly watchers = new Set<Watcher>()
   private clock = 1000
   private layersRest: Record<string, unknown> = {}
+  private readonly settingsFile = new SettingsFile()
   private readonly transcripts = new TranscriptFiles({
     open: async (path) => {
       const entry = this.files.get(path)
@@ -95,12 +97,14 @@ export class MemoryStore implements ProjectStore {
   }
 
   async readSettings(): Promise<ReelSettings | null> {
-    const file = this.read('reel.settings.json')
-    return file ? parseSettings(file.text) : null
+    return this.settingsFile.read(this.read('reel.settings.json')?.text ?? null)
   }
 
   async writeSettings(settings: ReelSettings): Promise<void> {
-    this.writeOwn('reel.settings.json', JSON.stringify(settings, null, 2) + '\n')
+    const { text, all } = this.settingsFile.merge(this.read('reel.settings.json')?.text ?? null, settings)
+    if (all) this.writeOwn('reel.settings.json', text)
+    else this.put('reel.settings.json', text)
+    this.settingsFile.wrote(settings)
   }
 
   async readStatus(): Promise<RenderStatus | null> {

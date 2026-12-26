@@ -71,18 +71,23 @@
     "drawn": [["a", 0, 30, 0], ["b", 30, 30, 45], ["a", 60, 30, 60], ["e", 200, 30, 15], ["d", 10, 20, 0], ["c", 30, 20, 80]]
   },
   "corner": {
-    "about": "Where a corner picture goes, in the reel's pixels: at most 30% of the frame's width and of its height, 4% of the width from the right and the bottom, raised clear of the captions and, when the reel has one, the lower third.",
+    "about": "Where a corner picture goes, in the reel's pixels: at most 30% of the frame's width and of its height, 4% of the width from the right and the bottom, raised clear of the captions and, when one of the reel's reaches that far to the right, the lower third. lowerThird is how wide the widest line of its text is in the reel's pixels, or null for none.",
     "cases": [
-      { "name": "a wide one in a tall reel is 30% of the width", "aspect": "9:16", "resolution": 1080, "media": [1920, 1080], "captions": "bottom", "lowerThird": true, "box": [712, 1694, 324, 182] },
-      { "name": "a tall one in a tall reel goes above the captions and the lower third", "aspect": "9:16", "resolution": 1080, "media": [1080, 1920], "captions": "bottom", "lowerThird": true, "box": [712, 452, 324, 576] },
-      { "name": "bottom right when nothing is drawn there", "aspect": "16:9", "resolution": 720, "media": [640, 360], "captions": null, "lowerThird": false, "box": [844, 452, 384, 216] },
-      { "name": "above the captions", "aspect": "16:9", "resolution": 720, "media": [640, 360], "captions": "bottom", "lowerThird": false, "box": [844, 296, 384, 216] },
-      { "name": "above the captions and the lower third", "aspect": "16:9", "resolution": 720, "media": [640, 360], "captions": "bottom", "lowerThird": true, "box": [844, 110, 384, 216] },
-      { "name": "above the lower third, under captions at the top", "aspect": "16:9", "resolution": 720, "media": [640, 360], "captions": "top", "lowerThird": true, "box": [844, 260, 384, 216] },
-      { "name": "captions in the middle and a lower third", "aspect": "16:9", "resolution": 720, "media": [640, 360], "captions": "middle", "lowerThird": true, "box": [844, 64, 384, 216] },
-      { "name": "a tall one in a wide reel is narrowed to 30% of the height", "aspect": "16:9", "resolution": 720, "media": [1080, 1920], "captions": null, "lowerThird": false, "box": [1106, 452, 122, 216] },
-      { "name": "a square reel", "aspect": "1:1", "resolution": 720, "media": [301, 201], "captions": "bottom", "lowerThird": true, "box": [474, 182, 216, 144] },
-      { "name": "4:5 at 4K", "aspect": "4:5", "resolution": 2160, "media": [500, 500], "captions": "bottom", "lowerThird": true, "box": [1426, 500, 648, 648] }
+      { "name": "a wide one in a tall reel is 30% of the width", "aspect": "9:16", "resolution": 1080, "media": [1920, 1080], "captions": "bottom", "lowerThird": 9999, "box": [712, 1694, 324, 182] },
+      { "name": "a tall one in a tall reel goes above the captions and the lower third", "aspect": "9:16", "resolution": 1080, "media": [1080, 1920], "captions": "bottom", "lowerThird": 9999, "box": [712, 452, 324, 576] },
+      { "name": "bottom right when nothing is drawn there", "aspect": "16:9", "resolution": 720, "media": [640, 360], "captions": null, "lowerThird": null, "box": [844, 452, 384, 216] },
+      { "name": "above the captions", "aspect": "16:9", "resolution": 720, "media": [640, 360], "captions": "bottom", "lowerThird": null, "box": [844, 296, 384, 216] },
+      { "name": "above the captions and the lower third", "aspect": "16:9", "resolution": 720, "media": [640, 360], "captions": "bottom", "lowerThird": 9999, "box": [844, 110, 384, 216] },
+      { "name": "above the lower third, under captions at the top", "aspect": "16:9", "resolution": 720, "media": [640, 360], "captions": "top", "lowerThird": 9999, "box": [844, 260, 384, 216] },
+      { "name": "captions in the middle and a lower third", "aspect": "16:9", "resolution": 720, "media": [640, 360], "captions": "middle", "lowerThird": 9999, "box": [844, 64, 384, 216] },
+      { "name": "a tall one in a wide reel is narrowed to 30% of the height", "aspect": "16:9", "resolution": 720, "media": [1080, 1920], "captions": null, "lowerThird": null, "box": [1106, 452, 122, 216] },
+      { "name": "a square reel", "aspect": "1:1", "resolution": 720, "media": [301, 201], "captions": "bottom", "lowerThird": 9999, "box": [474, 182, 216, 144] },
+      { "name": "4:5 at 4K", "aspect": "4:5", "resolution": 2160, "media": [500, 500], "captions": "bottom", "lowerThird": 9999, "box": [1426, 500, 648, 648] },
+      { "name": "a short lower third ends before the picture, so it stays at the bottom", "aspect": "16:9", "resolution": 720, "media": [640, 360], "captions": null, "lowerThird": 700, "box": [844, 452, 384, 216] },
+      { "name": "a long lower third reaches under the picture, which moves up", "aspect": "16:9", "resolution": 720, "media": [640, 360], "captions": null, "lowerThird": 750, "box": [844, 260, 384, 216] },
+      { "name": "a short lower third in a tall reel", "aspect": "9:16", "resolution": 1080, "media": [1080, 1920], "captions": null, "lowerThird": 300, "box": [712, 1300, 324, 576] },
+      { "name": "a short lower third in a square reel", "aspect": "1:1", "resolution": 720, "media": [301, 201], "captions": null, "lowerThird": 200, "box": [474, 546, 216, 144] },
+      { "name": "a short lower third in a 4:5 reel", "aspect": "4:5", "resolution": 2160, "media": [500, 500], "captions": null, "lowerThird": 300, "box": [1426, 1966, 648, 648] }
     ]
   }
 }

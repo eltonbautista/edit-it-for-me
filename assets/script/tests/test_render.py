@@ -90,6 +90,16 @@ def test_eighty_small_cuts_have_exactly_the_planned_frames_and_no_gaps(tmp_path)
         assert abs(w.getnframes() - sum(shot.frames for shot in shots) * 1600) <= 1
 
 
+def test_the_timing_does_not_creep_over_many_shots(tmp_path, source):
+    shots = [Shot(source, 0, 2 + n % 10) for n in range(300)]   # ten files to encode, joined 30 times each
+
+    picture = render_picture(shots, SMALL, "crop", tmp_path / "cache", say=lambda _: None)
+
+    times = frame_times(picture)
+    assert len(times) == sum(shot.frames for shot in shots)
+    assert np.abs(np.array(times) - times[0] - np.arange(len(times)) / 30).max() < 0.001
+
+
 def test_a_shot_shows_the_frames_it_asked_for(tmp_path):
     # each frame is a flat grey that says which frame it is (the greys repeat every 23 frames)
     source = tmp_path / "count.mp4"

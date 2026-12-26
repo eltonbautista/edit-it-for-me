@@ -215,15 +215,24 @@ def camera_changes(placed: Sequence[Placed], picks: Mapping[str, int]) -> List[T
     return [(start, frames, picks[posixpath.normpath(p.layer["show"])]) for start, frames, p in in_turn(mine)]
 
 
-def keep_off(placed: Sequence[Placed], fmt: Format, captions_at: Optional[str]) -> List[Tuple[int, int]]:
-    """(top, bottom) of where text is drawn low enough for a picture in the corner to meet it."""
+def keep_off(placed: Sequence[Placed], fmt: Format, captions_at: Optional[str]) -> List[Tuple[int, int, int]]:
+    """
+    (top, bottom, right) of the text that is drawn low enough for a picture in the corner to meet it: the captions,
+    as wide as they can be, and the widest of the lower thirds.
+    """
     strips = []
     if captions_at:
-        _, height, _, y = captions.band(fmt, captions_at)
-        strips.append((y, y + height))
-    if any(p.layer["kind"] == "title" and p.layer["style"] == "lower-third" and _lines(p.layer) for p in placed):
+        width, height, x, y = captions.band(fmt, captions_at)
+        strips.append((y, y + height, x + width))
+    third = [_lines(p.layer) for p in placed
+             if p.layer["kind"] == "title" and p.layer["style"] == "lower-third" and _lines(p.layer)]
+    if third:
+        short_side = min(fmt.width, fmt.height)
+        width, _, x, _ = captions.band(fmt, captions_at or "bottom")
         y = _title_top("lower-third", fmt, captions_at)
-        strips.append((y, y + _height("lower-third", min(fmt.width, fmt.height))))
+        widest = max(_measured(lines, "lower-third", short_side)[2] for lines in third)
+        box = round(short_side * RULE) + 2 * round(short_side * PAD_X) + round(widest)   # as _draw draws it
+        strips.append((y, y + _height("lower-third", short_side), x + min(width, box)))
     return strips
 
 
@@ -260,21 +269,26 @@ def _lines(layer: dict) -> List[Tuple[str, int]]:
     return out
 
 
+def _measured(lines: Sequence[Tuple[str, int]], style: str, short_side: int,
+              sizes: Optional[Sequence[int]] = None) -> Tuple[list, List[int], float]:
+    """(fonts, sizes, width of the widest line) of a title's lines, at its style's own sizes unless others are given."""
+    wide = captions.needs_wide("".join(line for line, _ in lines))
+    sizes = list(sizes or (round(short_side * size) for size, _ in LOOKS[style]))
+    fonts = [captions.find_font(size, wide) for size in sizes]
+    return fonts, sizes, max(fonts[level].getlength(line) for line, level in lines)
+
+
 def _draw(lines: Sequence[Tuple[str, int]], style: str, color: str, short_side: int, width: int,
           height: int) -> Image.Image:
     """A transparent image of one title, shrunk until it fits. It sits at the bottom left, or the top middle."""
-    wide = captions.needs_wide("".join(line for line, _ in lines))
     third = style == "lower-third"
     pad_x, pad_y, rule = (round(short_side * share) for share in (PAD_X, PAD_Y[style], RULE))
     room = width - 2 * pad_x - (rule if third else 0)
-    sizes = [round(short_side * size) for size, _ in LOOKS[style]]
-    while True:
-        fonts = [captions.find_font(size, wide) for size in sizes]
-        widest = max(fonts[level].getlength(line) for line, level in lines)
-        if widest <= room or max(sizes) <= 1:
-            break
+    fonts, sizes, widest = _measured(lines, style, short_side)
+    while widest > room and max(sizes) > 1:
         factor = room / widest
-        sizes = [max(1, min(size - 1, int(size * factor))) for size in sizes]
+        fonts, sizes, widest = _measured(lines, style, short_side,
+                                         [max(1, min(size - 1, int(size * factor))) for size in sizes])
 
     img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)

@@ -145,7 +145,14 @@ def inside(folder: Path, name: str, where: str) -> Path:
     (an absolute path, "..", or a link), so a shared project can't make the scripts read other files.
     """
     path = folder / name
-    if folder.resolve() not in path.resolve().parents:
+    try:
+        outside = folder.resolve() not in path.resolve().parents
+        path.stat()
+    except (FileNotFoundError, NotADirectoryError):
+        pass   # not there: for the caller to say
+    except (OSError, RuntimeError) as err:   # too long, say, or links that go round (RuntimeError before Python 3.13)
+        raise SystemExit(f"{where}: {name} can't be used as a file name: {getattr(err, 'strerror', None) or err}")
+    if outside:
         raise SystemExit(f"{where}: {name} is outside the project folder. Put the file in the folder and name it there.")
     return path
 

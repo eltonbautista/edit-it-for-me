@@ -167,13 +167,6 @@ def fit(main: np.ndarray, other: np.ndarray) -> Tuple[float, float, float]:
     return float(start), float(drift), float(min(np.median(alikes), 1.0))
 
 
-def offset(main: np.ndarray, other: np.ndarray) -> Tuple[float, float]:
-    """(seconds to add to main time to get other time, confidence 0-1), at the middle of what both recorded."""
-    start, drift, confidence = fit(main, other)
-    middle = (max(0.0, -start) + min(len(main) * STEP, len(other) * STEP - start)) / 2
-    return start + drift * middle, confidence
-
-
 def _kept(store: Path) -> Dict[str, List[float]]:
     """What earlier renders measured. The file may come with a shared project, so anything odd is not believed."""
     try:

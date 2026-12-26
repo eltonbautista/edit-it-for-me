@@ -10,6 +10,8 @@ import type { AngleLayer, Cut, Layer, LayerBase, MediaLayer, ReelSettings, Title
 
 /** Characters in a title, and in its second line: MAX_TEXT in layers.py. */
 export const TITLE_CHARS = 100
+/** The most layers a project holds; layers.py refuses more. */
+export const MAX_LAYERS = 500
 /** MIN_SECONDS in layers.py: less than this left of a layer at the edge of a cut is not shown. */
 const MIN_SECONDS = 0.1
 /** How many characters a line of each style holds: the title's, then the second line's (LOOKS in layers.py). */
@@ -146,43 +148,64 @@ export function frameSize(aspect: ReelSettings['aspect'], resolution: number): S
   return { width: roundEven((across * scale) / 2) * 2, height: roundEven((down * scale) / 2) * 2 }
 }
 
+/** A stretch of text a corner picture keeps off, as [top, bottom, right]: it starts at the left of the frame. */
+export type Strip = [number, number, number]
+
 /**
- * The strips of the frame, as [top, bottom], where text is drawn low enough for a corner picture to meet it: the
- * captions, and the lower third when the reel has one. As captions.band and layers._title_top measure them.
+ * The width of the widest line of the lower thirds, in the reel's pixels, or null when there is none. `measure` gives
+ * a line's width in the bold font at a size. As layers._measured does.
  */
-export function keepOff(frame: Size, captionsAt: ReelSettings['captionPosition'] | null, lowerThird: boolean): [number, number][] {
+export function widestLowerThird(layers: TitleLayer[], frame: Size, measure: (text: string, size: number) => number): number | null {
+  const short = Math.min(frame.width, frame.height)
+  const widths = layers
+    .filter((layer) => layer.style === 'lower-third')
+    .flatMap(titleLines)
+    .map(({ text, level }) => measure(text, roundEven(short * [0.052, 0.036][level])))
+  return widths.length ? Math.max(...widths) : null
+}
+
+/**
+ * The text that is drawn low enough for a corner picture to meet it: the captions, as wide as they can be, and the
+ * lower third when the reel has one, `lowerThird` being the width of its widest line. As layers.keep_off.
+ */
+export function keepOff(frame: Size, captionsAt: ReelSettings['captionPosition'] | null, lowerThird: number | null): Strip[] {
   const short = Math.min(frame.width, frame.height)
   const [topEdge, bottomEdge] = frame.height > frame.width ? [0.12, 0.2] : [0.08, 0.08]
   const captionHeight = roundEven(Math.max(24, short * 0.062) * 1.6) * 2
   const captionY = (position: ReelSettings['captionPosition']) =>
     roundEven({ top: frame.height * topEdge, middle: (frame.height - captionHeight) / 2, bottom: frame.height * (1 - bottomEdge) - captionHeight }[position] / 2) * 2
-  const strips: [number, number][] = []
-  if (captionsAt) strips.push([captionY(captionsAt), captionY(captionsAt) + captionHeight])
-  if (lowerThird) {
+  const margin = roundEven((frame.width * 0.05) / 2) * 2
+  const right = frame.width - margin
+  const strips: Strip[] = []
+  if (captionsAt) strips.push([captionY(captionsAt), captionY(captionsAt) + captionHeight, right])
+  if (lowerThird !== null) {
     // two lines of each size and the box's padding: _height in layers.py
     const height = [0.052, 0.036].reduce((sum, size) => sum + 2 * roundEven(roundEven(short * size) * 1.25), 0) + 2 * roundEven(short * 0.015)
     const above = captionsAt === 'bottom' ? captionY('bottom') - roundEven(short * 0.01) : frame.height * (1 - bottomEdge)
     const y = Math.floor(Math.trunc(above - height) / 2) * 2
-    strips.push([y, y + height])
+    // the accent bar, the padding either side and the text, which is shrunk when it would be wider than the frame
+    const box = roundEven(short * 0.012) + 2 * roundEven(short * 0.025) + roundEven(lowerThird)
+    strips.push([y, y + height, Math.min(right, margin + box)])
   }
   return strips
 }
 
 /**
  * Where a corner picture of this shape goes: at most 30% of the frame each way, at the bottom right, or as far up from
- * there as it takes to clear the strips in `avoid`. corner_box in render.py.
+ * there as it takes to clear the text in `avoid` that reaches that far to the right. corner_box in render.py.
  */
-export function cornerBox(frame: Size, width: number, height: number, avoid: [number, number][]) {
+export function cornerBox(frame: Size, width: number, height: number, avoid: Strip[]) {
   const scale = Math.min((frame.width * 0.3) / width, (frame.height * 0.3) / height)
   const [w, h] = [width, height].map((side) => Math.max(2, roundHalfUp((side * scale) / 2) * 2))
   const margin = roundHalfUp(frame.width * 0.04)
   const gap = roundHalfUp(Math.min(frame.width, frame.height) * 0.01)
   let bottom = frame.height - margin
-  for (const [top, end] of [...avoid].sort((a, b) => b[0] - a[0])) {
-    if (bottom > top && bottom - h < end) bottom = top - gap
-  }
   const even = (x: number) => Math.floor(x / 2) * 2
-  return { x: even(frame.width - margin - w), y: even(Math.max(margin, bottom - h)), width: w, height: h }
+  const x = even(frame.width - margin - w)
+  for (const [top, end, right] of [...avoid].sort((a, b) => b[0] - a[0])) {
+    if (right + gap > x && bottom > top && bottom - h < end) bottom = top - gap
+  }
+  return { x, y: even(Math.max(margin, bottom - h)), width: w, height: h }
 }
 
 /** At most two lines of about `chars`, longer when the text needs it, rather than one very long one. */

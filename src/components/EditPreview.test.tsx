@@ -212,6 +212,22 @@ describe('EditPreview: B-roll', () => {
     for (const [i, share] of [left, top, width, height].entries()) expect(parseFloat(share)).toBeCloseTo(wanted[i], 2)
   })
 
+  it.each([['a long one', 'Head of research at the Institute for Coastal Studies', 260], ['a short one', 'Bo', 452]])(
+    'keeps a corner picture above %s only when it reaches that far', async (_, text, y) => {
+      const pen = { font: '', measureText: (line: string) => ({ width: line.length * 40 }) }
+      const canvas = vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(pen as unknown as CanvasRenderingContext2D)
+      const third: TitleLayer = { id: 't', file: 'a.mp4', start: 1, end: 2, kind: 'title', text, subtitle: null, style: 'lower-third' }
+      const { container, tick } = open([broll('1', 0, 3, 'logo.png', { placement: 'corner' }), third],
+        { aspect: '16:9', resolution: 720, captions: true, captionPosition: 'top' })
+      tick(1)
+      await waitFor(() => expect(items(container)).toHaveLength(1))
+      const picture = items(container)[0] as HTMLImageElement
+      Object.defineProperties(picture, { naturalWidth: { value: 640 }, naturalHeight: { value: 360 } })
+      fireEvent.load(picture)
+      expect(parseFloat(picture.style.top)).toBeCloseTo((y / 720) * 100, 2)
+      canvas.mockRestore()
+    })
+
   it('says which can not be played or is not there, and leaves the edit playing', async () => {
     const { container, tick, player } = open([broll('1', 0, 3, 'b.mp4'), broll('2', 0, 3, 'gone.png', { placement: 'corner' })])
     tick(1)

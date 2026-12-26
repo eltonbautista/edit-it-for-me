@@ -205,3 +205,11 @@ def test_bad_cameras_are_refused(angles):
 def test_a_layout_there_is_none_of_is_refused():
     with pytest.raises(SystemExit, match='"angleLayout"'):
         settings.parse('{"angleLayout": "grid"}')
+
+
+@pytest.mark.parametrize("name", ["n" * 300 + ".png", "sub/" + "é" * 300 + ".mp4", "loop/a.mp4"])
+def test_a_name_the_system_refuses_is_said_plainly(tmp_path, name):
+    (tmp_path / "loop").symlink_to("loop")
+    (tmp_path / "sub").mkdir()
+    with pytest.raises(SystemExit, match="^layers.json: .* can't be used as a file name"):
+        settings.inside(tmp_path, name, "layers.json")

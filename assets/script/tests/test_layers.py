@@ -3,6 +3,7 @@ import os
 import shutil
 import subprocess
 import sys
+from types import SimpleNamespace
 from pathlib import Path
 
 import numpy as np
@@ -62,17 +63,19 @@ def test_shared_cases_for_which_broll_is_drawn(tmp_path):
 
 
 @pytest.mark.parametrize("case", CASES["corner"]["cases"], ids=lambda case: case["name"])
-def test_shared_cases_for_the_corner_picture(tmp_path, case):
+def test_shared_cases_for_the_corner_picture(tmp_path, monkeypatch, case):
     fmt = output_format(case["aspect"], case["resolution"], 30)
     placed = [layers.Placed(broll(placement="corner"), 0, 30)]
-    if case["lowerThird"]:
+    if case["lowerThird"] is not None:   # the width of its text is given, whatever the fonts here are
         placed.append(layers.Placed(layer(), 0, 30))
+        font = SimpleNamespace(getlength=lambda line: case["lowerThird"])
+        monkeypatch.setattr(captions, "find_font", lambda size, wide=False: font)
     avoid = layers.inserts(placed, fmt, tmp_path, case["captions"])[0].avoid
     x, y, width, height = corner_box(fmt, *case["media"], avoid)
     assert [x, y, width, height] == case["box"]
     assert 0 <= x < x + width <= fmt.width and 0 <= y < y + height <= fmt.height
-    for top, bottom in avoid:
-        assert y + height <= top or y >= bottom
+    for top, bottom, right in avoid:
+        assert y + height <= top or y >= bottom or x >= right
 
 
 @pytest.mark.parametrize("case", CASES["wrap"], ids=lambda case: case["text"][:20])
@@ -149,6 +152,28 @@ def test_long_titles_stay_inside_the_frame_and_off_the_captions_and_each_other(t
             _, height, _, y = captions.band(fmt, position)
             for _, top, _, bottom in boxes:
                 assert bottom <= y or top >= y + height, (position, top, bottom, y, height)
+
+
+@pytest.mark.parametrize("text", ["Maria", LONG])
+@pytest.mark.parametrize("aspect", SHAPES)
+def test_a_corner_picture_never_covers_the_captions_or_a_lower_third(tmp_path, aspect, text):
+    fmt = output_format(aspect, 720, 30)
+    both = placed(layer(text=text))
+    for position in ("bottom", "middle", "top", None):
+        x, y, width, height = corner_box(fmt, 640, 360, layers.keep_off(both, fmt, position))
+        track = layers.title_tracks(both, fmt, "#FFD400", tmp_path, position)[0]
+        left, top, right, bottom = box(track.items[0][2], track)
+        assert x >= right or y >= bottom or y + height <= top, position
+        if position:
+            _, strip, _, at = captions.band(fmt, position)
+            assert y >= at + strip or y + height <= at, position
+
+
+def test_a_short_lower_third_does_not_move_the_corner_picture_off_the_bottom():
+    fmt = output_format("16:9", 720, 30)
+    bottom = corner_box(fmt, 640, 360)
+    assert corner_box(fmt, 640, 360, layers.keep_off(placed(layer(text="Maria")), fmt, None)) == bottom
+    assert corner_box(fmt, 640, 360, layers.keep_off(placed(layer(text=LONG)), fmt, None))[1] < bottom[1]
 
 
 @pytest.mark.parametrize("text", ["Party 🎉🎉", "研究主任 王小明", "مرحبا", "𝔘𝔫𝔦𝔠𝔬𝔡𝔢 \ue000", "x" * 100, "a\x07b\ud800c"])

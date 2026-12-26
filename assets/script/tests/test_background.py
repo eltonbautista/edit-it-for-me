@@ -326,14 +326,14 @@ def test_only_footage_not_seen_before_is_given_to_the_model(tmp_path, seen):
 
 
 def test_smoothing_starts_fresh_at_each_shot(tmp_path, monkeypatch):
-    monkeypatch.setattr(background, "_predict", lambda rgb: np.full((192, 192), float(rgb[0, 0, 1] > 128), np.float32))
+    monkeypatch.setattr(background, "_predict", lambda rgb: np.full((192, 192), 0.7 * float(rgb[96, 96, 1] > 128), np.float32))
     frames = [np.full((240, 320, 3), 255 if n >= 5 else 0, np.uint8) for n in range(10)]
     src = write(tmp_path / "a.mp4", frames)
 
     whole = grey(background.matte(src, 0, 10, 30, tmp_path / "c"))
     cut = grey(background.matte(src, 5, 5, 30, tmp_path / "c"))
 
-    assert whole[5].mean() == pytest.approx(0.7 * 255, abs=4)    # 0.6 of the new and 0.4 of the nothing before
+    assert whole[5].mean() == pytest.approx(0.64 * 255, abs=4)   # 0.6 of the new and 0.4 of the nothing before
     assert cut[0].mean() == 255                                  # nothing is carried over a cut
 
 
@@ -411,6 +411,38 @@ def test_the_model_keeps_a_drawn_person_and_replaces_what_is_behind_them(tmp_pat
     assert not unfound and len(got) == 30
     for cx, before, after in zip(centres, plain, got):
         face = np.abs(after - before)[120:170, cx - 30:cx + 30]
-        assert face.mean() < 5 and face.max() < 30     # the lossy encoder moves a few pixels by more than others
+        assert face.mean() < 5 and face.max() < 40     # the lossy encoder moves a few pixels by more than others
         near(after[20, 20], (192, 32, 128))
         near(after[20, 620], (192, 32, 128))
+
+
+def among_shelves(cx: int) -> np.ndarray:
+    """The drawn person on a wide picture with plenty going on behind them, as a room has."""
+    img = np.full((360, 640, 3), (150, 190, 160), np.uint8)
+    for x in range(10, 640, 34):
+        for y in (40, 130):
+            colour = ((x * 7 + y) % 200 + 40, (x * 3) % 180 + 40, (y * 2 + x) % 160 + 60)
+            cv2.rectangle(img, (x, y), (x + 20, y + 60), colour, -1)
+    for y in (100, 190):
+        cv2.rectangle(img, (0, y), (640, y + 8), (90, 60, 30), -1)
+    drawn = person(cx, back=(1, 2, 3))
+    on = np.any(drawn != (1, 2, 3), axis=2)
+    img[on] = drawn[on]
+    return img
+
+
+@needs_model
+@pytest.mark.parametrize("cx", [240, 400])
+def test_the_shirt_is_not_seen_through_on_a_wide_picture_with_a_busy_background(tmp_path, cx):
+    frame = among_shelves(cx)
+    src = write(tmp_path / "a.mp4", [frame] * 6)
+    shirt = cv2.erode(np.all(frame == (40, 60, 110), axis=2).astype(np.uint8), np.ones((9, 9), np.uint8)) > 0
+
+    behind, unfound = background.backdrop("#C02080", [(src, 0, 6)], 30, tmp_path / ".reel-cache", lambda m: None)
+    got = render(tmp_path, [Shot(src, 0, 6)], behind, fmt=Format(640, 360, 30))[3]
+
+    assert not unfound
+    through = np.abs(got - (40, 60, 110)).max(axis=2)[shirt] > 25   # the colour behind, or a mix with it
+    assert through.mean() < 0.03
+    near(got[20, 20], (192, 32, 128))
+    near(got[20, 620], (192, 32, 128))

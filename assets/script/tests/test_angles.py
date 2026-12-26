@@ -15,7 +15,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 import angles  # noqa: E402
 import layers  # noqa: E402
 import reframe  # noqa: E402
-from angles import Angle, direct, offset  # noqa: E402
+from angles import Angle, direct, fit  # noqa: E402
 from render import Format, Panel, Shot, corner_box, panel_box, render_picture  # noqa: E402
 
 needs_ffmpeg = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
@@ -57,14 +57,14 @@ def test_the_offset_is_found_within_20_ms(seconds):
     main = recorded(heard, 5, 30, 2, noise=-50, gain=0)
     other = recorded(heard, 5 - seconds, 33, 3, noise=-38, gain=-9)
 
-    found, confidence = offset(main, other)
+    found, _, confidence = fit(main, other)
 
     assert abs(found - seconds) <= 0.02 and confidence >= angles.SURE
 
 
 def test_unrelated_sound_is_not_lined_up():
-    assert offset(talk(40, 1), talk(40, 2))[1] < angles.SURE
-    assert offset(talk(1200, 3), talk(900, 4))[1] < angles.SURE
+    assert fit(talk(40, 1), talk(40, 2))[2] < angles.SURE
+    assert fit(talk(1200, 3), talk(900, 4))[2] < angles.SURE
 
 
 @pytest.mark.parametrize("drift", [0.3 / 3600, -0.3 / 3600])
@@ -73,7 +73,7 @@ def test_two_clocks_that_drift_apart_stay_within_a_frame_for_an_hour(drift):
     main = recorded(heard, 0, 3600, 6, noise=-50, gain=0)
     other = recorded(heard, -2.0, 3650, 7, drift=drift)
 
-    start, found, confidence = angles.fit(main, other)
+    start, found, confidence = fit(main, other)
 
     assert confidence >= angles.SURE
     for t in (0, 1800, 3600):
@@ -87,7 +87,7 @@ def test_places_with_no_usable_sound_are_ignored():
     other = recorded(heard, 1.5, 690, 10)
     other[50000:] = -90        # and a recorder that heard nothing for the last part
 
-    found, confidence = offset(main, other)
+    found, _, confidence = fit(main, other)
 
     assert abs(found + 1.5) <= 0.02 and confidence >= angles.SURE
 
@@ -98,7 +98,7 @@ def test_a_camera_may_cover_only_part_of_the_main_one(start, seconds):
     main = recorded(heard, 100, 600, 12, noise=-50, gain=0)
     other = recorded(heard, 100 + start, seconds, 13)
 
-    found, confidence = offset(main, other)
+    found, _, confidence = fit(main, other)
 
     assert abs(found + start) <= 0.02 and confidence >= angles.SURE
 
@@ -109,7 +109,7 @@ def test_a_jump_that_no_steady_drift_explains_is_not_trusted():
     paused = np.concatenate([heard[:60000], heard[60200:]])   # the recorder was stopped for 2 s half way
     other = recorded(paused, 0, 1150, 16)
 
-    assert offset(main, other)[1] < angles.SURE
+    assert fit(main, other)[2] < angles.SURE
 
 
 # ---------------------------------------------------------------- which camera shows
@@ -396,7 +396,7 @@ def test_the_corner_camera_keeps_off_text_and_gives_way_to_corner_broll(tmp_path
     fmt = Format(360, 640, 30)
     shots = direct([Shot(main, 0, 10), Shot(main, 20, 10)], [],
                    [Angle(main, "Ann"), Angle(other, "Bo", frames=360)], "corner", FPS)
-    avoid = ((500, 600),)
+    avoid = ((500, 600, fmt.width),)
 
     frames = colours(render_picture(shots, fmt, "crop", tmp_path / "cache", say=lambda _: None,
                                     inserts=[Insert(5, 10, broll, 0, "corner", avoid)], avoid=avoid), fmt)
@@ -419,7 +419,7 @@ def test_the_small_camera_is_square_in_a_tall_reel_and_under_the_captions_where_
     got = panel_box(fmt, angles.SMALL, avoid)
 
     assert got == (box or corner_box(fmt, fmt.width, fmt.height, avoid))
-    top, bottom = avoid[0]
+    top, bottom, _ = avoid[0]
     assert got[1] >= bottom if below else got[1] + got[3] <= top
     assert panel_box(fmt, angles.SMALL)[2:] == got[2:]
 

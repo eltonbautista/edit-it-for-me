@@ -1,5 +1,5 @@
 import { clipName, nameOf } from '../core/clipName'
-import { isPicture, TITLE_CHARS } from '../core/layers'
+import { isPicture, MAX_LAYERS, TITLE_CHARS } from '../core/layers'
 import { DEFAULT_SETTINGS } from '../core/types'
 import { VIDEO_EXTENSIONS } from './ProjectStore'
 import type { Layer, ReelSettings, RenderStatus, StyleBreakdown, StyleProfile, Summary, Transcript, Word } from '../core/types'
@@ -180,7 +180,6 @@ export function parseTranscript(text: string): Transcript | null {
 }
 
 const MAX_LAYERS_CHARS = 1_000_000
-const MAX_LAYERS = 500
 
 /** Characters as Python counts them, so an emoji is one. */
 const hasText = (v: unknown, longest: number) => typeof v === 'string' && v !== '' && [...v].length <= longest

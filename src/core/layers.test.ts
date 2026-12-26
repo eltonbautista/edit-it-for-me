@@ -1,5 +1,5 @@
 import cases from '../../assets/script/tests/layers_cases.json'
-import { brollAt, cornerBox, frameAt, frameSize, inTurn, keepOff, momentOf, onScreen, place, shotsOf, titleLines, wrapTitle } from './layers'
+import { brollAt, cornerBox, frameAt, frameSize, inTurn, keepOff, momentOf, onScreen, place, shotsOf, titleLines, widestLowerThird, wrapTitle } from './layers'
 import type { ScriptWord } from './script'
 import type { Cut, MediaLayer, ReelSettings, TitleLayer } from './types'
 
@@ -104,10 +104,23 @@ describe('which B-roll is on screen', () => {
   })
 })
 
+describe('the widest lower third', () => {
+  const title = (style: 'headline' | 'lower-third', text: string, subtitle: string | null = null) =>
+    ({ id: text, file: 'a.mp4', start: 0, end: 1, kind: 'title', text, subtitle, style }) as const
+
+  it('is the widest line of any of them, each at its own size, and null without one', () => {
+    const frame = frameSize('16:9', 720)
+    const measure = (text: string, size: number) => text.length * size
+    expect(widestLowerThird([title('lower-third', 'Bo', 'Researcher'), title('headline', 'A very long headline')], frame, measure)).toBe(260)
+    expect(widestLowerThird([title('headline', 'Hello')], frame, measure)).toBeNull()
+  })
+})
+
 describe('where a corner picture goes', () => {
   it.each(cases.corner.cases)('$name', ({ aspect, resolution, media, captions, lowerThird, box }) => {
     const frame = frameSize(aspect as ReelSettings['aspect'], resolution)
-    const { x, y, width, height } = cornerBox(frame, media[0], media[1], keepOff(frame, captions as ReelSettings['captionPosition'] | null, lowerThird))
+    const strips = keepOff(frame, captions as ReelSettings['captionPosition'] | null, lowerThird)
+    const { x, y, width, height } = cornerBox(frame, media[0], media[1], strips)
     expect([x, y, width, height]).toEqual(box)
   })
 })
