@@ -1,5 +1,6 @@
 import { useProject } from '../state/useProject'
 import { versionFiles } from '../store/ProjectStore'
+import { focusView } from './focusView'
 
 /** The file changed, or went, under what is on screen: the person says which to keep. */
 function Question({ text, onChoose }: { text: string; onChoose(choice: 'reload' | 'keep'): void }) {
@@ -7,8 +8,8 @@ function Question({ text, onChoose }: { text: string; onChoose(choice: 'reload' 
     <div className="banner" role="alert">
       <p>{text}</p>
       <div className="banner__actions">
-        <button type="button" className="btn" onClick={() => onChoose('reload')}>Reload</button>
-        <button type="button" className="btn" onClick={() => onChoose('keep')}>Keep mine</button>
+        <button type="button" className="btn" onClick={(event) => { focusView(event.currentTarget); onChoose('reload') }}>Reload</button>
+        <button type="button" className="btn" onClick={(event) => { focusView(event.currentTarget); onChoose('keep') }}>Keep mine</button>
       </div>
     </div>
   )

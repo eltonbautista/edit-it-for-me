@@ -1,5 +1,5 @@
-import { useState } from 'react'
-import type { DragEvent } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
+import type { DragEvent, KeyboardEvent } from 'react'
 import { cutSeconds } from '../core/playback'
 import type { Warning } from '../core/cutOps'
 import { durationOf } from '../core/clipName'
@@ -59,14 +59,51 @@ export function ShotRow({ cut, index, total, warnings, previewFailed = false }: 
     const seconds = safeParse(text)
     if (seconds !== undefined && seconds !== cut.end) trim({ end: seconds })
   }
+  const row = useRef<HTMLLIElement>(null)
+  const grip = useRef<HTMLButtonElement>(null)
+  const actions = useRef<HTMLButtonElement>(null)
+  /** Set by a move from the keyboard: React may take the row out to put it elsewhere, and the focus would be lost. */
+  const moved = useRef(false)
+  useLayoutEffect(() => {
+    if (!moved.current) return
+    moved.current = false
+    grip.current?.focus()
+  }, [index])
+
+  /** The focus goes back to this row's button, or for a row about to go to a neighbour's. */
   const choose = (edit: Parameters<typeof dispatch>[0] & { type: 'edit' }) => {
+    if (edit.edit.op === 'remove') {
+      const next = row.current?.nextElementSibling ?? row.current?.previousElementSibling
+      const target = next?.querySelector<HTMLElement>('.shot__more button') ?? row.current?.closest('.board')?.querySelector<HTMLElement>('.board__add')
+      target?.focus()
+    } else actions.current?.focus()
     dispatch(edit)
     setMenuOpen(false)
+  }
+  const onGripKey = (event: KeyboardEvent) => {
+    if (event.key !== 'ArrowUp' && event.key !== 'ArrowDown') return
+    event.preventDefault() // no scrolling
+    const to = index + (event.key === 'ArrowUp' ? -1 : 1)
+    if (to < 0 || to >= total) return
+    moved.current = true
+    dispatch({ type: 'edit', edit: { op: 'move', from: index, to } })
+  }
+  const onMenuKey = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Escape') {
+      setMenuOpen(false)
+      actions.current?.focus()
+    } else if (event.key === 'ArrowUp' || event.key === 'ArrowDown') {
+      event.preventDefault()
+      const items = [...event.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')]
+      const at = items.indexOf(document.activeElement as HTMLButtonElement)
+      items[(at + (event.key === 'ArrowDown' ? 1 : -1) + items.length) % items.length]?.focus()
+    }
   }
 
   const onDragStart = (event: DragEvent) => {
     event.dataTransfer.setData(CUT_DRAG_TYPE, String(index))
     event.dataTransfer.effectAllowed = 'move'
+    if (row.current) event.dataTransfer.setDragImage?.(row.current, 0, 0) // the row follows the pointer, not the grip
   }
   const onDrop = (event: DragEvent) => {
     event.preventDefault()
@@ -79,18 +116,20 @@ export function ShotRow({ cut, index, total, warnings, previewFailed = false }: 
   return (
     <li
       className={`shot${selectedId === cut.id ? ' shot--sel' : ''}`}
-      draggable={!readOnly}
+      ref={row}
       aria-label={`Cut ${index + 1} of ${total}`}
-      onDragStart={onDragStart}
       onDragOver={(event) => event.preventDefault()}
       onDrop={onDrop}
     >
-      <span className="shot__grip" aria-hidden="true">⠿</span>
+      {/* only the grip drags, so that text can be selected in the time boxes */}
+      <button ref={grip} type="button" className="shot__grip" draggable={!readOnly} disabled={readOnly}
+        aria-label={`Move cut ${index + 1}`} title="Drag, or press the up and down arrows" onDragStart={onDragStart} onKeyDown={onGripKey}>⠿</button>
       <div className="shot__thumb" style={{ background: `hsl(${hueFor(cut.file)} 45% 62%)` }}>
         <b>{index + 1}</b>
       </div>
       <div className="shot__info" onClick={() => dispatch({ type: 'select', id: cut.id })}>
-        <h4>{cut.file}</h4>
+        {/* a click on it reaches the handler above, so the keyboard can select the row too */}
+        <h4><button type="button" className="shot__name" aria-label={`Select cut ${index + 1}, ${cut.file}`} aria-pressed={selectedId === cut.id}>{cut.file}</button></h4>
         {cut.note && <p className="shot__note">{cut.note}</p>}
         {warnings.map((warning) => (
           <p key={warning.kind} className="shot__warn">{WARNING_TEXT[warning.kind]}</p>
@@ -110,12 +149,13 @@ export function ShotRow({ cut, index, total, warnings, previewFailed = false }: 
       </div>
       <span className="shot__dur">{length === undefined ? '—' : `${Math.max(0, length).toFixed(1)}s`}</span>
       <div className="shot__more">
-        <button type="button" aria-label={`Actions for cut ${index + 1}`} aria-haspopup="menu" disabled={readOnly} onClick={() => setMenuOpen(!menuOpen)}>⋯</button>
+        <button ref={actions} type="button" aria-label={`Actions for cut ${index + 1}`} aria-haspopup="menu" disabled={readOnly} onClick={() => setMenuOpen(!menuOpen)}>⋯</button>
         {menuOpen && (
-          <div className="menu" role="menu">
+          <div className="menu" role="menu" onKeyDown={onMenuKey}>
             <button
               type="button"
               role="menuitem"
+              autoFocus
               disabled={endAt === undefined}
               onClick={() => endAt !== undefined && choose({ type: 'edit', edit: { op: 'split', index, at: (cut.start + endAt) / 2 } })}
             >Split</button>

@@ -117,7 +117,7 @@ describe('ShotRow', () => {
     it('stores its own index when dragging starts', () => {
       show({ index: 1, total: 3 })
       const setData = vi.fn()
-      fireEvent.dragStart(screen.getByRole('listitem'), { dataTransfer: { setData } })
+      fireEvent.dragStart(screen.getByRole('button', { name: 'Move cut 2' }), { dataTransfer: { setData } })
       expect(setData).toHaveBeenCalledWith('application/x-edit-it-cut', '1')
     })
 
@@ -129,7 +129,47 @@ describe('ShotRow', () => {
 
     it('cannot be dragged while read-only', () => {
       show({}, { ...state, readOnly: true })
-      expect(screen.getByRole('listitem')).toHaveAttribute('draggable', 'false')
+      expect(screen.getByRole('button', { name: 'Move cut 1' })).toHaveAttribute('draggable', 'false')
+    })
+  })
+
+  describe('by keyboard', () => {
+    it('drags by the grip only, so text in the time boxes can be selected', () => {
+      show()
+      expect(screen.getByRole('listitem')).not.toHaveAttribute('draggable')
+    })
+
+    it.each([['{ArrowUp}', 0], ['{ArrowDown}', 2]])('moves the row with %s on its grip', async (key, to) => {
+      const { dispatch } = show({ index: 1, total: 3 })
+      screen.getByRole('button', { name: 'Move cut 2' }).focus()
+      await userEvent.keyboard(key)
+      expect(dispatch).toHaveBeenCalledWith({ type: 'edit', edit: { op: 'move', from: 1, to } })
+    })
+
+    it('selects the row with its name', async () => {
+      const { dispatch } = show()
+      screen.getByRole('button', { name: 'Select cut 1, river.mp4' }).focus()
+      await userEvent.keyboard('{Enter}')
+      expect(dispatch).toHaveBeenCalledWith({ type: 'select', id: cut.id })
+    })
+
+    it('walks the menu with the arrows and leaves it with Escape, back on its button', async () => {
+      show()
+      const toggle = screen.getByRole('button', { name: 'Actions for cut 1' })
+      await userEvent.click(toggle)
+      expect(screen.getByRole('menuitem', { name: 'Split' })).toHaveFocus()
+      await userEvent.keyboard('{ArrowUp}')
+      expect(screen.getByRole('menuitem', { name: 'Delete' })).toHaveFocus()
+      await userEvent.keyboard('{Escape}')
+      expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+      expect(toggle).toHaveFocus()
+    })
+
+    it('keeps the focus on the row after a menu action', async () => {
+      show()
+      await userEvent.click(screen.getByRole('button', { name: 'Actions for cut 1' }))
+      await userEvent.click(screen.getByRole('menuitem', { name: 'Duplicate' }))
+      expect(screen.getByRole('button', { name: 'Actions for cut 1' })).toHaveFocus()
     })
   })
 

@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { DEFAULT_SETTINGS } from '../core/types'
 import { MemoryStore } from '../store/MemoryStore'
@@ -74,7 +74,7 @@ describe('ShotList', () => {
     const data: Record<string, string> = {}
     const dataTransfer = { setData: (k: string, v: string) => (data[k] = v), getData: (k: string) => data[k] }
     const { fireEvent } = await import('@testing-library/react')
-    act(() => { fireEvent.dragStart(rows[0], { dataTransfer }) })
+    act(() => { fireEvent.dragStart(within(rows[0]).getByRole('button', { name: 'Move cut 1' }), { dataTransfer }) })
     act(() => { fireEvent.drop(rows[2], { dataTransfer }) })
     expect(screen.getAllByRole('listitem').map((row) => row.textContent?.match(/[abc]\.mp4/)?.[0])).toEqual(['b.mp4', 'c.mp4', 'a.mp4'])
   })

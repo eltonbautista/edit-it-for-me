@@ -1,5 +1,6 @@
 import { useProject } from '../state/useProject'
 import { versionFiles } from '../store/ProjectStore'
+import { focusView } from './focusView'
 
 /** reel.settings.json, summary.json, layers.json or a transcript exists but cannot be read. Said out loud instead of silently showing defaults. */
 export function FileProblemBanner() {
@@ -16,7 +17,7 @@ export function FileProblemBanner() {
       </div>
       {settingsError && (
         <div className="banner__actions">
-          <button type="button" className="btn" onClick={() => dispatch({ type: 'clearSettingsError' })}>Use defaults and overwrite</button>
+          <button type="button" className="btn" onClick={(event) => { focusView(event.currentTarget); dispatch({ type: 'clearSettingsError' }) }}>Use defaults and overwrite</button>
         </div>
       )}
     </div>

@@ -190,3 +190,10 @@ describe('parseSettings: background', () => {
     expect(() => parseSettings(JSON.stringify({ background }))).toThrow(/"background"/)
   })
 })
+
+describe('parseSummary: a clip without its lists', () => {
+  it('gives it empty ones, so the notes have something to read', () => {
+    const summary = parseSummary('{"version":1,"clips":[{"file":"a.mp4"},{"file":"b.mp4","transcript":[null],"scenes":"x"}]}')
+    expect(summary.clips.map((clip) => [clip.transcript, clip.scenes])).toEqual([[[], []], [[], []]])
+  })
+})

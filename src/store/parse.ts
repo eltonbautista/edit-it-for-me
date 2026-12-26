@@ -16,6 +16,9 @@ function parseJson(text: string, file: string): unknown {
   }
 }
 
+const isBoolean = (v: unknown) => typeof v === 'boolean'
+const isNumber = (v: unknown) => typeof v === 'number' && Number.isFinite(v)
+
 /** Reads summary.json (written by summarize.py). Throws an Error naming the file when it is not a valid summary. */
 export function parseSummary(text: string): Summary {
   const data = parseJson(text, 'summary.json')
@@ -25,11 +28,14 @@ export function parseSummary(text: string): Summary {
     Array.isArray(data.clips) &&
     data.clips.every((clip) => isRecord(clip) && typeof clip.file === 'string')
   if (!valid) throw new Error('summary.json is not a valid summary (expected version 1 with a list of clips)')
-  return data as unknown as Summary
+  // the notes draw both lists, so a clip without one has an empty one
+  const { clips } = data as unknown as Summary
+  return { ...(data as unknown as Summary), clips: clips.map((clip) => ({
+    ...clip,
+    transcript: Array.isArray(clip.transcript) ? clip.transcript.filter((line) => isRecord(line) && isNumber(line.start)) : [],
+    scenes: Array.isArray(clip.scenes) ? clip.scenes.filter(isNumber) as number[] : [],
+  })) }
 }
-
-const isBoolean = (v: unknown) => typeof v === 'boolean'
-const isNumber = (v: unknown) => typeof v === 'number' && Number.isFinite(v)
 
 const MAX_ANGLES = 4
 

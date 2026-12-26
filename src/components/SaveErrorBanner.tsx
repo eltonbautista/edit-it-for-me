@@ -1,5 +1,6 @@
 import { useProject } from '../state/useProject'
 import { versionFiles } from '../store/ProjectStore'
+import { focusView } from './focusView'
 
 /** Shown when a write failed. The edits are still on screen; the notice says, or has a button for, how to try again. */
 export function SaveErrorBanner() {
@@ -7,7 +8,6 @@ export function SaveErrorBanner() {
   const { saveError: error, layersSaveError } = state
   if (!error && !layersSaveError) return null
   const files = versionFiles(state.version)
-  const retry = () => dispatch({ type: 'retrySave' })
   return (
     <div className="banner" role="alert">
       <div>
@@ -22,7 +22,7 @@ export function SaveErrorBanner() {
       </div>
       {(layersSaveError || error?.what === 'cuts' || error?.retry) && (
         <div className="banner__actions">
-          <button type="button" className="btn" onClick={retry}>Retry</button>
+          <button type="button" className="btn" onClick={(event) => { focusView(event.currentTarget); dispatch({ type: 'retrySave' }) }}>Retry</button>
         </div>
       )}
     </div>
