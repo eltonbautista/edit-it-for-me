@@ -64,6 +64,39 @@ def test_words_come_only_from_usable_segments_and_fall_back_to_the_segment_when_
     assert [(w.text, w.start) for w in got] == [("good", 0.0), ("morning", 0.5), ("later on", 5)]
 
 
+def pieces(*words):
+    """Whisper's words as it gives them, one every half second."""
+    return [{"start": i * 0.5, "end": (i + 1) * 0.5, "word": word} for i, word in enumerate(words)]
+
+
+@pytest.mark.parametrize("given, said", [
+    ((" ten", " o", "'clock"), ["ten", "o'clock"]),
+    ((" a", " well", "-known", " face"), ["a", "well-known", "face"]),
+])
+def test_a_piece_whisper_gives_without_a_space_is_part_of_the_word_before(given, said):
+    got = captions.words_of([seg("".join(given), words=pieces(*given))])
+    assert [w.text for w in got] == said
+
+
+def test_a_joined_word_starts_with_its_first_piece_and_ends_with_its_last():
+    got = captions.words_of([seg("ten o'clock", words=pieces(" ten", " o", "'clock"))])
+    assert (got[1].start, got[1].end) == (0.5, 1.5)
+
+
+@pytest.mark.parametrize("given", [
+    ("今日", "は", "いい", "天気", "です"),
+    ("วัน", "นี้", "อากาศ", "ดี"),
+])
+def test_scripts_written_without_spaces_keep_their_words_apart(given):
+    got = captions.words_of([seg("".join(given), words=pieces(*given))])
+    assert [w.text for w in got] == list(given)
+
+
+def test_the_first_word_of_a_segment_is_never_joined_to_the_segment_before():
+    got = captions.words_of([seg("good", words=pieces(" good")), seg("morning", words=pieces("morning"))])
+    assert [w.text for w in got] == ["good", "morning"]
+
+
 # ---------------------------------------------------------------- caption text
 
 def test_short_text_stays_on_one_line_and_longer_text_splits_in_two_balanced_lines():

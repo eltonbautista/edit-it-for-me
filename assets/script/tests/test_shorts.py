@@ -56,8 +56,8 @@ def folder(tmp_path, clips) -> Path:
 
 def words(wav):
     return [{"start": 0, "end": 6, "avg_logprob": -0.1, "compression_ratio": 1.0, "no_speech_prob": 0.0, "text": "one two",
-             "words": [{"start": 1.1, "end": 1.4, "word": "one", "probability": 0.9},
-                       {"start": 2.1, "end": 2.4, "word": "two", "probability": 0.9}]}]
+             "words": [{"start": 1.1, "end": 1.4, "word": " one", "probability": 0.9},
+                       {"start": 2.1, "end": 2.4, "word": " two", "probability": 0.9}]}]
 
 
 def render(folder: Path, **more):

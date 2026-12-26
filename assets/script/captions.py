@@ -112,15 +112,36 @@ def usable(segment: dict) -> bool:
     return script_mix(text) == 0.0
 
 
+# written without spaces between words, so there Whisper gives no word a leading one
+UNSPACED_SCRIPTS = {"CJK", "THAI", "LAO", "MYANMAR", "KHMER", "TIBETAN"}
+
+
+def _whole_words(segment: dict) -> List[Word]:
+    """
+    A segment's timed words. Whisper starts each with a space, and gives the rest of "o'clock" or "well-known" as a
+    word without one, which is joined to the word before.
+    """
+    spaced = not any(_script(c) in UNSPACED_SCRIPTS for c in segment["text"] if c.isalpha())
+    out: List[Word] = []
+    for w in segment["words"]:
+        text = w["word"].strip()
+        if not text:
+            continue
+        if spaced and out and not w["word"][0].isspace():
+            out[-1] = Word(out[-1].start, w["end"], out[-1].text + text)
+        else:
+            out.append(Word(w["start"], w["end"], text))
+    return out
+
+
 def words_of(segments: Sequence[dict]) -> List[Word]:
     """The words of the usable segments, in order. A segment without word timings becomes one word per segment."""
     out: List[Word] = []
     for seg in segments:
         if not usable(seg):
             continue
-        timed = seg.get("words") or []
-        if timed:
-            out += [Word(w["start"], w["end"], w["word"].strip()) for w in timed if w["word"].strip()]
+        if seg.get("words"):
+            out += _whole_words(seg)
         else:
             out.append(Word(seg["start"], seg["end"], seg["text"].strip()))
     return out
