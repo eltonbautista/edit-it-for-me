@@ -56,6 +56,8 @@ class CutPlayer {
   private nearEnd: ReturnType<typeof setTimeout> | undefined
   private readonly urls = new Map<string, Promise<string | null>>()
   private readonly missing = new Set<string>()
+  /** Clips that have loaded from the URL kept for them: one that fails after that may only have been replaced. */
+  private readonly played = new Set<string>()
   private readonly listeners = new Set<(at: number) => void>()
 
   constructor(setPlaying: (playing: boolean) => void, setSkipped: (files: string[]) => void) {
@@ -303,6 +305,7 @@ class CutPlayer {
   private measured() {
     const { video, loaded, project } = this
     if (!video || !loaded || !project) return
+    this.played.add(loaded)
     if (Number.isFinite(video.duration) && durationOf(project.durations, loaded) === undefined) project.found(loaded, video.duration)
     if (this.place && this.place.time >= video.duration - LEAD) this.next() // the cut starts past the clip's end
   }
@@ -310,10 +313,13 @@ class CutPlayer {
   private broken() {
     const file = this.loaded
     if (!file) return
-    this.project?.failed(file)
-    this.missing.add(file)
+    void this.urls.get(file)?.then((url) => url && URL.revokeObjectURL(url), () => {})
     this.urls.delete(file)
     this.loaded = null
+    // the URL of a file that has been replaced on disk no longer reads: ask for it again, once
+    if (this.played.delete(file)) return this.show()
+    this.project?.failed(file)
+    this.missing.add(file)
     this.skip()
   }
 

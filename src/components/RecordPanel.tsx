@@ -133,7 +133,7 @@ export function RecordPanel() {
           The file is filled in when you press Stop: if this tab closes or crashes first, the recording is lost.
         </p>
         {preview && <Preview stream={preview} />}
-        <Teleprompter recording={recording} />
+        <Teleprompter folder={state.storeName} recording={recording} />
         <div className="record__actions">
           {/* one button, never disabled, so that it keeps the focus; a second press while busy does nothing */}
           <button type="button" className="btn btn--primary" aria-disabled={phase === 'starting' || phase === 'saving'}

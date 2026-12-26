@@ -347,7 +347,8 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
   const reopenRecent = useCallback(
     async (recent: Omit<Recent, 'id'>) => {
       try {
-        if (store instanceof FsAccessStore && (await store.handle.isSameEntry(recent.handle))) return // already open
+        // already open, unless it failed to: then clicking it again is another try
+        if (state.phase === 'ready' && store instanceof FsAccessStore && (await store.handle.isSameEntry(recent.handle))) return
         let result = await reopen(recent.handle)
         if (result === 'needs-permission') result = (await grantPermission(recent.handle)) ?? result
         if (result === 'needs-permission') {
@@ -359,7 +360,7 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
         baseDispatch({ type: 'openFailed', message: messageOf(error) })
       }
     },
-    [store, switchTo],
+    [store, state.phase, switchTo],
   )
 
   // Unlike opening another folder there is no "lose it anyway": the version stays, and says why.

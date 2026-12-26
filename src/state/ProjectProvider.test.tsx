@@ -433,6 +433,17 @@ describe('ProjectProvider', () => {
         expect(api.state.openError).toBe('Not allowed now')
       })
 
+      it('tries again when the folder clicked failed to open', async () => {
+        render(<ProjectProvider><Probe /></ProjectProvider>)
+        const dir = new FakeDirectoryHandle('flaky', { 'cuts.txt': 'a.mp4 1 2\n' })
+        const values = vi.spyOn(dir, 'values').mockImplementationOnce(() => { throw new Error('disk asleep') })
+        await act(async () => { await api.reopenRecent(recent(dir)) })
+        await vi.waitFor(() => expect(api.state.openError).toBe('disk asleep'))
+        await act(async () => { await api.reopenRecent(recent(dir)) })
+        await vi.waitFor(() => expect(api.state.phase).toBe('ready'))
+        values.mockRestore()
+      })
+
       it('does nothing when the folder clicked is the one already open', async () => {
         render(<ProjectProvider><Probe /><PhaseLog /></ProjectProvider>)
         const dir = new FakeDirectoryHandle('trip', { 'cuts.txt': 'a.mp4 1 2\n' })

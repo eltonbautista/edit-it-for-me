@@ -60,6 +60,15 @@ function failing(kind: string, at: 'write' | 'close' | 'write and close') {
 }
 
 describe('useRecorder', () => {
+  it('says so when a camera that was only being looked at is pulled out', async () => {
+    const { media, hook, run, live, state } = setup()
+    await run(() => hook.result.current.prepare('camera'))
+    expect(state().phase).toBe('ready')
+    await run(() => media.tracks.find((track) => track.label === 'camera')!.end())
+    expect(state()).toMatchObject({ phase: 'idle', preview: null, problem: 'The camera or microphone was disconnected.' })
+    expect(live()).toEqual([])
+  })
+
   it('writes the pieces to the folder in order, under the local time, and releases the camera on stop', async () => {
     const { store, onSaved, start, stop, give, live, state } = setup()
     await start('camera')

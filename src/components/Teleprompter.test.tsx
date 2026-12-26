@@ -25,10 +25,12 @@ afterEach(() => vi.unstubAllGlobals())
 
 const reduceMotion = () => vi.stubGlobal('matchMedia', () => ({ matches: true }))
 
+let folders = 0
 async function setup() {
-  const view = render(<Teleprompter recording={false} />)
+  const folder = `folder ${folders++}` // what was typed is kept by folder, so each test has its own
+  const view = render(<Teleprompter folder={folder} recording={false} />)
   await userEvent.type(screen.getByRole('textbox', { name: 'Teleprompter text' }), 'Hello there')
-  const record = (recording: boolean) => view.rerender(<Teleprompter recording={recording} />)
+  const record = (recording: boolean) => view.rerender(<Teleprompter folder={folder} recording={recording} />)
   const box = () => screen.getByRole('region', { name: 'Teleprompter' })
   return { record, box }
 }
@@ -98,5 +100,20 @@ describe('Teleprompter', () => {
     fireEvent.change(screen.getByRole('slider', { name: 'Text size' }), { target: { value: '32' } })
     record(true)
     expect(box()).toHaveStyle({ fontSize: '32px' })
+  })
+})
+
+describe('Teleprompter: what was typed', () => {
+  const box = () => screen.getByRole('textbox', { name: 'Teleprompter text' })
+
+  it('is there again after the panel is made anew in the same folder, and not in another', async () => {
+    const first = render(<Teleprompter folder="boat" recording={false} />)
+    await userEvent.type(box(), 'Good morning')
+    first.unmount()
+    const again = render(<Teleprompter folder="boat" recording={false} />)
+    expect(box()).toHaveValue('Good morning')
+    again.unmount()
+    render(<Teleprompter folder="market" recording={false} />)
+    expect(box()).toHaveValue('')
   })
 })

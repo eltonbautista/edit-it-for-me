@@ -45,9 +45,12 @@ function Reading({ text, speed, size }: { text: string; speed: number; size: num
   )
 }
 
+/** What was typed last, and in which folder: this panel is made anew when another version is opened. */
+const kept = { folder: '', text: '' }
+
 /** A script to read from while recording. It is kept only while the folder is open: nothing is written anywhere. */
-export function Teleprompter({ recording }: { recording: boolean }) {
-  const [text, setText] = useState('')
+export function Teleprompter({ folder, recording }: { folder: string; recording: boolean }) {
+  const [text, setText] = useState(kept.folder === folder ? kept.text : '')
   const [speed, setSpeed] = useState(30)
   const [size, setSize] = useState(22)
 
@@ -57,7 +60,10 @@ export function Teleprompter({ recording }: { recording: boolean }) {
         <label className="prompter__write">
           <span>Teleprompter text</span>
           <textarea className="plan__text" value={text} placeholder="Paste what you want to say. It scrolls while you record."
-            onChange={(event) => setText(event.target.value)} />
+            onChange={(event) => {
+              Object.assign(kept, { folder, text: event.target.value })
+              setText(event.target.value)
+            }} />
         </label>
       )}
       {recording && text.trim() && <Reading text={text} speed={speed} size={size} />}

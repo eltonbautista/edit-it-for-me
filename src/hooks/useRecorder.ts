@@ -141,8 +141,18 @@ class Recorder {
     this.letGo()
     this.set(IDLE)
     if (source === 'screen') return
-    this.camera = await this.hold(navigator.mediaDevices.getUserMedia(CAMERA), turn, 'camera and microphone')
-    if (this.camera) this.set({ phase: 'ready', preview: this.camera })
+    const camera = await this.hold(navigator.mediaDevices.getUserMedia(CAMERA), turn, 'camera and microphone')
+    this.camera = camera
+    if (!camera) return
+    this.set({ phase: 'ready', preview: camera })
+    // pulled out while only looked at; once recording, start() sees to it
+    for (const track of camera.getTracks()) {
+      track.addEventListener('ended', () => {
+        if (this.camera !== camera || this.state.phase !== 'ready') return
+        this.letGo()
+        this.set({ ...IDLE, problem: 'The camera or microphone was disconnected.' })
+      })
+    }
   }
 
   readonly start = async ({ source }: { source: Source }) => {

@@ -180,6 +180,22 @@ describe('useCutPlayer', () => {
     expect(dispatch).toHaveBeenCalledWith({ type: 'previewFailed', file: 'b.mp4' })
   })
 
+  it('asks again for a clip that stops reading after it had loaded, as when it was replaced on disk', async () => {
+    const { video, toggle, fire, player, dispatch } = await play([cut('b.mp4', 1, 2), cut('a.mp4', 5, 6)])
+    video.duration = 8
+    await fire('loadedmetadata')
+    const old = video.src
+    await toggle()
+    await fire('error')
+    expect(video.src).not.toBe(old)
+    expect(video.currentTime).toBe(1)
+    expect(player().playing).toBe(true)
+    expect(dispatch).not.toHaveBeenCalledWith({ type: 'previewFailed', file: 'b.mp4' })
+    await fire('error') // and if the new one won't read either, it can't be played
+    expect(player().skipped).toEqual(['b.mp4'])
+    expect(video.currentTime).toBe(5)
+  })
+
   it('stops when no cut can be played, and when there are none', async () => {
     const none = await play([cut('gone.mp4', 0, 1)])
     await none.toggle()
