@@ -1,6 +1,8 @@
 // The app in a real browser: npm run e2e. Needs Google Chrome and ffmpeg; downloads nothing.
 // It builds the app, makes a 6 s clip (and a copy, as a second camera), and uses the browser's private file system as the project folder.
 // It records with Chrome's fake camera and a tone made in the page for a microphone: never a real device.
+// The build's content security policy is in force throughout; at the end, a second server on this machine, on
+// another port, stands in for the outside world and must not hear from the page.
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
@@ -19,10 +21,17 @@ const CUTS = 'talk.mp4 0 6\n'
 // one word every half second
 const WORDS = 'one two three four five six seven eight nine ten eleven twelve.'.split(' ')
   .map((text, i) => ({ start: i / 2, end: i / 2 + 0.4, text, speaker: null }))
+const PEAKS = Array.from({ length: 120 }, (_, i) => 30 + (i % 7) * 10) // 20 a second, for the waveform
+const STYLE = {
+  version: 1, source: 'ref.mp4', title: null, duration: 6, width: 360, height: 640, shots: [3, 3], sheet: true,
+  pace: { count: 2, mean: 3, median: 3, shortest: 3, longest: 3, p10: 3, p90: 3, trend: 'steady' },
+  tempo: { bpm: null, onBeat: null }, sound: { loudness: -14 }, look: { brightness: 0.5, motion: 0.02 },
+}
 
 const started = Date.now()
 const work = mkdtempSync(join(tmpdir(), 'edit-it-for-me-e2e-'))
 let server
+let outside
 let browser
 
 try {
@@ -30,6 +39,7 @@ try {
   await build({ root: fileURLToPath(new URL('..', import.meta.url)), logLevel: 'error', build: { outDir: site, emptyOutDir: true } })
   execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=360x640:rate=30:duration=6',
     '-f', 'lavfi', '-i', 'sine=frequency=440:duration=6', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-g', '30', '-c:a', 'aac', join(site, 'talk.mp4')])
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=360x640:duration=1', '-frames:v', '1', join(site, 'sheet.jpg')])
 
   server = createServer(async (request, response) => {
     const { pathname } = new URL(request.url, 'http://localhost') // which also resolves any ".."
@@ -51,8 +61,10 @@ try {
   page.on('pageerror', (error) => errors.push(error.message))
   page.on('console', (message) => message.type() === 'error' && errors.push(`${message.text()} ${message.location().url}`))
 
-  const transcript = { version: 1, clip: 'talk.mp4', size: 1, language: 'en', words: WORDS, peaks: [] }
+  const transcript = { version: 1, clip: 'talk.mp4', size: 1, language: 'en', words: WORDS, peaks: PEAKS }
   await page.addInitScript(({ cuts, transcript }) => {
+    window.blocked = [] // what the content security policy refused
+    document.addEventListener('securitypolicyviolation', (event) => window.blocked.push(`${event.effectiveDirective} ${event.blockedURI}`))
     // The camera is Chrome's fake one, and anything else is refused. The microphone is a tone made here: asking
     // Chrome for one, even a fake one, can wait on the computer's own microphone permission
     const devices = navigator.mediaDevices
@@ -353,10 +365,91 @@ try {
   assert.ok(webm.endsWith('.webm'), webm)
   assert.equal((await probed(webm)).format.duration, undefined)
   await page.getByRole('button', { name: webm, exact: true }).filter({ hasText: /0:0[1-3]/ }).waitFor()
+
+  // the reference's contact sheet, the one picture file the app shows
+  await page.evaluate(async (style) => {
+    const folder = await (await navigator.storage.getDirectory()).getDirectoryHandle('interview')
+    const write = async (name, content) => {
+      const writable = await (await folder.getFileHandle(name, { create: true })).createWritable()
+      await writable.write(content)
+      await writable.close()
+    }
+    await write('style-sheet.jpg', await (await fetch('/sheet.jpg')).blob())
+    await write('style.json', style)
+  }, JSON.stringify(STYLE))
+  await group('Look').click()
+  const reference = page.getByRole('textbox', { name: 'Reference link or file name' })
+  await reference.fill('ref.mp4')
+  await reference.press('Enter')
+  const sheet = page.getByRole('img', { name: /frames from the reference/ })
+  await sheet.waitFor()
+  await page.waitForFunction(() => document.querySelector('.ref__sheet').naturalWidth === 360)
+
+  // both fonts, the waveform and the cut rows' colours got through the policy
+  const fonts = await page.evaluate(async () => {
+    await document.fonts.ready
+    return [...document.fonts].filter((face) => face.status === 'loaded').map((face) => face.family)
+  })
+  for (const family of ['Figtree Variable', 'Bricolage Grotesque Variable']) assert.ok(fonts.includes(family), `${family} loaded: ${fonts}`)
+  const drawn = await page.evaluate(() => {
+    const canvas = document.querySelector('canvas')
+    const probe = document.createElement('canvas').getContext('2d')
+    probe.fillStyle = getComputedStyle(canvas).getPropertyValue('--t3').trim()
+    probe.fillRect(0, 0, 1, 1)
+    const [r, g, b] = probe.getImageData(0, 0, 1, 1).data
+    const { data } = canvas.getContext('2d').getImageData(0, 0, canvas.width, canvas.height)
+    let count = 0
+    for (let i = 0; i < data.length; i += 4) if (data[i] === r && data[i + 1] === g && data[i + 2] === b) count++
+    return count
+  })
+  assert.ok(drawn > 500, `the waveform is drawn (${drawn} pixels)`)
+  await page.getByRole('tab', { name: 'Storyboard' }).click()
+  const colour = await page.locator('.shot__thumb').first().evaluate((thumb) => getComputedStyle(thumb).backgroundColor)
+  assert.notEqual(colour, 'rgba(0, 0, 0, 0)', 'inline styles set by the app apply')
+  assert.deepEqual(await page.evaluate(() => window.blocked), [], 'the policy got in the way of nothing')
   assert.deepEqual(errors, [], 'no console errors')
-  console.log(`ok: script, delete, undo, playback, timeline trim, correction, cameras, shorts and recording work (${((Date.now() - started) / 1000).toFixed(1)} s). Screenshots: ${SCREENSHOT} ${SHORT_SCREENSHOT}`)
+
+  // and nothing gets out: a server that would answer anyone hears nothing
+  const heard = []
+  outside = createServer((request, response) => {
+    heard.push(request.url)
+    response.writeHead(200, { 'access-control-allow-origin': '*' }).end()
+  })
+  outside.on('upgrade', (request, socket) => {
+    heard.push(request.url)
+    socket.destroy()
+  })
+  await new Promise((resolve) => outside.listen(0, '127.0.0.1', resolve))
+  const refused = await page.evaluate(async (at) => {
+    const attempt = (element, set) => new Promise((resolve) => {
+      element.onload = element.onerror = element.onloadeddata = resolve
+      set(element)
+      setTimeout(resolve, 1000)
+    })
+    await fetch(`http://${at}/fetch`).catch(() => {})
+    navigator.sendBeacon(`http://${at}/beacon`, 'x')
+    try {
+      new WebSocket(`ws://${at}/socket`)
+    } catch {
+      // refused at once
+    }
+    await attempt(new Image(), (image) => (image.src = `http://${at}/image`))
+    await attempt(document.createElement('video'), (video) => (video.src = `http://${at}/video`))
+    await attempt(document.createElement('script'), (script) => {
+      script.src = `http://${at}/script`
+      document.head.append(script)
+    })
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    return window.blocked
+  }, `127.0.0.1:${outside.address().port}`)
+  assert.deepEqual(heard, [], 'no request left the page')
+  for (const what of ['/fetch', '/beacon', '/socket', '/image', '/video', '/script']) {
+    assert.ok(refused.some((each) => each.endsWith(what)), `${what} was refused by the policy: ${refused}`)
+  }
+  console.log(`ok: script, delete, undo, playback, timeline trim, correction, cameras, shorts and recording work, and the policy lets nothing out (${((Date.now() - started) / 1000).toFixed(1)} s). Screenshots: ${SCREENSHOT} ${SHORT_SCREENSHOT}`)
 } finally {
   await browser?.close()
   server?.close()
+  outside?.close()
   rmSync(work, { recursive: true, force: true })
 }
