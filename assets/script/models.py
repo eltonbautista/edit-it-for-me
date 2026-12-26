@@ -122,24 +122,44 @@ class NoModel(RuntimeError):
     """Whisper's model is not here and could not be downloaded."""
 
 
+def _missing(snapshot: str) -> bool:
+    """A download that was stopped part way can leave a folder without all of the model."""
+    folder = Path(snapshot)
+    return not (all((folder / file).is_file() for file in ("model.bin", "config.json", "tokenizer.json"))
+                and any(folder.glob("vocabulary.*")))
+
+
 def whisper(name: str) -> Any:
     """
-    A faster-whisper model: the copy already on this machine when there is one, asking nobody; else downloaded from
-    huggingface.co, with no telemetry and without a token you may have stored (the model is public).
-    Raises ImportError without faster-whisper, NoModel when it can't be had.
+    A faster-whisper model: the copy already on this machine when there is one, asking nobody; downloaded from
+    huggingface.co only when there is none, with no telemetry and without a token you may have stored (the model is
+    public). `name` is a size such as "small", which stands for one repository there (Systran/faster-whisper-small):
+    faster-whisper is given the copy's full path, as it would take a folder of that name, wherever the command is
+    run, for the model. Raises ImportError without faster-whisper, NoModel when it can't be had or loaded.
     """
     os.environ["HF_HUB_DISABLE_TELEMETRY"] = "1"          # huggingface_hub reads these as it is imported
     os.environ["HF_HUB_DISABLE_IMPLICIT_TOKEN"] = "1"
     from faster_whisper import WhisperModel
+    from faster_whisper.utils import download_model
+
+    def why(err: Exception) -> str:
+        said = str(err).strip()
+        return (said.splitlines()[0] if said else type(err).__name__)[:200]
 
     try:
-        return WhisperModel(name, compute_type="int8", local_files_only=True)
-    except Exception:
-        size = WHISPER_SIZES.get(name, "hundreds of MB or more")
-        print(f"Downloading the Whisper '{name}' model ({size}; once, it is kept for next time)...", file=sys.stderr,
-              flush=True)
-    try:
-        return WhisperModel(name, compute_type="int8")
+        try:
+            found = download_model(name, local_files_only=True)
+        except FileNotFoundError:   # no copy here
+            found = None
+        if found is None or _missing(found):
+            size = WHISPER_SIZES.get(name, "hundreds of MB or more")
+            print(f"Downloading the Whisper '{name}' model ({size}; once, it is kept for next time)...",
+                  file=sys.stderr, flush=True)
+            found = download_model(name)
     except Exception as err:   # offline, a proxy, a full disk
-        first = str(err).strip().splitlines()[0] if str(err).strip() else type(err).__name__
-        raise NoModel(f"could not get the Whisper '{name}' model: {first[:200]}")
+        raise NoModel(f"could not get the Whisper '{name}' model: {why(err)}")
+    try:
+        return WhisperModel(found, compute_type="int8")
+    except Exception as err:   # a damaged file, too little memory: downloading it again would not be asked for
+        raise NoModel(f"could not load the Whisper '{name}' model: {why(err)}. If its files are damaged, delete "
+                      f"{Path(found).parent.parent} and run the command again")

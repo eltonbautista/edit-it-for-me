@@ -87,7 +87,10 @@ def listed(folder: Path, say: Callable[[str], None]) -> List[str]:
 def read(folder: Path, name: Optional[str]) -> dict:
     """The version's record; {} when there is none. It may come with a shared project, so check what is in it."""
     try:
-        data = json.loads((settings.own_folder(folder, version(name).cache) / RECORD).read_text(encoding="utf-8"))
+        record = settings.own_folder(folder, version(name).cache) / RECORD
+        if record.is_symlink():
+            return {}
+        data = json.loads(record.read_text(encoding="utf-8"))
     except (OSError, ValueError, RecursionError):
         return {}
     return data if isinstance(data, dict) else {}

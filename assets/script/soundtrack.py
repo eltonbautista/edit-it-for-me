@@ -14,7 +14,7 @@ import numpy as np
 
 import reel_maker
 import studiosound
-from render import Shot, cache_name, follows, from_zero, replacing
+from render import Shot, cache_name, cached, follows, from_zero, replacing
 
 RATE = 48000
 VERSION = 2             # raise when the way a clip is decoded changes
@@ -34,12 +34,12 @@ def clip_sound(src: Path, cache: Path, clean: bool = False) -> Path:
     """
     if clean:
         cleaned = clean_file(src, cache)
-        if not cleaned.exists():
+        if not cached(cleaned):
             studiosound.clean(clip_sound(src, cache), cleaned)
         return cleaned
     cache.mkdir(parents=True, exist_ok=True)
     pcm = cache / f"{cache_name('sound', src, VERSION)}.pcm"
-    if pcm.exists():
+    if cached(pcm):
         return pcm
     with replacing(pcm) as part:
         if reel_maker.probe(src).has_audio:

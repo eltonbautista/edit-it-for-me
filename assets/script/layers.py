@@ -21,7 +21,7 @@ import captions
 import media
 import reel_maker
 import settings
-from render import Format, Insert, Shot, Track, replacing, round_half_up
+from render import cached, Format, Insert, Shot, Track, replacing, round_half_up
 
 FILE = "layers.json"
 MAX_BYTES = 1_000_000
@@ -102,7 +102,7 @@ def _problem(layer: object) -> Optional[str]:
 
 def load(folder: Path) -> List[dict]:
     """The layers of the project, none when there is no layers.json. Stops, saying why, when it is not valid."""
-    path = folder / FILE
+    path = settings.own_file(folder, FILE)
     if not path.exists():
         return []
     if path.stat().st_size > MAX_BYTES:
@@ -370,7 +370,7 @@ def title_tracks(placed: Sequence[Placed], fmt: Format, color: str, folder: Path
             lines = _lines(p.layer)
             made_of = (LOOK, lines, style, color, short_side, width, height)
             png = folder / f"title-{hashlib.sha1(repr(made_of).encode('utf-8')).hexdigest()}.png"
-            if not png.exists():
+            if not cached(png):
                 with replacing(png) as part:
                     _draw(lines, style, color, short_side, width, height).save(part)
             items.append((start, frames, png))

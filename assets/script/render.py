@@ -25,7 +25,7 @@ import media
 import reel_maker
 
 CACHE = ".reel-cache"   # in the project folder; safe to delete
-VERSION = 6   # raise when the way a shot is encoded changes, so cached shots are made again
+VERSION = 7   # raise when the way a shot is encoded changes, so cached shots are made again
 HDR_FILTERS = ["zscale=t=linear:npl=100", "format=gbrpf32le", "zscale=p=bt709", "tonemap=hable:desat=0",
                "zscale=t=bt709:m=bt709:r=tv", "format=yuv420p"]   # as in reel_maker.build_filters
 # the reel is bt709: a picture that says it uses one of these other colour matrices has its samples converted
@@ -169,6 +169,11 @@ def make_shots(pieces: Sequence[Tuple[Path, float, float]], fps: int) -> List[Sh
             shot = Shot(src, joined.start, joined.frames + shot.frames)
         shots.append(shot)
     return shots
+
+
+def cached(path: Path) -> bool:
+    """A cache file that can be used. A link is not one (a shared project may hold any): it is made again."""
+    return path.is_file() and not path.is_symlink()
 
 
 def cache_name(prefix: str, src: Path, *made_with: object) -> str:
@@ -640,8 +645,14 @@ def _encode(shot: Shot, fmt: Format, views: Sequence[_View], lasts: Mapping[Path
             n = layer + used - 1
             listing, blank = (output.with_name(f"{output.stem}.{n}.{kind}") for kind in ("txt", "png"))
             temporary += [listing, blank]
-            with Image.open(track.items[0][2]) as first, replacing(blank) as part:
-                Image.new("RGBA", first.size).save(part)
+            try:
+                with Image.open(track.items[0][2], formats=("PNG",)) as first:
+                    size = first.size
+            except OSError:
+                raise RuntimeError(f"a saved caption or title in {CACHE} is damaged: delete the {CACHE} folder in the "
+                                   "project folder and run the command again")
+            with replacing(blank) as part:
+                Image.new("RGBA", size).save(part)
             _image_list(track, shot.frames, fps, blank, listing)
             inputs += ["-f", "concat", "-safe", "0", "-i", str(listing)]
             graph += (f";[{n}:v]scale=out_color_matrix=bt709:out_range=tv,format=yuva420p[o{n}];"
@@ -651,6 +662,8 @@ def _encode(shot: Shot, fmt: Format, views: Sequence[_View], lasts: Mapping[Path
                                      "-filter_complex_threads", str(FILTER_THREADS),
                                      *inputs,
                                      "-filter_complex", graph, "-map", f"[v{len(under) + len(tracks)}]", "-an",
+                                     # not the clip's place, date or title: the shot may be sent on with the folder
+                                     "-map_metadata", "-1", "-map_chapters", "-1",
                                      "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-threads", str(ENCODE_THREADS),
                                      "-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709",
                                      # both: each file's length is joined onto the next, and by default the file's is
@@ -724,7 +737,7 @@ def render_picture(shots: Sequence[Shot], fmt: Format, fit: str, cache: Path,
                           *([(since, whole.frames)] if shot.frames < whole.frames else []))
         path = cache / f"{name}.mp4"
         files.append(path)
-        if not path.exists():
+        if not cached(path):
             views = []
             for i, (src, first, box, crop, tonemap) in enumerate(seen):
                 seek_at = seek_frame(keyframes(src), first, fmt.fps)
@@ -768,6 +781,7 @@ def render_picture(shots: Sequence[Shot], fmt: Format, fit: str, cache: Path,
     picture = cache / "picture.mp4"
     with replacing(picture) as part:
         reel_maker.run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(part)])
+    listing.unlink()   # it holds full paths, which say whose computer this is
 
     for still in stills.values():
         still.unlink(missing_ok=True)

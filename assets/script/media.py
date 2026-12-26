@@ -154,6 +154,8 @@ def footage(folder: Path, exclude: Sequence[str] = ()) -> List[Path]:
 
 def playable(clips: Sequence[Path], say: Callable[[str], None]) -> List[Path]:
     """The clips of a folder that a first cut or a summary can use; says why it leaves each of the others out."""
+    for clip in clips:   # every name is looked at before any file is opened
+        settings.inside(clip.parent, clip.name, "a clip in the folder")
     out = []
     for clip in clips:
         if clip.name.startswith("#") or clip.name[0].isspace():

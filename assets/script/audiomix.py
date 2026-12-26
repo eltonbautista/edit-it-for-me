@@ -17,6 +17,7 @@ NARRATION_LUFS = -11
 LOUDNESS = "loudnorm=I=-14:TP=-1.5:LRA=11,aresample=48000"   # what Instagram, TikTok and YouTube use
 AUDIO_ARGS = ["-c:a", "aac", "-ar", "48000", "-ac", "2", "-b:a", "192k"]
 STEREO = "aresample=48000,aformat=channel_layouts=stereo"
+MADE = "Made by Edit It For Me"   # written into each reel, so that a later render knows it may replace it
 
 Voice = Tuple[Path, float]  # (audio file, seconds into the reel at which it starts)
 
@@ -94,7 +95,7 @@ def mix(picture: Path, bed: Path, output: Path, music: Optional[Path] = None, mu
     for path, _ in voices:
         cmd += ["-i", str(path)]
     cmd += ["-filter_complex", graph, "-map", "0:v", "-map", "[a]", "-c:v", "copy", *AUDIO_ARGS,
-            "-t", f"{length:.3f}", "-movflags", "+faststart", str(output)]
+            "-t", f"{length:.3f}", "-movflags", "+faststart", "-metadata", f"comment={MADE}", str(output)]
     result = subprocess.run(cmd, capture_output=True, text=True)
     if result.returncode:
         raise RuntimeError(f"mixing the audio failed:\n{result.stderr.strip()[-800:]}")

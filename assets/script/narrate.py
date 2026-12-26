@@ -24,6 +24,7 @@ from typing import List, Optional, Sequence, Tuple
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import media  # noqa: E402
+import settings  # noqa: E402
 from reel_maker import load_segments  # noqa: E402  (reused so cuts.txt is read exactly as the render read it)
 from render import replacing  # noqa: E402
 
@@ -140,9 +141,9 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     p.add_argument("--no-duck", dest="duck", action="store_false", help="don't lower the music under the voice")
     args = p.parse_args(argv)
 
-    folder = args.folder
-    cuts = args.cuts or folder / "cuts.txt"
-    narration = args.narration or folder / "narration.txt"
+    folder = args.folder.resolve()   # full paths, so no file's name is taken for a network address
+    cuts = args.cuts or settings.own_file(folder, "cuts.txt")
+    narration = args.narration or settings.own_file(folder, "narration.txt")
     video = args.video or folder / "reel.mp4"
     output = args.output or folder / "reel_narrated.mp4"
     for path in (cuts, narration, video):
@@ -162,7 +163,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         for n, (text, start, room) in enumerate(placed, 1):
             dst = Path(tmp) / f"line{n}.aiff"
             spoken = speak_to_fit(n, text, room, dst, args.voice, args.rate)
-            print(f"line {n} at {start:5.2f}s ({spoken:.1f}s of {room:.1f}s): {text}")
+            print(f"line {n} at {start:5.2f}s ({spoken:.1f}s of {room:.1f}s): {settings.shown(text)}")
             voices.append((dst, start))
         with replacing(output) as part:
             mix(video, voices, part, args.duck)

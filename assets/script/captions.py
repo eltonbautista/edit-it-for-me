@@ -25,7 +25,8 @@ from typing import Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 from PIL import Image, ImageDraw, ImageFont, features
 
 import models
-from render import Format, Shot, Track, round_half_up, replacing
+from settings import printable
+from render import Format, Shot, Track, cached, round_half_up, replacing
 
 NO_SPEECH_MAX = 0.6      # Whisper's own "this is not speech" probability
 LOGPROB_MIN = -1.0       # Whisper's average confidence in its words
@@ -256,11 +257,6 @@ def make_transcriber(model_name: str = "small", language: Optional[str] = None,
 
 # ---------------------------------------------------------------- the words of the reel
 
-def printable(text: str) -> str:
-    """One line, without the control characters and half characters a subtitle file or font can't take."""
-    return "".join(c for c in " ".join(text.split()) if unicodedata.category(c) not in ("Cc", "Cs"))
-
-
 def reel_words(shots: Sequence[Shot], transcripts: Mapping[str, dict], fps: int) -> List[Word]:
     """
     The words the reel says, in its order and timed from its start. `transcripts` is keyed by str(shot.src). A word
@@ -415,7 +411,7 @@ def caption_track(captions: Sequence[Caption], words: Sequence[Word], style: str
             continue
         made_of = (LOOK, pieces, lit, style, color if style == "highlight" else None, position, short_side, width, height)
         png = folder / f"caption-{hashlib.sha1(repr(made_of).encode('utf-8')).hexdigest()}.png"
-        if not png.exists():
+        if not cached(png):
             with replacing(png) as part:
                 _draw(pieces, lit, style, color, position, short_side, width, height).save(part)
         items.append((first, stop - first, png))

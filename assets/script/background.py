@@ -20,7 +20,7 @@ import numpy as np
 import media
 import models
 import settings
-from render import (Backdrop, cache_name, footage_input, footage_size, keyframes, last_frame_time, replacing,
+from render import (Backdrop, cache_name, cached, footage_input, footage_size, keyframes, last_frame_time, replacing,
                     round_half_up, seek_frame, trimmed)
 
 VERSION = 2          # raise when the way a matte is made changes, so it is made again
@@ -148,6 +148,8 @@ def _load(path: Path, name: str) -> Optional[np.ndarray]:
     first, end = path.stem.split("-")[-2:]
     shape = (int(end) - int(first),) + ((SIZE, SIZE) if name == "answers" else ())
     try:
+        if path.is_symlink():
+            raise OSError("a link")
         with np.load(path) as kept_file:
             found = kept_file[name]
     except (OSError, ValueError, KeyError, EOFError, zipfile.BadZipFile, zlib.error):
@@ -188,7 +190,7 @@ def matte(src: Path, start: int, frames: int, fps: int, cache: Path) -> Path:
     over time from the first of them on, so nothing is carried over from before the shot, and with a soft edge.
     """
     path = cache / f"{_prefix(src, fps)}-{start}-{start + frames}.mkv"
-    if path.exists():
+    if cached(path):
         return path
     cache.mkdir(parents=True, exist_ok=True)
     rows, columns = _inside(*footage_size(src))
@@ -233,7 +235,7 @@ def kept(parts: Sequence[Part], fps: int, cache: Path) -> Set[Path]:
     for src, start, frames in parts:
         used |= {path for first, end, path in _ranges(src, fps, cache) if first < start + frames and end > start}
         video = cache / f"{_prefix(src, fps)}-{start}-{start + frames}.mkv"
-        if video.exists():
+        if cached(video):
             used.add(video)
     return used
 

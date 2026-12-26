@@ -20,7 +20,9 @@ import bisect
 import json
 import math
 import re
+import shlex
 import sys
+import unicodedata
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Callable, Dict, List, Mapping, Optional, Sequence, Set, Tuple
@@ -322,17 +324,23 @@ class Edit:
     lengths: List[float]
 
 
+def _render_command(folder: Path) -> str:
+    """The end of a message that sends the reader to the render, with the folder quoted for a terminal."""
+    if any(unicodedata.category(c) == "Cc" for c in str(folder)):
+        return ("no command can be given for this folder: its path has characters that can't be typed, so rename "
+                "the folder")
+    return f"python3 assets/script/reel.py {shlex.quote(str(folder))}"
+
+
 def read(folder: Path, short: Optional[str]) -> Edit:
     if short is not None:
         names = shorts.listed(folder, lambda note: print(note, file=sys.stderr))
         if short not in names:
             raise SystemExit(f'There is no short "{short}" (there are: {", ".join(names) or "none"})')
     version = shorts.version(short)
-    path = folder / version.cuts
-    if path.is_symlink():
-        raise SystemExit(f"{version.cuts} is a link. Put the file itself in the folder.")
+    path = settings.own_file(folder, version.cuts)
     if not path.is_file():
-        raise SystemExit(f'There is no {version.cuts}: rendering makes one: python3 assets/script/reel.py "{folder}"')
+        raise SystemExit(f"There is no {version.cuts}: rendering makes one: {_render_command(folder)}")
     raw = path.read_bytes()
     try:
         cuts, trailing = parse_cuts(raw.decode("utf-8"), version.cuts)
@@ -363,7 +371,7 @@ def read(folder: Path, short: Optional[str]) -> Edit:
         clips[cut.file] = transcribe.clip_name(folder, folder / cut.file)
     if silent:
         raise SystemExit(f"No transcript for {', '.join(silent)} (or the clip has changed since). Rendering makes it: "
-                         f'python3 assets/script/reel.py "{folder}"')
+                         f"{_render_command(folder)}")
     lengths = []
     for cut in cuts:
         end = seconds[cut.file]   # as the render does: an end past the clip's stops there
@@ -484,7 +492,9 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         else:
             rewrite(folder, edit, numbers(args.keep, len(edit.sentences)))
     except OSError as err:
-        sys.exit(str(err))
+        sys.exit(settings.no_codes(str(err)))
+    except SystemExit as err:   # names from the project are in these messages
+        sys.exit(settings.no_codes(err.code) if isinstance(err.code, str) else err.code)
 
 
 if __name__ == "__main__":

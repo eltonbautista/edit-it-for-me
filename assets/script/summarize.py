@@ -136,6 +136,8 @@ def cache_key(path: Path) -> str:
 
 
 def load_cache(folder: Path) -> dict:
+    if (folder / CACHE_NAME).is_symlink():
+        return {}
     try:
         return json.loads((folder / CACHE_NAME).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -164,7 +166,7 @@ def clips_of(folder: Path) -> List[Path]:
 
 
 def run_summary(folder: Path, scene_threshold: float, transcribe: Optional[Transcriber]) -> List[dict]:
-    paths = media.playable(clips_of(folder), print)
+    paths = media.playable(clips_of(folder), lambda note: print(settings.shown(note)))
     if not paths:
         sys.exit(f"No video clips found in {folder}")
 
@@ -180,11 +182,11 @@ def run_summary(folder: Path, scene_threshold: float, transcribe: Optional[Trans
             try:
                 clip = summarize_clip(path, scene_threshold, transcribe)
             except RuntimeError as err:
-                print(f"warning: skipping {path.name}: {err}", file=sys.stderr)
+                print(settings.shown(f"warning: skipping {path.name}: {err}"), file=sys.stderr)
                 continue
         fresh[key] = {"threshold": scene_threshold, "transcribed": transcribe is not None, "clip": clip}
         clips.append(clip)
-        print(f"[{i}/{len(paths)}] {path.name}")
+        print(settings.shown(f"[{i}/{len(paths)}] {path.name}"))
 
     save_cache(folder, fresh)
     summary = json.dumps({"version": SUMMARY_VERSION, "clips": clips}, indent=2, ensure_ascii=False)
@@ -205,6 +207,7 @@ def main() -> None:
 
     if not args.folder.is_dir():
         sys.exit(f"{args.folder} is not a folder")
+    args.folder = args.folder.resolve()   # full paths, so no file's name is taken for a network address
     transcribe = None if args.no_transcript else make_whisper_transcriber(args.model)
     clips = run_summary(args.folder, args.scene_threshold, transcribe)
     print(f"Done: {len(clips)} clip(s) -> {args.folder / 'summary.txt'}")

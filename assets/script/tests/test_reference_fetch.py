@@ -7,6 +7,7 @@ import http.server
 import json
 import os
 import shutil
+import socket
 import subprocess
 import sys
 import threading
@@ -18,6 +19,7 @@ import pytest
 SCRIPT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPT_DIR))
 
+import fetch  # noqa: E402
 import style  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
@@ -28,6 +30,12 @@ LINK = "https://example.com/v"
 @pytest.fixture(autouse=True)
 def new_run():
     style._failed.clear()
+
+
+@pytest.fixture(autouse=True)
+def local_server(monkeypatch):
+    """The server here is this machine, which a link may otherwise not be."""
+    monkeypatch.setenv(fetch.ALLOW_LOCAL, "1")
 
 
 def counting(result):
@@ -237,30 +245,15 @@ def test_a_stream_in_pieces_is_stopped_at_the_size_limit(tmp_path, small_limits,
         assert len([path for path in server.asked if path.startswith("/seg")]) < 8
 
 
-def test_a_stream_handed_to_ffmpeg_is_stopped_and_ffmpeg_with_it(tmp_path, clip, monkeypatch):
-    """yt-dlp gives ffmpeg what its own HLS downloader can't do (here SAMPLE-AES): no hook or max_filesize sees it."""
+def test_a_stream_only_ffmpeg_could_fetch_is_refused_and_ffmpeg_never_connects(tmp_path, clip):
+    """yt-dlp would give ffmpeg what its own HLS downloader can't do (here SAMPLE-AES), out of reach of the checks."""
     pytest.importorskip("yt_dlp")
-    monkeypatch.setattr(style, "FETCH_SECONDS", 5)
     subprocess.run(["ffmpeg", "-y", "-v", "error", "-i", str(clip), "-c", "copy", str(tmp_path / "seg0.ts")], check=True)
-    running = []   # the ffmpeg processes reading from the server, seen from inside a request
-    slow = endless("video/mp2t", pause=0.5, block=188)   # never ends: ffmpeg waits for the rest
-
-    def watched(handler):
-        port = handler.server.server_address[1]
-        running.append(subprocess.run(["pgrep", "-f", f"ffmpeg .*127.0.0.1:{port}"], capture_output=True, text=True).stdout)
-        slow(handler)
-
-    answers = {"/seg1.ts": watched}
-    answers["/v.m3u8"] = playlist(2, extra='#EXT-X-KEY:METHOD=SAMPLE-AES,URI="key"\n')
     (tmp_path / "key").write_bytes(bytes(16))
+    answers = {"/v.m3u8": playlist(2, extra='#EXT-X-KEY:METHOD=SAMPLE-AES,URI="key"\n')}
     with Server(tmp_path, answers) as server:
-        started = time.monotonic()
-        fetched(tmp_path, server, "v.m3u8", "it took over")
-        assert time.monotonic() - started < 15
-        quiet_server(server)
-    assert running and running[0].strip(), "it was ffmpeg that was downloading"
-    left = subprocess.run(["pgrep", "-f", f"ffmpeg .*{server.url}"], capture_output=True, text=True).stdout
-    assert not left.strip()
+        fetched(tmp_path, server, "v.m3u8", "needs another program")
+        assert not [path for path in server.asked if path.startswith(("/seg", "/key"))]
 
 
 @pytest.mark.parametrize("kind", ["hls", "dash"])
@@ -361,3 +354,51 @@ def test_where_there_are_no_locks_or_process_groups_only_links_are_refused(tmp_p
     assert (tmp_path / ".reference-abcd1234").is_dir()   # no telling whether it is in use, so it stays
     assert "error" not in style.ensure(tmp_path, "ref.mp4", lambda _: None)
     assert "Links need macOS or Linux" in style.ensure(tmp_path, LINK, lambda _: None)["error"]
+
+
+# ---- a link is not let into this computer or the network it is on
+
+def lan_refused(folder: Path, server: Server, link: str) -> str:
+    found = style.ensure(folder, link, lambda _: None)
+    assert server.asked == [] and "downloaded" not in found
+    return found["error"]
+
+
+@pytest.mark.parametrize("host", ["127.0.0.1", "localhost", "2130706433", "0.0.0.0", "[::1]", "10.1.2.3",
+                                  "192.168.1.1", "169.254.169.254"])
+def test_a_link_to_this_computer_or_a_private_network_is_not_fetched(tmp_path, monkeypatch, host):
+    pytest.importorskip("yt_dlp")
+    monkeypatch.delenv(fetch.ALLOW_LOCAL)
+    with Server(tmp_path) as server:
+        port = server.server.server_address[1]
+        error = lan_refused(tmp_path, server, f"http://{host}:{port}/v.mp4")
+    assert "this computer or a private network" in error and host.strip("[]") in error
+
+
+def test_a_redirect_into_a_private_network_is_not_followed(tmp_path, monkeypatch):
+    """Here 127.0.0.1 stands for a public server and 127.0.0.2 for a private one."""
+    pytest.importorskip("yt_dlp")
+    monkeypatch.delenv(fetch.ALLOW_LOCAL)
+    monkeypatch.setattr(socket, "getaddrinfo", socket.getaddrinfo)   # put back afterwards
+    monkeypatch.setattr(fetch, "_public", lambda address: address == "127.0.0.1")
+
+    def away(handler):
+        handler.send_response(302)
+        handler.send_header("Location", f"http://127.0.0.2:{handler.server.server_address[1]}/secret.mp4")
+        handler.end_headers()
+
+    with Server(tmp_path, {"/v.mp4": away}) as server:
+        found = fetch.download(f"{server.url}/v.mp4", tmp_path, 10_000_000, 600, fetch.refuse_private())
+    assert found == {"refused": "127.0.0.2"} and "/secret.mp4" not in server.asked
+
+
+def test_the_name_of_a_folder_is_not_expanded_by_the_downloader(tmp_path, clip, monkeypatch):
+    pytest.importorskip("yt_dlp")
+    monkeypatch.setenv("CANARY_DIR", "expanded")
+    project = tmp_path / "cash $CANARY_DIR %(id)s ~"
+    project.mkdir()
+    shutil.copy(clip, tmp_path / "v.mp4")
+    with Server(tmp_path) as server:
+        found = style.ensure(project, f"{server.url}/v.mp4", lambda _: None)
+    assert "error" not in found, found
+    assert sorted(p.name for p in tmp_path.iterdir()) == sorted([project.name, "v.mp4"])

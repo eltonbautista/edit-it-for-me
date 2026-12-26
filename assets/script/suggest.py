@@ -203,6 +203,8 @@ def analyze_clip(path: Path) -> Analysis:
 
 
 def _load_cache(folder: Path) -> Dict[str, dict]:
+    if (folder / CACHE_NAME).is_symlink():
+        return {}
     try:
         data = json.loads((folder / CACHE_NAME).read_text(encoding="utf-8"))
         return data if data.get("version") == CACHE_VERSION else {}
@@ -212,7 +214,7 @@ def _load_cache(folder: Path) -> Dict[str, dict]:
 
 def analyze_folder(folder: Path, say=print, exclude: Sequence[str] = ()) -> List[Analysis]:
     """Analyses of every clip in the folder (cached by file size and modified time, so a second run is instant)."""
-    paths = media.playable(media.footage(folder, exclude), say)
+    paths = media.playable(media.footage(folder, exclude), lambda note: say(settings.shown(note)))
     if not paths:
         raise SystemExit(f"No video clips found in {folder}")
     cache = _load_cache(folder)
@@ -223,11 +225,11 @@ def analyze_folder(folder: Path, say=print, exclude: Sequence[str] = ()) -> List
         if key in cache.get("clips", {}):
             entry = cache["clips"][key]
         else:
-            say(f"[{i}/{len(paths)}] looking at {path.name}")
+            say(settings.shown(f"[{i}/{len(paths)}] looking at {path.name}"))
             try:
                 entry = asdict(analyze_clip(path))
             except RuntimeError as err:
-                print(f"warning: skipping {path.name}: {err}", file=sys.stderr)
+                print(settings.shown(f"warning: skipping {path.name}: {err}"), file=sys.stderr)
                 continue
         fresh[key] = entry
         entry = dict(entry)
@@ -253,6 +255,7 @@ def main(argv: Optional[List[str]] = None) -> None:
     args = p.parse_args(argv)
     if not args.folder.is_dir():
         sys.exit(f"{args.folder} is not a folder")
+    args.folder = args.folder.resolve()   # full paths, so no file's name is taken for a network address
     others = layers.not_footage(settings.load(args.folder), layers.load(args.folder))
     result = suggest_folder(args.folder, args.target, exclude=others)
     if not result.picks:

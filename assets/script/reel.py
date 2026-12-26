@@ -44,6 +44,14 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, Dict, Iterator, List, Optional, Sequence, Tuple
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import settings as project  # noqa: E402  (standard library only, so it can be imported before the re-run under .venv)
+
+try:
+    import fcntl   # macOS and Linux; without it two renders of one folder are not kept apart
+except ImportError:
+    fcntl = None   # type: ignore[assignment]
+
 SCRIPT_DIR = Path(__file__).resolve().parent
 REPO_DIR = SCRIPT_DIR.parent.parent
 WORK = ".reel-work"
@@ -98,8 +106,40 @@ def _why(err: BaseException) -> str:
     if isinstance(err, subprocess.CalledProcessError):
         said = err.stderr.decode(errors="replace") if isinstance(err.stderr, bytes) else err.stderr or ""
         program = err.cmd if isinstance(err.cmd, str) else str(err.cmd[0])
-        return f"{Path(program).name} failed: {said.strip()[-1200:] or f'exit status {err.returncode}'}"
-    return str(err) or type(err).__name__
+        return project.no_codes(f"{Path(program).name} failed: {said.strip()[-1200:] or f'exit status {err.returncode}'}")
+    return project.no_codes(str(err)) or type(err).__name__
+
+
+def _private(text: str, folder: Path) -> str:
+    """`text` without the project's path or your home folder's: status.json may be sent on with the folder."""
+    text = text.replace(f"{folder}{os.sep}", "").replace(str(folder), "the project folder")
+    return text.replace(str(Path.home()), "~")
+
+
+@contextmanager
+def _alone(folder: Path, say: Callable[[str], None], wait: bool) -> Iterator[None]:
+    """
+    One render of a folder at a time: they share .reel-work and write the same files. The lock is on the folder
+    itself and goes when the process does, however it ends. A second render stops, or with `wait` waits its turn.
+    """
+    if fcntl is None:
+        yield
+        return
+    held = os.open(folder, os.O_RDONLY)
+    try:
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            if not wait:
+                sys.exit("Another render of this folder is running (with --watch, perhaps). Wait for it to finish, "
+                         "then run the command again.")
+            say("Waiting for another render of this folder to finish...")
+            fcntl.flock(held, fcntl.LOCK_EX)
+        except OSError:
+            pass   # a disk that can't lock: render as before
+        yield
+    finally:
+        os.close(held)
 
 
 @contextmanager
@@ -114,10 +154,13 @@ def _reporting(folder: Path, say: Callable[[str], None]) -> Iterator[Callable[[s
 
     def write(**changes: str) -> None:
         with lock:
+            if "message" in changes:
+                changes["message"] = _private(changes["message"], folder)
             status.update(changes)
             _replace_text(folder / STATUS, json.dumps({**status, "updated": int(time.time() * 1000)}))
 
     def tell(message: str) -> None:
+        message = project.shown(message)   # names in it come from the project, which may be someone else's
         write(message=message)
         say(message)
 
@@ -153,7 +196,7 @@ def run(folder: Path, overrides: Optional[Dict[str, Any]] = None, say: Callable[
     (for tests). `made` collects the watched files this render wrote (see transcribe.ensure).
     """
     folder = _folder(folder)
-    with _reporting(folder, say) as tell:
+    with _alone(folder, say, wait=False), _reporting(folder, say) as tell:
         if short is not None:
             m = _imports()
             problem = m["settings"].short_name_problem(short)
@@ -206,9 +249,16 @@ def render_all(folder: Path, overrides: Optional[Dict[str, Any]] = None, say: Ca
     The main video, then the shorts in name order, and what was made. A short is made again only when something it is
     made from has changed. `tried`, for --watch, holds what each version was last made from and why that failed: then
     the main video, too, is only made again after a change. A version that fails doesn't stop the others; they are all
-    named at the end.
+    named at the end. While another render of the folder runs, this one waits for it when watching and stops when not.
     """
     folder = _folder(folder)
+    with _alone(folder, say, wait=tried is not None):
+        return _render_all(folder, overrides, say, transcriber, made, tried)
+
+
+def _render_all(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str], None],
+                transcriber: Optional[Callable], made: Optional[Dict[str, int]],
+                tried: Optional[Dict[Optional[str], Tuple[Dict[str, Any], str]]]) -> List[Path]:
     m = _imports()
     shorts = m["shorts"]
     notes: List[str] = []
@@ -288,8 +338,9 @@ def _named(folder: Path, s: Dict[str, Any], main: bool) -> List[str]:
     if reference and not m["style"].is_link(reference):
         names.append(reference)
     try:
-        lines = m["narrate"].read_lines(folder / "narration.txt")
-        names += [name for name in map(m["narrate"].recording_name, lines) if name]
+        if not (folder / "narration.txt").is_symlink():   # a link is not read: the render says so
+            lines = m["narrate"].read_lines(folder / "narration.txt")
+            names += [name for name in map(m["narrate"].recording_name, lines) if name]
     except (OSError, ValueError):
         pass   # no narration.txt, or not text: the render says so
     return names
@@ -432,7 +483,7 @@ def _every_clip(folder: Path, clips: Sequence[Path], say: Callable[[str], None])
     """A cuts.txt that plays each clip whole, for editing down by hand."""
     usable = _imports()["media"].playable(clips, say)
     if not usable:
-        sys.exit(f"No video clips found in {folder}")
+        sys.exit("No video clips found in the folder")
     return "\n".join(["# Every clip, whole: take out what you don't want."]
                      + [f"{clip.name} 0 end" for clip in usable]) + "\n"
 
@@ -461,6 +512,27 @@ def _sounds(folder: Path, sources: Sequence[Path], cache: Path, studio: bool,
     return sounds, failed
 
 
+def _marked(video: Path) -> bool:
+    """Whether a render wrote this video: each writes audiomix.MADE into it, which stays with any copy of the file."""
+    m = _imports()
+    out = subprocess.run(["ffprobe", "-v", "error", "-format_whitelist", m["media"].FORMATS, "-show_entries",
+                          "format_tags=comment", "-of", "default=nw=1:nk=1", "-i", str(video)],
+                         capture_output=True, text=True, errors="replace")
+    return out.stdout.strip() == m["audiomix"].MADE
+
+
+def _keep_aside(video: Path) -> Path:
+    """Renames a video to a free name beside it, such as reel_before.mp4, and returns that."""
+    n = 1
+    while True:
+        aside = video.with_name(f"{video.stem}_before{n if n > 1 else ''}{video.suffix}")
+        # nor a name that is a short's: in shorts/, "x.txt" makes "x.mp4" that short's render
+        if not os.path.lexists(aside) and not os.path.lexists(aside.with_suffix(".txt")):
+            video.rename(aside)
+            return aside
+        n += 1
+
+
 def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str], None],
           transcriber: Optional[Callable], made: Optional[Dict[str, int]], short: Optional[str]) -> Path:
     m = _imports()
@@ -474,6 +546,8 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
     mine = shorts.version(short)
     for name in (mine.cache, shorts.FOLDER, WORK, transcribe.FOLDER, exports.FOLDER):
         settings.own_folder(folder, name)
+    for name in (mine.cuts, "narration.txt"):   # the settings, layers.json and transcripts are checked where read
+        settings.own_file(folder, name)
     style.sweep(folder)   # what a killed render left of a downloaded reference
 
     s = settings.load(folder, overrides, mine.settings)
@@ -550,7 +624,7 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
     if s["music"]:
         song = folder / s["music"]
         if not song.exists():
-            sys.exit(f"The music file {song} is not there (reel.settings.json says \"music\": \"{s['music']}\")")
+            sys.exit(f"The music file {s['music']} is not there (\"music\" in reel.settings.json)")
         music_from = float(s["musicStart"])
         caps = [seg.info.duration - seg.start for seg in segments]
         if s["cutTimes"]:
@@ -592,7 +666,7 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
     if s["voiceover"]:
         recording = folder / s["voiceover"]
         if not recording.is_file():
-            sys.exit(f"The voiceover file {recording} is not there (reel.settings.json says \"voiceover\": \"{s['voiceover']}\")")
+            sys.exit(f"The voiceover file {s['voiceover']} is not there (\"voiceover\" in reel.settings.json)")
         if narration_file and narration_file.exists():
             say("Using your voiceover file; narration.txt is ignored")
     elif narration_file and narration_file.exists():
@@ -604,7 +678,7 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
             if name:
                 media.check(folder, [(name, "narration.txt")])   # again, like cuts.txt
             if name and not (folder / name).is_file():
-                sys.exit(f"narration.txt points at the recording {folder / name}, which is not there")
+                sys.exit(f"narration.txt points at the recording {name}, which is not there")
 
     # 5. who says what when: slow the first time, so only after everything that could stop the render
     listen = transcriber or transcribe.whisper(s["language"])
@@ -626,6 +700,13 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
             who = " or ".join(speakers) or "a speaker named in \"angles\""
             say(f"Note: the camera does not change: no word in {main.name} is by {who}")
     picks = _camera_picks(folder, s, overlays, cameras, say)
+
+    # Renders are marked (_marked) from the version whose record says "tags". A folder rendered before that has
+    # a record or a joined picture without it, and its video is taken to be the render's: asked before either is made.
+    record = shorts.read(folder, short)
+    unmarked = not record.get("tags") and (bool(record) or (folder / mine.cache / "picture.mp4").is_file())
+    tags = {} if unmarked else {"tags": True}
+    shorts.write(folder, short, {**record, **tags})
 
     work = folder / WORK
     shutil.rmtree(work, ignore_errors=True)
@@ -680,7 +761,7 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
                 unused.unlink()
             uses = sorted(path.name for path in used)
             needed = shorts.needed(folder, short, uses)
-            shorts.write(folder, short, {"uses": uses})
+            shorts.write(folder, short, {"uses": uses, **tags})
             if needed is not None:   # decoded sound is 690 MB an hour
                 for unused in [*cache.glob("sound-*.pcm"), *cache.glob("faces-*.json"), *cache.glob("matte-*.*")]:
                     if unused.name not in needed:
@@ -721,7 +802,15 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
         final = work / "final.mp4"
         audiomix.mix(video, sound, final, music=music_file, music_volume=float(s["musicVolume"]), duck=bool(s["duck"]),
                      voices=voices, normalize=bool(s["normalize"]))
+        moved = ""
+        if (output.is_file() or output.is_symlink()) and not (unmarked or (not output.is_symlink() and _marked(output))):
+            aside = _keep_aside(output).relative_to(folder).as_posix()
+            moved = (f". The {mine.output} that was there was not made by this render, so it was not written over: "
+                     f"it is now {aside}")
+            say("Note: " + moved[2:])
         os.replace(final, output)   # the app never sees a half-written reel
+        if unmarked:
+            shorts.write(folder, short, {**shorts.read(folder, short), "tags": True})
         exports.write_exports(folder, cues, words, mine.exports)
         exports.write_timeline(folder, pictured, fmt, [p for p in placed if p.layer["kind"] == "title"], inserts,
                                mine.exports)
@@ -733,7 +822,7 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
         missed += f". Studio Sound was not used for {', '.join(uncleaned)}: the terminal says why"
     if unfound:
         missed += f". No person found in {', '.join(unfound)}: the background is left as it is there"
-    say(f"Done: {output} ({audiomix.duration(output):.1f} s) in {time.time() - started:.0f} s{missed}")
+    say(f"Done: {mine.output} ({audiomix.duration(output):.1f} s) in {time.time() - started:.0f} s{moved}{missed}")
     return output
 
 

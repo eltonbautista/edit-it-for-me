@@ -133,6 +133,7 @@ def clip_name(folder: Path, clip: Path) -> str:
 def _path(folder: Path, name: str) -> Path:
     file = f"{FOLDER}/{name}.json"
     settings.own_folder(folder, Path(file).parent.as_posix())
+    settings.own_file(folder, file)
     return settings.inside(folder, file, f"the transcript of {name}")
 
 

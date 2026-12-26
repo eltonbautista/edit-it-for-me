@@ -30,6 +30,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Tuple
 import numpy as np
 
 import media
+import settings
 from render import replacing
 
 try:
@@ -109,6 +110,9 @@ def download(link: str, into: Path) -> Tuple[Path, Optional[str]]:
             pass
     if "over" in answers:
         raise Unusable(f"That link could not be used: {answers['over']}. Instead, {instead}")
+    if "refused" in answers:
+        raise RuntimeError(f"That link was not fetched: it leads to {answers['refused']}, which is this computer or "
+                           f"a private network. Instead, {instead}")
     if answers.get("error") == "missing":
         raise RuntimeError("Links need yt-dlp: run  .venv/bin/pip install -r assets/script/requirements.txt  (or "
                            f"{instead})")
@@ -308,7 +312,8 @@ def describe(profile: Dict[str, Any]) -> str:
     lk = profile["look"]
     lines.append(f"Look: {'dark' if lk['brightness'] < 0.3 else 'bright' if lk['brightness'] > 0.6 else 'mid-tone'}, "
                  f"{'a lot of movement' if lk['motion'] > 0.04 else 'steady' if lk['motion'] < 0.012 else 'some movement'}.")
-    return "\n".join(lines) + "\n"
+    # the title is a web page's words, and a shared style.json can hold anything
+    return "\n".join(map(settings.printable, lines)) + "\n"
 
 
 def analyze(path: Path, source: str, title: Optional[str] = None, sheet: Optional[Path] = None) -> Dict[str, Any]:
@@ -338,6 +343,8 @@ def analyze(path: Path, source: str, title: Optional[str] = None, sheet: Optiona
 # ---------------------------------------------------------------- the folder
 
 def read(folder: Path) -> Optional[Dict[str, Any]]:
+    if (folder / STYLE_JSON).is_symlink():
+        return None
     try:
         data = json.loads((folder / STYLE_JSON).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -378,6 +385,7 @@ def ensure(folder: Path, source: str, say: Callable[[str], None] = print,
             return saved
 
     def fail(message: str, downloaded: bool = False) -> Dict[str, Any]:
+        message = settings.printable(message)   # may hold a web site's words
         profile: Dict[str, Any] = {"version": VERSION, "source": source, "error": message}
         if downloaded:
             profile.update(downloaded=True, error=f"{message.rstrip('.')}. It is not downloaded again: change the link, "
@@ -400,11 +408,12 @@ def ensure(folder: Path, source: str, say: Callable[[str], None] = print,
             fcntl.flock(lock, fcntl.LOCK_EX)   # sweep() leaves it alone until this run ends, however it ends
         title = None
         if link:
-            say("Fetching the reference (low resolution, kept only while it is measured)...")
+            say(f"Fetching the reference from {settings.printable(source)} (low resolution, kept only while it is measured)...")
             # kept until there is a breakdown or a better reason, so that whatever happens the link is asked for once
             _failed[key] = {"version": VERSION, "source": source, "error": f"That link could not be used. {AGAIN}"}
             try:
                 video, title = (fetch or download)(source, scratch)
+                title = settings.printable(str(title))[:200] if title else None
             except Unusable as err:
                 return fail(str(err), downloaded=True)
             except RuntimeError as err:
@@ -505,10 +514,11 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     args = p.parse_args(argv)
     if not args.folder.is_dir():
         sys.exit(f"{args.folder} is not a folder")
+    args.folder = args.folder.resolve()   # full paths, so no file's name is taken for a network address
     sweep(args.folder)
     profile = ensure(args.folder, args.source)
     if "error" in profile:
-        sys.exit(profile["error"])
+        sys.exit(settings.printable(str(profile["error"])))
     print(describe(profile), end="")
     print(f"Saved {STYLE_JSON}, {STYLE_TXT} and {SHEET} in {args.folder}")
 

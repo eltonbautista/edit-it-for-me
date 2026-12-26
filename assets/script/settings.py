@@ -51,6 +51,21 @@ MAX_ANGLES = 4   # cameras on one conversation
 NAME_CHARS = 60  # of a short's name
 
 
+def printable(text: str) -> str:
+    """One line, without control characters (a terminal would obey them) and half characters."""
+    return "".join(c for c in " ".join(text.split()) if unicodedata.category(c) not in ("Cc", "Cs"))
+
+
+def no_codes(text: str) -> str:
+    """Like printable(), keeping the lines and spaces as they are."""
+    return "".join(c for c in text if c == "\n" or unicodedata.category(c) not in ("Cc", "Cs"))
+
+
+def shown(text: str) -> str:
+    """A message on one line without control characters, the spaces as they are: a file's name may have two."""
+    return no_codes(text.replace("\n", " ").replace("\t", " ")).replace("\n", " ")
+
+
 def name_key(name: str) -> str:
     """Two names with one key are one file on a Mac, which takes no notice of case."""
     return unicodedata.normalize("NFC", name).casefold()
@@ -186,6 +201,17 @@ def inside(folder: Path, name: str, where: str) -> Path:
     return path
 
 
+def own_file(folder: Path, name: str) -> Path:
+    """
+    A project file the scripts read. Stops if it is a link: in a shared project it could lead to any file, and what
+    is in it could be printed or go into the reel.
+    """
+    path = folder / name
+    if path.is_symlink():
+        raise SystemExit(f"{name} is a link. Put the file itself in the folder.")
+    return path
+
+
 def own_folder(folder: Path, name: str) -> Path:
     """
     A folder the scripts write and delete files in, such as ".reel-cache". Stops if it, or a folder on the way to
@@ -202,7 +228,7 @@ def own_folder(folder: Path, name: str) -> Path:
 
 def load(folder: Path, overrides: Optional[Dict[str, Any]] = None, name: str = SETTINGS_FILE) -> Dict[str, Any]:
     """The settings in `name` (defaults when there is no such file), then any command-line overrides on top."""
-    path = folder / name
+    path = own_file(folder, name)
     settings = parse(path.read_text(encoding="utf-8")) if path.exists() else copy.deepcopy(DEFAULTS)
     for key, value in (overrides or {}).items():
         if value is not None:

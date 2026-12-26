@@ -14,7 +14,7 @@ from typing import Callable, List, Optional, Sequence, Tuple
 import cv2
 import numpy as np
 
-from render import cache_name, from_zero, keyframes, replacing, seek_frame
+from render import cache_name, cached, from_zero, keyframes, replacing, seek_frame
 
 ASPECT = 9 / 16
 SAMPLE_FPS = 2
@@ -145,7 +145,7 @@ def _face_positions(src: Path, first: int, last: int, display: Tuple[int, int], 
     if cache is not None:
         cache.mkdir(parents=True, exist_ok=True)
         store = faces_file(cache, src, display)
-        if store.exists():
+        if cached(store):
             known = {int(n): centre for n, centre in json.loads(store.read_text(encoding="utf-8")).items()}
     missing = [n for n in range(first, last) if n not in known]
     if missing:

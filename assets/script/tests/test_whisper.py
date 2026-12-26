@@ -16,33 +16,46 @@ sys.path.insert(0, str(SCRIPT_DIR))
 import captions  # noqa: E402
 import models  # noqa: E402
 
-# a stand-in for the package: it notes each load in LOADS, and has no copy of the model to give
-FAKE = """
+# a stand-in for the package: it notes each look for the model in LOADS, and has no copy of it to give
+FAKE = "class WhisperModel:\n    def __init__(self, *_, **__):\n        raise AssertionError('there is no model')\n"
+FAKE_UTILS = """
 import os
 
-class WhisperModel:
-    def __init__(self, name, compute_type, local_files_only=False):
-        with open(os.environ["LOADS"], "a") as log:
-            log.write("%s %s %s\\n" % (local_files_only, os.environ.get("HF_HUB_DISABLE_TELEMETRY"),
-                                       os.environ.get("HF_HUB_DISABLE_IMPLICIT_TOKEN")))
-        raise OSError("offline")
+def download_model(name, local_files_only=False):
+    with open(os.environ["LOADS"], "a") as log:
+        log.write("%s %s %s\\n" % (local_files_only, os.environ.get("HF_HUB_DISABLE_TELEMETRY"),
+                                   os.environ.get("HF_HUB_DISABLE_IMPLICIT_TOKEN")))
+    raise FileNotFoundError("not here") if local_files_only else OSError("offline")
 """
+
+
+def stand_in(tmp_path: Path, utils: str) -> None:
+    package = tmp_path / "faster_whisper"
+    package.mkdir()
+    (package / "__init__.py").write_text(FAKE)
+    (package / "utils.py").write_text(utils)
+
+
+def forget_it() -> None:
+    for name in ("faster_whisper", "faster_whisper.utils"):
+        sys.modules.pop(name, None)
 
 
 @pytest.fixture
 def no_model(tmp_path, monkeypatch) -> Path:
     """faster_whisper replaced, here and in the child process, by one that can't get the model; returns its log."""
-    (tmp_path / "faster_whisper.py").write_text(FAKE)
+    stand_in(tmp_path, FAKE_UTILS)
     loads = tmp_path / "loads"
     monkeypatch.setenv("PYTHONPATH", str(tmp_path))
     monkeypatch.setenv("LOADS", str(loads))
     monkeypatch.setenv("HF_HUB_DISABLE_TELEMETRY", "0")
     monkeypatch.setenv("HF_HUB_DISABLE_IMPLICIT_TOKEN", "0")
     monkeypatch.syspath_prepend(str(tmp_path))
-    monkeypatch.delitem(sys.modules, "faster_whisper", raising=False)
+    for name in ("faster_whisper", "faster_whisper.utils"):
+        monkeypatch.delitem(sys.modules, name, raising=False)
     captions._no_model.clear()
     yield loads
-    sys.modules.pop("faster_whisper", None)
+    forget_it()
     captions._no_model.clear()
 
 
@@ -65,18 +78,17 @@ def test_a_model_that_cannot_be_had_is_asked_for_once_a_run(no_model, tmp_path, 
 def test_the_size_is_said_before_the_download_starts(tmp_path, monkeypatch, capsys):
     """The stand-in's download waits for this process to have printed the line that announces it."""
     go = tmp_path / "go"
-    (tmp_path / "faster_whisper.py").write_text(f"""
+    stand_in(tmp_path, f"""
 import os, time
 
-class WhisperModel:
-    def __init__(self, name, compute_type, local_files_only=False):
-        if local_files_only:
-            raise OSError("not here")
-        for _ in range(200):
-            if os.path.exists({str(go)!r}):
-                raise OSError("announced")
-            time.sleep(0.05)
-        raise OSError("nothing was said first")
+def download_model(name, local_files_only=False):
+    if local_files_only:
+        raise FileNotFoundError("not here")
+    for _ in range(200):
+        if os.path.exists({str(go)!r}):
+            raise OSError("announced")
+        time.sleep(0.05)
+    raise OSError("nothing was said first")
 """)
     monkeypatch.setenv("PYTHONPATH", str(tmp_path))
     captions._no_model.clear()
@@ -134,3 +146,54 @@ def test_a_cached_model_is_loaded_without_a_single_request(tmp_path):
             subprocess.run([sys.executable, "-c", code % str(sound)], cwd=SCRIPT_DIR, env=env, check=True,
                            capture_output=True)
         assert asked == []
+
+
+# ---- the real package, with a model cache of the test's own and a listener where huggingface.co would be
+
+def load_in(folder: Path, cache: Path, address: str) -> "subprocess.CompletedProcess":
+    """models.whisper("small") in a process of its own, run in `folder`."""
+    env = {key: value for key, value in os.environ.items() if not key.upper().endswith("_PROXY")
+           and key not in ("HF_HUB_OFFLINE", "TRANSFORMERS_OFFLINE")}
+    env.update(HF_ENDPOINT=address, HF_HUB_CACHE=str(cache), HF_HUB_DISABLE_XET="1", PYTHONPATH=str(SCRIPT_DIR))
+    return subprocess.run([sys.executable, "-c", "import models; models.whisper('small')"], cwd=folder, env=env,
+                          capture_output=True, text=True, timeout=120)
+
+
+def kept(cache: Path, *files: str) -> Path:
+    """A copy of the model in `cache` with these files, none of which is a model."""
+    repo = cache / "models--Systran--faster-whisper-small"
+    snapshot = repo / "snapshots" / ("0" * 40)
+    snapshot.mkdir(parents=True)
+    (repo / "refs").mkdir()
+    (repo / "refs" / "main").write_text("0" * 40)
+    for name in files:
+        (snapshot / name).write_text("not a model")
+    return repo
+
+
+def test_a_folder_named_like_the_model_is_not_taken_for_it(tmp_path):
+    pytest.importorskip("faster_whisper")
+    for name in ("small", "Systran/faster-whisper-small"):
+        (tmp_path / name).mkdir(parents=True)
+        (tmp_path / name / "model.bin").write_text("CANARY")
+    with listener() as (address, asked):
+        done = load_in(tmp_path, tmp_path / "cache", address)
+    assert "NoModel: could not get the Whisper 'small' model" in done.stderr and "Downloading" in done.stderr
+    assert asked and "Systran/faster-whisper-small" in asked[0]
+
+
+def test_a_damaged_copy_is_reported_not_downloaded_again(tmp_path):
+    pytest.importorskip("faster_whisper")
+    repo = kept(tmp_path / "cache", "model.bin", "config.json", "tokenizer.json", "vocabulary.txt")
+    with listener() as (address, asked):
+        done = load_in(tmp_path, tmp_path / "cache", address)
+    assert "could not load the Whisper 'small' model" in done.stderr and f"delete {repo}" in done.stderr
+    assert asked == [] and "Downloading" not in done.stderr
+
+
+def test_a_download_stopped_part_way_counts_as_no_copy(tmp_path):
+    pytest.importorskip("faster_whisper")
+    kept(tmp_path / "cache", "config.json")
+    with listener() as (address, asked):
+        done = load_in(tmp_path, tmp_path / "cache", address)
+    assert "Downloading" in done.stderr and asked
