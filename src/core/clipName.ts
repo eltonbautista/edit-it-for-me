@@ -6,6 +6,15 @@ import { lookup } from './lookup'
  * the folder: it leads out of it, or is a full path (the browser does not tell the app where the folder is).
  */
 export function clipName(file: string): string | null {
+  let name = names.get(file)
+  if (name === undefined) names.set(file, (name = split(file)))
+  return name
+}
+
+/** Kept by how the file is written: playback and every edit ask for the same few names thousands of times. */
+const names = new Map<string, string | null>()
+
+function split(file: string): string | null {
   if (file.startsWith('/')) return null
   const parts: string[] = []
   for (const part of file.split('/')) {
