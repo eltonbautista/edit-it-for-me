@@ -15,7 +15,7 @@ export interface ProjectApi {
    * Reopens a folder from the recent list, asking for permission again if it lapsed (call from a click).
    * Does nothing for the folder already open. Failures show as state.openError.
    */
-  reopenRecent(recent: Recent): Promise<void>
+  reopenRecent(recent: Omit<Recent, 'id'>): Promise<void>
   /**
    * Opens a short of this folder, or the main video (null), once everything unsaved is written. When something can't
    * be, the version stays and state.openError says why.

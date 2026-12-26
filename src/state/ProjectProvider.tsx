@@ -507,7 +507,7 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
   }, [blocked, switchTo])
 
   const reopenRecent = useCallback(
-    async (recent: Recent) => {
+    async (recent: Omit<Recent, 'id'>) => {
       try {
         if (store instanceof FsAccessStore && (await store.handle.isSameEntry(recent.handle))) return // already open
         let result = await reopen(recent.handle)

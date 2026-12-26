@@ -19,6 +19,10 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 .pcard--on { border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
 .plist__error { margin: 0; font: 600 12px var(--font-ui); color: var(--warn-ink); }
 .plist__empty { font: 13px var(--font-ui); color: var(--t3); margin: 0; }
+.recent { display: flex; align-items: center; gap: 4px; }
+.recent > :first-child { min-width: 0; overflow-wrap: anywhere; }
+.recent__remove { flex: none; width: 28px; height: 28px; border-radius: 8px; border: 0; background: none; color: var(--t3); font-size: 18px; }
+.recent__remove:hover, .recent__remove:focus-visible { background: var(--pn); color: var(--ink); }
 
 /* main column */
 .main { display: flex; flex-direction: column; min-width: 0; }

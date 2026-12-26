@@ -3,15 +3,13 @@ const STORE = 'recents'
 const MAX_RECENTS = 8
 
 export interface Recent {
+  /** Which row it is, as two folders can have one name. It counts up: a higher one was opened more recently. */
+  id: number
   name: string
   handle: FileSystemDirectoryHandle
   openedAt: number
 }
 
-/** A saved row. `id` counts up, so a higher id means opened more recently. */
-interface Row extends Recent {
-  id: number
-}
 
 function request<T>(req: IDBRequest<T>): Promise<T> {
   return new Promise((resolve, reject) => {
@@ -49,7 +47,7 @@ async function withStore<T>(mode: IDBTransactionMode, work: (store: IDBObjectSto
   }
 }
 
-const newestFirst = (rows: Row[]) => [...rows].sort((a, b) => b.id - a.id)
+const newestFirst = (rows: Recent[]) => [...rows].sort((a, b) => b.id - a.id)
 
 /** Real handles know isSameEntry (it survives IndexedDB); data-only handles fall back to the folder name. */
 async function isSameFolder(saved: FileSystemDirectoryHandle, other: FileSystemDirectoryHandle): Promise<boolean> {
@@ -58,28 +56,27 @@ async function isSameFolder(saved: FileSystemDirectoryHandle, other: FileSystemD
 
 /** Remembers a folder as the most recent one. Opening the same folder again moves it to the top. */
 export async function saveRecent(handle: FileSystemDirectoryHandle): Promise<void> {
-  const existing = await withStore('readonly', (store) => request(store.getAll() as IDBRequest<Row[]>))
+  const existing = await withStore('readonly', (store) => request(store.getAll() as IDBRequest<Recent[]>))
   const duplicates: number[] = []
   for (const row of existing) if (await isSameFolder(row.handle, handle)) duplicates.push(row.id)
 
   await withStore('readwrite', async (store) => {
     for (const id of duplicates) store.delete(id)
-    store.add({ name: handle.name, handle, openedAt: Date.now() })
-    const rows = await request(store.getAll() as IDBRequest<Row[]>)
+    store.add({ name: handle.name, handle, openedAt: Date.now() }) // the store gives it its id
+    const rows = await request(store.getAll() as IDBRequest<Recent[]>)
     for (const old of newestFirst(rows).slice(MAX_RECENTS)) store.delete(old.id)
   })
 }
 
 /** Recently opened folders, newest first (at most 8). */
 export async function listRecents(): Promise<Recent[]> {
-  const rows = await withStore('readonly', (store) => request(store.getAll() as IDBRequest<Row[]>))
-  return newestFirst(rows).map(({ name, handle, openedAt }) => ({ name, handle, openedAt }))
+  const rows = await withStore('readonly', (store) => request(store.getAll() as IDBRequest<Recent[]>))
+  return newestFirst(rows)
 }
 
-/** Removes every saved folder with this name. */
-export async function forgetRecent(name: string): Promise<void> {
+/** Takes a folder off the list. Nothing in the folder is touched. */
+export async function forgetRecent(id: number): Promise<void> {
   await withStore('readwrite', async (store) => {
-    const rows = await request(store.getAll() as IDBRequest<Row[]>)
-    for (const row of rows) if (row.name === name) store.delete(row.id)
+    store.delete(id)
   })
 }
