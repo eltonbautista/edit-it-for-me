@@ -1,6 +1,7 @@
 import { nameOf } from '../core/clipName'
 import { formatCutTimes, parseCutTimes } from '../core/cutTimes'
 import { isPicture } from '../core/layers'
+import { messageOf } from '../core/messageOf'
 import type { ReelSettings } from '../core/types'
 import { useProject } from '../state/useProject'
 import { LANGUAGE_CODE } from '../store/parse'
@@ -302,7 +303,7 @@ function CutTimes({ value, onCommit }: { value: number[]; onCommit: (value: numb
             if (times.join() !== value.join()) onCommit(times)
             return null
           } catch (error) {
-            return error instanceof Error ? error.message : String(error)
+            return messageOf(error)
           }
         }}
       />

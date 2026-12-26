@@ -1,14 +1,11 @@
 import { serializeCuts } from '../core/cutsFile'
+import { messageOf } from '../core/messageOf'
 import type { CutsDoc, Layer, ReelSettings } from '../core/types'
 import { beforeSwitch } from '../hooks/beforeSwitch'
 import { WriteConflictError, versionFiles } from '../store/ProjectStore'
 import type { ProjectStore } from '../store/ProjectStore'
 import type { ProjectAction, ProjectState } from './projectReducer'
 import { TranscriptSync } from './transcriptSync'
-
-/** The message of an Error or DOMException (jsdom's DOMException is not an Error), or the value as text. */
-export const messageOf = (error: unknown) =>
-  typeof error === 'object' && error !== null && 'message' in error ? String((error as { message: unknown }).message) : String(error)
 
 /** A read that may find an invalid file: gives the value, or the reason it could not be read. Never throws. */
 export async function attempt<T>(read: Promise<T | null>): Promise<{ value: T | null; error: string | null }> {

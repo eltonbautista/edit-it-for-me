@@ -1,4 +1,5 @@
 import { newId } from './id'
+import { messageOf } from './messageOf'
 import { formatTime, parseTime } from './time'
 import { MIN_CUT_SECONDS } from './types'
 import type { Cut, CutsDoc, ParseError } from './types'
@@ -24,7 +25,7 @@ function readCutLine(line: string): { file: string; start: number; end: number |
     // "./" is how a name that would read as a comment, or lose its first space, is written
     return { file: match[1].replace(/^\.\/(?=[#\s])/, ''), start: parseTime(match[2]) ?? 0, end: parseTime(match[3]) }
   } catch (error) {
-    return { error: error instanceof Error ? error.message : String(error) }
+    return { error: messageOf(error) }
   }
 }
 

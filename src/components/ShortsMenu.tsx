@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import type { FormEvent, KeyboardEvent } from 'react'
 import { totalLength } from '../core/cutOps'
 import { serializeCuts } from '../core/cutsFile'
+import { messageOf } from '../core/messageOf'
 import { NAME_CHARS, shortNameProblem, shortSettings } from '../core/shorts'
 import type { Cut } from '../core/types'
 import { useProject } from '../state/useProject'
@@ -61,7 +62,7 @@ export function ShortBox({ cuts, on, words, onClose }: { cuts: Cut[]; on: Cut[];
       await store.createShort(name, serializeCuts({ cuts, trailingComments: [] }), shortSettings(state.settings))
       dispatch({ type: 'refreshed', shorts: await store.listShorts() })
     } catch (error) {
-      setProblem(error instanceof Error || error instanceof DOMException ? error.message : String(error))
+      setProblem(messageOf(error))
       setBusy(false)
       return
     }

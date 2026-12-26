@@ -1,4 +1,5 @@
 import { lookup } from '../core/lookup'
+import { messageOf } from '../core/messageOf'
 import type { Transcript } from '../core/types'
 import { WriteConflictError } from '../store/ProjectStore'
 import type { ProjectStore } from '../store/ProjectStore'
@@ -93,7 +94,7 @@ export class TranscriptSync {
       await this.store.writeTranscript(transcript, this.disk.get(clip))
     } catch (error) {
       if (error instanceof WriteConflictError) return this.read([clip])
-      this.failed.set(clip, error instanceof Error || error instanceof DOMException ? error.message : String(error))
+      this.failed.set(clip, messageOf(error))
       this.reportFailed()
       return
     }

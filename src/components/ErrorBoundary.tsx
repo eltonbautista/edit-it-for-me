@@ -1,5 +1,6 @@
 import { Component } from 'react'
 import type { ReactNode } from 'react'
+import { messageOf } from '../core/messageOf'
 
 /**
  * Catches a component that throws while drawing (like Vue's onErrorCaptured), in place of a blank page. It sits inside
@@ -9,7 +10,7 @@ export class ErrorBoundary extends Component<{ children: ReactNode }, { error: s
   state = { error: null as string | null }
 
   static getDerivedStateFromError(error: unknown) {
-    return { error: error instanceof Error ? error.message : String(error) }
+    return { error: messageOf(error) }
   }
 
   render() {

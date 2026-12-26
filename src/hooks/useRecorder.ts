@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useState } from 'react'
+import { messageOf } from '../core/messageOf'
 import type { ProjectStore, Recording } from '../store/ProjectStore'
 import { holdsUnsaved, switchBlockers } from './beforeSwitch'
 
@@ -32,9 +33,6 @@ const QUALITY = {
   // MP4 reaches the file only a whole stretch between keyframes at a time
   videoKeyFrameIntervalDuration: 2000,
 }
-
-const messageOf = (error: unknown) =>
-  typeof error === 'object' && error !== null && 'message' in error ? String((error as { message: unknown }).message) : String(error)
 
 /** Why the browser would not give a camera, microphone or screen, in words. */
 function refusal(error: unknown, what: string): string {
