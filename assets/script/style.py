@@ -15,10 +15,13 @@ The pipeline uses the breakdown in two ways: suggest.py aims for the reference's
 and pace_lengths() reshapes the lengths of the cuts you already have so they follow its rhythm.
 """
 import argparse
+import fcntl
 import json
 import math
+import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -36,6 +39,11 @@ SHEET = "style-sheet.jpg"
 VERSION = 1
 
 MAX_REFERENCE_SECONDS = 600   # a reel reference is short: refuse anything over ten minutes
+MAX_REFERENCE_BYTES = 300 * 1024 * 1024
+FETCH_SECONDS = 600           # the longest a download may take
+FETCH = Path(__file__).resolve().parent / "fetch.py"
+SCRATCH = ".reference-"       # the folder a reference is downloaded into, and deleted with
+AGAIN = "Run the command again to try once more"
 SCENE_THRESHOLD = 0.3
 FLASH = 0.25                  # a "shot" shorter than this is a flash or a false detection, not a shot
 ON_BEAT_WINDOW = 0.08         # a cut within this many seconds of a beat counts as on the beat
@@ -61,37 +69,73 @@ def signature(folder: Path, source: str) -> str:
 
 # ---------------------------------------------------------------- getting the video
 
+class Unusable(RuntimeError):
+    """The link gave more than a reference may be: asking for it again would only use the data again."""
+
+
 def download(link: str, into: Path) -> Tuple[Path, Optional[str]]:
-    """Fetches the link at low resolution into `into`. Returns (file, title). Raises RuntimeError with a plain message."""
-    try:
-        import yt_dlp
-    except ImportError:
-        raise RuntimeError("Links need yt-dlp: run  .venv/bin/pip install -r assets/script/requirements.txt  (or save the video "
-                           "into the project folder and name the file instead)")
-    options = {
-        "format": "best[height<=720]/bestvideo[height<=720]+bestaudio/best",
-        "outtmpl": str(into / "reference.%(ext)s"),
-        "noplaylist": True,
-        "quiet": True,
-        "no_warnings": True,
-        "max_filesize": 300 * 1024 * 1024,
-        "match_filter": yt_dlp.utils.match_filter_func(f"duration <=? {MAX_REFERENCE_SECONDS}"),   # "?": no stated duration passes; analyze() checks
-        "merge_output_format": "mp4",
-    }
-    try:
-        with yt_dlp.YoutubeDL(options) as ydl:
-            info = ydl.extract_info(link, download=True)
-    except Exception as err:   # yt-dlp raises many kinds of error for a site that says no
-        first = str(err).strip().splitlines()[0] if str(err).strip() else "unknown error"
-        first = re.sub(r"^ERROR:\s*", "", re.sub(r"\x1b\[[0-9;]*m", "", first))
-        raise RuntimeError(f"Could not fetch that link ({first[:200]}). Some sites block downloads: save the video into the "
-                           "project folder and name the file instead")
+    """
+    Fetches the link at low resolution into `into`. Returns (file, title). Raises RuntimeError with a plain message.
+    fetch.py does it in a process group of its own, which it kills when the download is too big or too slow.
+    """
+    instead = "save the video into the project folder and name the file instead"
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        child = subprocess.Popen([sys.executable, str(FETCH), link, str(into), str(MAX_REFERENCE_BYTES), str(FETCH_SECONDS),
+                                  str(MAX_REFERENCE_SECONDS), str(os.getpid())], stdout=out, stderr=err,
+                                 stdin=subprocess.DEVNULL, start_new_session=True)
+        try:
+            child.wait()
+        finally:   # Ctrl+C does not reach another session, and nothing it started may outlive it
+            try:
+                os.killpg(child.pid, signal.SIGKILL)
+            except (ProcessLookupError, PermissionError):
+                pass   # all of it has gone
+            child.wait()
+        out.seek(0)
+        err.seek(0)
+        said = out.read().decode(errors="replace").strip().splitlines()
+        noise = err.read().decode(errors="replace").strip()
+    answers: Dict[str, Any] = {}
+    for line in said:
+        try:
+            answers.update(json.loads(line))
+        except ValueError:
+            pass
+    if "over" in answers:
+        raise Unusable(f"That link could not be used: {answers['over']}. Instead, {instead}")
+    if answers.get("error") == "missing":
+        raise RuntimeError("Links need yt-dlp: run  .venv/bin/pip install -r assets/script/requirements.txt  (or "
+                           f"{instead})")
+    if "error" in answers or "title" not in answers:
+        why = answers.get("error") or noise[-200:] or "the download stopped"
+        raise RuntimeError(f"Could not fetch that link ({why}). Some sites block downloads: {instead}")
     files = sorted(into.glob("reference.*"))
     if not files:
-        raise RuntimeError(f"Nothing was downloaded: the video may be over {MAX_REFERENCE_SECONDS // 60} minutes, too big, "
-                           "or the site refused. Save it into the project folder and name the file instead")
-    title = info.get("title") if isinstance(info, dict) else None
-    return files[0], title
+        raise RuntimeError(f"Nothing was downloaded: the video may be live, over {MAX_REFERENCE_SECONDS // 60} minutes, "
+                           f"too big, or the site refused. Instead, {instead}")
+    return files[0], answers["title"]
+
+
+def sweep(folder: Path) -> None:
+    """
+    Removes the download folders that a killed run left in the project. One that a run still going is using is locked;
+    a link, or a folder holding anything that was not downloaded into it, is not ours.
+    """
+    for path in folder.glob(SCRATCH + "*"):
+        if not re.fullmatch(re.escape(SCRATCH) + r"[a-z0-9_]{8}", path.name):
+            continue
+        try:
+            held = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        except OSError:
+            continue   # a link, a file, or gone
+        try:
+            fcntl.flock(held, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            if all(each.name.startswith("reference") and each.is_file() and not each.is_symlink() for each in path.iterdir()):
+                shutil.rmtree(path, ignore_errors=True)
+        except OSError:
+            pass   # in use
+        finally:
+            os.close(held)
 
 
 # ---------------------------------------------------------------- measuring
@@ -305,6 +349,11 @@ def _write(folder: Path, profile: Dict[str, Any], signed: str) -> None:
             part.write_text(describe(profile), encoding="utf-8")
 
 
+# (folder, link) -> the breakdown that says what went wrong, for each link this run of the command has asked for and
+# not measured: a link is asked for once a run, however many renders --watch makes
+_failed: Dict[Tuple[str, str], Dict[str, Any]] = {}
+
+
 def ensure(folder: Path, source: str, say: Callable[[str], None] = print,
            fetch: Optional[Callable[[str, Path], Tuple[Path, Optional[str]]]] = None) -> Dict[str, Any]:
     """
@@ -314,23 +363,43 @@ def ensure(folder: Path, source: str, say: Callable[[str], None] = print,
     """
     source = source.strip()
     signed = signature(folder, source)
+    link = is_link(source)
+    key = (str(folder.resolve()), source)
     saved = read(folder)
-    if saved and saved.get("signature") == signed and saved.get("version") == VERSION and "error" not in saved:
-        return saved
+    if saved and saved.get("signature") == signed and saved.get("version") == VERSION:
+        # "downloaded": the link was fetched and could not be used, which fetching it again would not change
+        if "error" not in saved or (link and saved.get("downloaded")):
+            return saved
 
-    def fail(message: str) -> Dict[str, Any]:
-        profile = {"version": VERSION, "source": source, "error": message}
+    def fail(message: str, downloaded: bool = False) -> Dict[str, Any]:
+        profile: Dict[str, Any] = {"version": VERSION, "source": source, "error": message}
+        if downloaded:
+            profile.update(downloaded=True, error=f"{message.rstrip('.')}. It is not downloaded again: change the link, "
+                                                  f"or delete {STYLE_JSON} to try this one again")
+        elif link:
+            profile["error"] = f"{message.rstrip('.')}. {AGAIN}"
+        if link:
+            _failed[key] = profile
         _write(folder, profile, signed)
         return profile
 
+    if link and key in _failed:
+        _write(folder, _failed[key], signed)
+        return _failed[key]
     sheet = folder / SHEET
-    scratch = Path(tempfile.mkdtemp(prefix=".reference-", dir=folder))
+    scratch = Path(tempfile.mkdtemp(prefix=SCRATCH, dir=folder))
+    lock = os.open(scratch, os.O_RDONLY)
     try:
+        fcntl.flock(lock, fcntl.LOCK_EX)   # sweep() leaves it alone until this run ends, however it ends
         title = None
-        if is_link(source):
+        if link:
             say("Fetching the reference (low resolution, kept only while it is measured)...")
+            # kept until there is a breakdown or a better reason, so that whatever happens the link is asked for once
+            _failed[key] = {"version": VERSION, "source": source, "error": f"That link could not be used. {AGAIN}"}
             try:
                 video, title = (fetch or download)(source, scratch)
+            except Unusable as err:
+                return fail(str(err), downloaded=True)
             except RuntimeError as err:
                 return fail(str(err))
         else:
@@ -338,18 +407,20 @@ def ensure(folder: Path, source: str, say: Callable[[str], None] = print,
             if not video.is_file():
                 return fail(f"The reference file {source} is not in the project folder")
         if media.streams(video) is None:   # a playlist, say, which could lead anywhere
-            return fail("Could not read that video (it may be damaged, or a playlist)")
+            return fail("Could not read that video (it may be damaged, or a playlist)", downloaded=link)
         say("Taking the reference apart: shots, beat, sound, look...")
         try:
             profile = analyze(video, source, title, sheet)
-        except (RuntimeError, subprocess.CalledProcessError, KeyError, ValueError) as err:
-            return fail(f"Could not read that video ({err})")
+        except Exception as err:   # anything at all: a download that can't be measured is not fetched again
+            return fail(f"Could not read that video ({err})", downloaded=link)
         if not profile["sheet"]:
             sheet.unlink(missing_ok=True)
         _write(folder, profile, signed)
+        _failed.pop(key, None)
         return profile
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
+        os.close(lock)
 
 
 # ---------------------------------------------------------------- using it
@@ -426,6 +497,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     args = p.parse_args(argv)
     if not args.folder.is_dir():
         sys.exit(f"{args.folder} is not a folder")
+    sweep(args.folder)
     profile = ensure(args.folder, args.source)
     if "error" in profile:
         sys.exit(profile["error"])

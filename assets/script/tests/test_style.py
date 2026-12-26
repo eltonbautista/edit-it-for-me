@@ -185,7 +185,7 @@ def test_a_link_that_cannot_be_fetched_says_what_to_do_instead(tmp_path):
     assert "login required" in profile["error"] and "error" in json.loads((tmp_path / "style.json").read_text())
 
 
-def test_a_failed_link_is_tried_again_next_time(on_beat_reference, tmp_path):
+def test_a_failed_link_is_tried_again_by_the_next_run(on_beat_reference, tmp_path):
     def blocked(link, into):
         raise RuntimeError("blocked")
 
@@ -195,6 +195,7 @@ def test_a_failed_link_is_tried_again_next_time(on_beat_reference, tmp_path):
 
     link = "https://example.com/v"
     assert "error" in style.ensure(tmp_path, link, lambda _: None, fetch=blocked)
+    style._failed.clear()   # the command, run again (test_reference_fetch.py has what one run does)
     assert "error" not in style.ensure(tmp_path, link, lambda _: None, fetch=works)
 
 

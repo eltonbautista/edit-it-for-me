@@ -456,6 +456,7 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
     mine = shorts.version(short)
     for name in (mine.cache, shorts.FOLDER, WORK, transcribe.FOLDER, exports.FOLDER):
         settings.own_folder(folder, name)
+    style.sweep(folder)   # what a killed render left of a downloaded reference
 
     s = settings.load(folder, overrides, mine.settings)
     if short is not None:
