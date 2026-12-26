@@ -274,6 +274,18 @@ try {
   assert.deepEqual({ ...layers[0], id: '' }, { id: '', file: 'talk.mp4', start: 0.5, end: 1.4, kind: 'angle', show: 'guest.mp4' })
   await page.getByRole('button', { name: /^Camera guest\.mp4/ }).waitFor()
   await page.screenshot({ path: SCREENSHOT })
+  // however far the script scrolls, the preview stays in sight; this project is short, so it is made longer
+  const sideStays = await page.evaluate(async () => {
+    const board = document.querySelector('.project__board')
+    board.style.minHeight = '4000px'
+    scrollTo(0, 2000)
+    await new Promise(requestAnimationFrame)
+    const { top, bottom } = document.querySelector('.prev').getBoundingClientRect()
+    board.style.minHeight = ''
+    scrollTo(0, 0)
+    return top >= 0 && bottom <= innerHeight
+  })
+  assert.equal(sideStays, true, 'the preview stays on screen while the script scrolls')
 
   // a short from three words: a cut list and options of its own, in shorts/
   const readText = (path) => page.evaluate(async (path) => {
