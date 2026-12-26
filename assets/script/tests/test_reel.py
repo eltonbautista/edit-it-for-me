@@ -1149,3 +1149,12 @@ def test_a_clip_of_your_own_named_reel_is_footage(tmp_path):
     reel.run(tmp_path, say=lambda _: None)
     cut = [line for line in (tmp_path / "cuts.txt").read_text().splitlines() if not line.startswith("#")]
     assert cut == ["reel_01.mp4 0 end", "reel_old.mp4 0 end"]
+
+
+def test_the_watch_notices_a_replaced_clip_in_a_subfolder(project):
+    (project / "sub").mkdir()
+    shutil.copy(project / "a.mp4", project / "sub" / "c.mp4")
+    (project / "cuts.txt").write_text("sub/c.mp4 0 2\n")
+    before = reel.snapshot(project)
+    os.utime(project / "sub" / "c.mp4", ns=(1, 1))
+    assert reel.snapshot(project) != before

@@ -375,6 +375,13 @@ def _stamps(folder: Path, names: Sequence[str]) -> Dict[str, Optional[int]]:
     return out
 
 
+def _cut_clips(cuts_file: Path) -> List[str]:
+    """The clips a cut list names."""
+    lines = cuts_file.read_text(encoding="utf-8").splitlines()
+    parts = [line.strip().rsplit(maxsplit=2) for line in lines]
+    return [os.path.normpath(p[0]) for p in parts if len(p) == 3 and not p[0].startswith("#")]
+
+
 def _inputs(folder: Path, short: Optional[str], overrides: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     """
     Everything one version is made from: when each of its files last changed, the command's options, and the way the
@@ -386,9 +393,7 @@ def _inputs(folder: Path, short: Optional[str], overrides: Optional[Dict[str, An
     if short is not None:
         s.pop("reference", None)
     try:
-        lines = (folder / mine.cuts).read_text(encoding="utf-8").splitlines()
-        parts = [line.strip().rsplit(maxsplit=2) for line in lines]
-        clips = [os.path.normpath(p[0]) for p in parts if len(p) == 3 and not p[0].startswith("#")]
+        clips = _cut_clips(folder / mine.cuts)
     except (OSError, ValueError):
         clips = _footage(folder)   # no cut list yet: the first one is made from all of it
     names = [mine.cuts, mine.settings, "layers.json", *_named(folder, s, short is None), *clips]
@@ -841,13 +846,20 @@ def snapshot(folder: Path) -> Dict[str, Optional[int]]:
     """
     shorts = _imports()["shorts"]
     names = [*WATCHED, *_named(folder, _settings(folder, _imports()["settings"].SETTINGS_FILE), True)]
+    cut_lists = ["cuts.txt"]
     try:
         for name in shorts.listed(folder, lambda _: None):
             mine = shorts.version(name)
             names += [mine.cuts, mine.settings, *_named(folder, _settings(folder, mine.settings), False)]
+            cut_lists.append(mine.cuts)
     except SystemExit:
         pass   # shorts/ is a link: the render says so
     names += _footage(folder)
+    for cuts in cut_lists:   # their clips can be in subfolders
+        try:
+            names += _cut_clips(folder / cuts)
+        except (OSError, ValueError):
+            pass   # not there, or being written: the look at the cut list itself sees that
     names += sorted(f.relative_to(folder).as_posix() for f in (folder / _imports()["transcribe"].FOLDER).rglob("*.json")
                     if not f.name.endswith(".part.json"))
     return _stamps(folder, _sources(folder, names))
