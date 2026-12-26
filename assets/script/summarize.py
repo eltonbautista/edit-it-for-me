@@ -47,7 +47,7 @@ def probe_clip(path: Path) -> dict:
         raise RuntimeError(f"{path.name} has no video stream")
     width, height = display_size(video)
     return {
-        "duration": round(float(data["format"].get("duration", 0)), 2),
+        "duration": round(float(data["format"].get("duration") or media.length(path)), 2),
         "width": width,
         "height": height,
         "hdr": video.get("color_transfer") in HDR_TRANSFERS,
@@ -149,7 +149,8 @@ def run_summary(folder: Path, scene_threshold: float, transcribe: Optional[Trans
         key = cache_key(path)
         entry = cache.get(key)
         # A cached clip is reused only if it was made with the same threshold and transcript choice.
-        if entry and entry.get("threshold") == scene_threshold and entry.get("transcribed") == (transcribe is not None):
+        if (entry and entry.get("threshold") == scene_threshold and entry.get("transcribed") == (transcribe is not None)
+                and entry["clip"]["duration"]):   # 0: made before a recording's length could be read
             clip = entry["clip"]
         else:
             try:

@@ -8,6 +8,8 @@ import io
 import json
 import math
 import subprocess
+from dataclasses import replace
+from functools import lru_cache
 from pathlib import Path
 from typing import Callable, Iterable, List, Optional, Sequence, Tuple
 
@@ -63,6 +65,45 @@ def streams(path: Path) -> Optional[List[str]]:
     if out.returncode:
         return None
     return [stream.get("codec_type") for stream in json.loads(out.stdout).get("streams", [])]
+
+
+@lru_cache(maxsize=None)
+def _length(path: str, size: int, mtime: int) -> float:
+    def ask(*entries: str) -> dict:
+        out = subprocess.run(["ffprobe", "-v", "error", "-format_whitelist", FORMATS, *entries, "-of", "json", "-i", path],
+                             capture_output=True, text=True)
+        return {} if out.returncode else json.loads(out.stdout)
+
+    told = float(ask("-show_entries", "format=duration").get("format", {}).get("duration", 0))
+    if told > 0:
+        return told
+    for near_end in (["-read_intervals", "999999"], []):   # seek to the last keyframe; if that finds nothing, read it all
+        found = ask(*near_end, "-show_entries", "packet=pts_time,duration_time:format=start_time")
+        ends = [float(p["pts_time"]) + float(p.get("duration_time", 0)) for p in found.get("packets", []) if "pts_time" in p]
+        if ends:
+            return max(ends) - float(found.get("format", {}).get("start_time", 0))
+    return 0.0
+
+
+def length(path: Path) -> float:
+    """
+    How many seconds the file plays for; 0 when that can't be told. A browser's WebM recording does not say, so there
+    the last packets' own times are read (nothing is decoded), once until the file changes.
+    """
+    stat = path.stat()
+    return _length(str(path), stat.st_size, stat.st_mtime_ns)
+
+
+def _probe_with_length(probe: Callable[[Path], reel_maker.ClipInfo]) -> Callable[[Path], reel_maker.ClipInfo]:
+    def told(path: Path) -> reel_maker.ClipInfo:
+        info = probe(path)
+        return info if info.duration > 0 else replace(info, duration=length(path))
+
+    return told
+
+
+# reel_maker.py, which is not to be changed, reads a file without a length as 0 s long and can cut nothing from it
+reel_maker.probe = _probe_with_length(reel_maker.probe)
 
 
 def check(folder: Path, named: Iterable[Tuple[str, str]]) -> None:

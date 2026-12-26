@@ -3,6 +3,7 @@ import { MIN_CUT_SECONDS } from '../core/types'
 import { newId } from '../core/id'
 import { lookup } from '../core/lookup'
 import { formatTime } from '../core/time'
+import { readLength } from '../hooks/readLength'
 import { useClipUrl } from '../hooks/useClipUrl'
 import type { CutPlayerApi } from '../hooks/useCutPlayer'
 import { useProject } from '../state/useProject'
@@ -37,10 +38,11 @@ function SourceClip({ clip }: { clip: string }) {
             src={src}
             controls
             playsInline
-            onLoadedMetadata={(event) => {
-              const length = event.currentTarget.duration
-              if (lookup(state.durations, clip) === undefined && Number.isFinite(length)) dispatch({ type: 'durationFound', file: clip, duration: length })
-            }}
+            onLoadedMetadata={(event) =>
+              // also when the length is known: until the video has it too, its own controls can't be used to seek
+              readLength(event.currentTarget, (length) => {
+                if (lookup(state.durations, clip) === undefined) dispatch({ type: 'durationFound', file: clip, duration: length })
+              })}
             onError={() => dispatch({ type: 'previewFailed', file: clip })}
           />
         )}

@@ -31,7 +31,7 @@ from reel_maker import VIDEO_EXTS, Segment, probe, speech_ranges  # noqa: E402
 from render import replacing  # noqa: E402
 
 CACHE_NAME = ".analysis-cache.json"
-CACHE_VERSION = 1
+CACHE_VERSION = 2
 MIN_LENGTH = 1.5
 MAX_LENGTH = 6.0
 SCENE_THRESHOLD = 0.4

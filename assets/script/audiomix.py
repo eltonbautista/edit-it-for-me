@@ -9,6 +9,8 @@ import subprocess
 from pathlib import Path
 from typing import List, Optional, Sequence, Tuple
 
+import media
+
 FADE_IN = 1.0
 FADE_OUT = 1.5
 NARRATION_LUFS = -11
@@ -19,10 +21,7 @@ STEREO = "aresample=48000,aformat=channel_layouts=stereo"
 Voice = Tuple[Path, float]  # (audio file, seconds into the reel at which it starts)
 
 
-def duration(path: Path) -> float:
-    out = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
-                         check=True, capture_output=True, text=True).stdout
-    return float(out.strip())
+duration = media.length
 
 
 def video_duration(path: Path) -> float:

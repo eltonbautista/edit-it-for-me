@@ -35,6 +35,18 @@ describe('MediaPanel', () => {
     expect(dispatch).toHaveBeenCalledWith({ type: 'durationFound', file: 'b.mp4', duration: 30 })
   })
 
+  it('finds the length of a browser recording, whose video says Infinity at first', async () => {
+    const { container, dispatch } = renderWithProject(<MediaPanel selected={null} onSelect={() => {}} />, state, store())
+    await waitFor(() => expect(container.querySelectorAll('video')).toHaveLength(2))
+    const second = container.querySelectorAll('video')[1]
+    Object.defineProperty(second, 'duration', { value: Infinity, configurable: true })
+    fireEvent.loadedMetadata(second)
+    expect(dispatch).not.toHaveBeenCalled()
+    Object.defineProperty(second, 'duration', { value: 7, configurable: true })
+    fireEvent.durationChange(second)
+    expect(dispatch).toHaveBeenCalledWith({ type: 'durationFound', file: 'b.mp4', duration: 7 })
+  })
+
   it('does not overwrite a length the summary already gave', async () => {
     const { container, dispatch } = renderWithProject(<MediaPanel selected={null} onSelect={() => {}} />, state, store())
     await waitFor(() => expect(container.querySelectorAll('video')).toHaveLength(2))

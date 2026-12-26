@@ -82,7 +82,7 @@ def _probe(path: Path, fps: int) -> _Source:
     ntsc = base in NTSC_BASES and abs(rate - base * 1000 / 1001) < 0.01
     codes = [each.get("tags", {}).get("timecode") for each in (data["format"], picture, *streams)]
     return _Source(name, *display_size(picture), base, ntsc,
-                   float(picture.get("duration") or data["format"]["duration"]),
+                   float(picture.get("duration") or data["format"].get("duration") or media.length(path)),
                    int(sound.get("channels", 0)), int(sound.get("sample_rate", 0)), next(filter(None, codes), ""))
 
 
