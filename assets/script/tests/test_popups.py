@@ -18,6 +18,7 @@ from layers import Placed  # noqa: E402
 from places import Format  # noqa: E402
 from test_ideas import said  # noqa: E402
 
+CASES = json.loads((Path(__file__).parent / "layers_cases.json").read_text(encoding="utf-8"))
 TALL, WIDE = Format(1080, 1920, 30), Format(1920, 1080, 30)
 CLIP = "talk.mp4"
 TALK = ("We reached 3,000 daily active users last week. | | | It cost me five hundred dollars and a lot of sleep to get "
@@ -308,17 +309,6 @@ def test_there_are_never_more_than_the_file_can_hold(folder):
     assert len(got) == layers.MAX_LAYERS and in_file(folder) == got
 
 
-def test_drawings_no_layer_shows_any_more_are_taken_away(folder):
-    first = update(folder)
-    cards.drawn(first, folder, folder / "cache", TALL, "#FFD400", True)
-    mine = folder / cards.FOLDER / "card-aaaaaaaaaaaa.png"
-    Image.new("RGB", (8, 8)).save(mine)   # not one of ours
-    there = set((folder / cards.FOLDER).glob("card-*.png"))
-    update(folder, clips=talk("We reached 3,000 daily active users last week."))
-    left = set((folder / cards.FOLDER).glob("card-*.png"))
-    assert mine in left and len(left) < len(there) and folder / first[0]["media"] in left
-
-
 def test_it_says_what_it_did(folder):
     told = []
     got = update(folder, told=told)
@@ -362,18 +352,13 @@ def test_a_new_picture_is_used_at_the_next_render(folder):
 
 # ---------------------------------------------------------------- in one version of the edit
 
-def auto(start, frames, seconds=None, placement="popup"):
-    return Placed({"id": f"a{start}", "auto": True, "kind": "media", "placement": placement, "start": 0,
-                   "end": (seconds or frames / 30)}, start, frames)
+def one(ident, what, auto, start, frames, seconds):
+    media = what in ("popup", "behind")
+    return Placed({"id": ident, "auto": auto, "kind": "media" if media else "title",
+                   "placement" if media else "style": what, "start": 0, "end": seconds}, start, frames)
 
 
-def test_nothing_is_shown_under_the_opening_title():
-    title = Placed({"id": "hook", "kind": "title", "style": "hook"}, 0, 120)
-    mine = Placed({"id": "b", "kind": "media", "placement": "full", "start": 0, "end": 2}, 10, 60)
-    got = popups.settled([title, mine, auto(30, 60), auto(80, 90), auto(100, 45), auto(200, 60)], 30)
-    assert [(p.start, p.frames) for p in got] == [(0, 120), (10, 60), (120, 50), (200, 60)]
-
-
-def test_what_a_cut_leaves_only_a_blink_of_is_not_shown():
-    assert popups.settled([auto(0, 10, seconds=2)], 30) == []
-    assert len(popups.settled([auto(0, 14, seconds=14 / 30)], 30)) == 1   # a list that grows fast
+@pytest.mark.parametrize("case", CASES["settled"]["cases"], ids=lambda case: case["name"])
+def test_shared_cases_for_what_is_left_of_the_graphics_in_an_edit(case):
+    got = popups.settled([one(*each) for each in case["placed"]], 30)
+    assert [[p.layer["id"], p.start, p.frames] for p in got] == case["settled"]

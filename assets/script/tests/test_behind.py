@@ -1,4 +1,5 @@
 """Pictures put behind whoever talks: they are cut out of the footage and stand in front."""
+import json
 import shutil
 import sys
 from pathlib import Path
@@ -18,6 +19,7 @@ from test_background import BRIGHT, DARK, ff, inner, made_up, near, outer, read,
 
 pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
 
+CASES = json.loads((Path(__file__).parent / "layers_cases.json").read_text(encoding="utf-8"))
 FMT = Format(240, 320, 30)      # tall
 WIDE = Format(320, 180, 30)
 BLUE = (30, 60, 200)
@@ -90,11 +92,11 @@ def test_they_stand_where_the_spot_says_clear_of_the_pictures_own_part(aspect, p
             assert py + height <= head + 2 or px + width <= x + 2 or px >= end_x - 2
 
 
-def test_a_picture_of_the_frames_shape_fills_it():
-    tall, wide = output_format("9:16", 1080, 30), output_format("16:9", 1080, 30)
-    assert behind_box(tall, 1080, 1920, "right") is None and behind_box(tall, 1000, 1700, "right") is None
-    assert behind_box(tall, 1920, 1080, "right") and behind_box(tall, 1920, 1080, "large") is None
-    assert behind_box(wide, 100, 100, "left") and behind_box(wide, 100, 100, "middle") is None
+@pytest.mark.parametrize("case", CASES["behind"]["cases"], ids=lambda case: case["name"])
+def test_shared_cases_for_a_picture_behind_them(case):
+    fmt = output_format(case["aspect"], case["resolution"], 30)
+    found = behind_box(fmt, *case["media"], case["spot"])
+    assert (list(found) if found else None) == case["box"]
 
 
 def test_they_fade_out_along_the_edges_of_the_footage_that_show(tmp_path):

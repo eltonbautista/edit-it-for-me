@@ -103,6 +103,40 @@
       { "name": "above a lower third it would meet", "aspect": "16:9", "resolution": 1080, "media": [1080, 1080], "spot": "left", "captions": "bottom", "short": false, "titles": [], "lowerThird": 300, "box": [262, 130, 358, 358] }
     ]
   },
+  "behind": {
+    "about": "Where a picture put behind whoever talks goes, in the reel's pixels, by the spot they stand at: into the part of the frame they leave free, over a blurred copy of itself. null: it fills the frame, being of the same shape, or there being no such part.",
+    "cases": [
+      { "name": "a wide picture is a card over the head", "aspect": "9:16", "resolution": 1080, "media": [1920, 1080], "spot": "right", "box": [66, 214, 950, 534] },
+      { "name": "it is there whichever side they are on", "aspect": "9:16", "resolution": 1080, "media": [1920, 1080], "spot": "middle", "box": [66, 214, 950, 534] },
+      { "name": "one of the frame's shape fills it", "aspect": "9:16", "resolution": 1080, "media": [1080, 1920], "spot": "right", "box": null },
+      { "name": "and so does one that is nearly", "aspect": "9:16", "resolution": 1080, "media": [1000, 1700], "spot": "left", "box": null },
+      { "name": "any does behind someone as large as without it", "aspect": "9:16", "resolution": 1080, "media": [1920, 1080], "spot": "large", "box": null },
+      { "name": "in a wide reel it is beside them", "aspect": "16:9", "resolution": 1080, "media": [1000, 1000], "spot": "left", "box": [986, 86, 756, 756] },
+      { "name": "on the other side", "aspect": "16:9", "resolution": 1080, "media": [1000, 1000], "spot": "right", "box": [178, 86, 756, 756] },
+      { "name": "and has no room when they are in the middle", "aspect": "16:9", "resolution": 1080, "media": [1000, 1000], "spot": "middle", "box": null },
+      { "name": "a small one grows three times at most", "aspect": "9:16", "resolution": 1080, "media": [100, 100], "spot": "right", "box": [390, 330, 300, 300] }
+    ]
+  },
+  "opening": {
+    "about": "The title over the first seconds of the reel, by the setting hook: null none, blank the first thing said. said are [start, end, text], frames how long the reel is; title is [text, first reel frame, frames], or null for none; at 30 fps.",
+    "cases": [
+      { "name": "the first thing said", "hook": "", "said": [[0, 0.4, "This"], [0.5, 0.9, "is"], [1, 1.4, "it."], [1.5, 1.9, "And"], [2, 2.4, "more."]], "frames": 900, "title": ["This is it", 0, 120] },
+      { "name": "spaces are the same as nothing", "hook": "  ", "said": [[0, 0.4, "Hi"]], "frames": 900, "title": ["Hi", 0, 120] },
+      { "name": "words of your own, for no longer than the reel", "hook": " How I  edit ", "said": [[0, 0.4, "This"]], "frames": 60, "title": ["How I edit", 0, 60] },
+      { "name": "turned off", "hook": null, "said": [[0, 0.4, "This"]], "frames": 900, "title": null },
+      { "name": "nothing is said", "hook": "", "said": [], "frames": 900, "title": null }
+    ]
+  },
+  "settled": {
+    "about": "What is left of the graphics that came by themselves: they wait for a title at the top to be over, and what a cut leaves only a blink of is not shown. placed are [id, what (hook, headline, lower-third, popup or behind), whether it came by itself, first reel frame, frames, seconds the layer is long]; settled are [id, first reel frame, frames]; at 30 fps.",
+    "cases": [
+      { "name": "under the opening title nothing shows but what the user put there", "placed": [["t", "hook", false, 0, 120, 4], ["mine", "popup", false, 10, 60, 2], ["a", "popup", true, 30, 60, 2], ["b", "popup", true, 80, 90, 3], ["c", "behind", true, 100, 45, 1.5], ["d", "popup", true, 200, 60, 2]], "settled": [["t", 0, 120], ["mine", 10, 60], ["b", 120, 50], ["d", 200, 60]] },
+      { "name": "a headline is one too, a lower third is not", "placed": [["h", "headline", false, 0, 60, 2], ["l", "lower-third", false, 100, 60, 2], ["a", "popup", true, 0, 90, 3], ["b", "popup", true, 100, 60, 2]], "settled": [["h", 0, 60], ["l", 100, 60], ["a", 60, 30], ["b", 100, 60]] },
+      { "name": "a blink that a cut leaves", "placed": [["a", "popup", true, 0, 10, 2]], "settled": [] },
+      { "name": "a line of a list that grows fast is short by itself", "placed": [["a", "popup", true, 0, 14, 0.4667]], "settled": [["a", 0, 14]] },
+      { "name": "a short one of the user's own", "placed": [["mine", "popup", false, 0, 10, 2]], "settled": [["mine", 0, 10]] }
+    ]
+  },
   "corner": {
     "about": "Where a corner picture goes, in the reel's pixels: at most 30% of the frame's width and of its height, 4% of the width from the right and the bottom, raised clear of the captions and, when one of the reel's reaches that far to the right, the lower third. lowerThird is how wide the widest line of its text is in the reel's pixels, or null for none.",
     "cases": [

@@ -12,17 +12,19 @@ export interface Gap {
   side?: 'before' | 'after'
 }
 
-/** A title, B-roll or camera change, marked before the paragraph's word number `at`. */
+/** A title, B-roll, graphic or camera change, marked before the paragraph's word number `at`. */
 export interface Chip {
   at: number
   id: string
   label: string
-  what: 'Title' | 'B-roll' | 'Camera'
+  what: 'Title' | 'B-roll' | 'Graphic' | 'Camera'
   /** Why the render will leave it out, such as a file that is gone; empty when it won't. */
   problem: string
+  /** The render placed it, on what is said. */
+  auto: boolean
 }
 
-const CHIP_CLASS = { Title: 'chip', 'B-roll': 'chip chip--media', Camera: 'chip chip--camera' }
+const CHIP_CLASS = { Title: '', 'B-roll': 'chip--media', Graphic: 'chip--card', Camera: 'chip--camera' }
 
 interface ParagraphProps {
   id: string
@@ -67,10 +69,11 @@ function Paragraph({ id, speaker, words, gaps, chips, selFrom, selTo, caret, blo
   const chipButtons = (at: number) =>
     chips
       .filter((chip) => chip.at === at)
-      .map(({ id: layer, label, what, problem }) => (
-        <button key={layer} type="button" dir="auto" className={problem ? `${CHIP_CLASS[what]} chip--missing` : CHIP_CLASS[what]}
-          data-layer={layer} aria-label={`${what} ${label}${problem && `, ${problem}`}. Edit or remove`}
-          title={problem ? `Left out of the render: ${problem}` : 'Edit or remove'}>
+      .map(({ id: layer, label, what, problem, auto }) => (
+        <button key={layer} type="button" dir="auto"
+          className={['chip', CHIP_CLASS[what], auto && 'chip--auto', problem && 'chip--missing'].filter(Boolean).join(' ')}
+          data-layer={layer} aria-label={`${what} ${label}${problem && `, ${problem}`}${auto ? ', placed by itself' : ''}. Edit or remove`}
+          title={problem ? `Left out of the render: ${problem}` : auto ? 'It came up by itself. Edit or remove' : 'Edit or remove'}>
           {label}
         </button>
       ))
@@ -117,7 +120,7 @@ function same(a: ParagraphProps, b: ParagraphProps): boolean {
   return (
     a.speaker === b.speaker && a.editAt === b.editAt && a.draft === b.draft && a.naming === b.naming && a.selFrom === b.selFrom && a.selTo === b.selTo && a.caret === b.caret && a.blocked === b.blocked &&
     a.words.length === b.words.length && a.words.every((w, i) => w.word === b.words[i].word) &&
-    a.chips.length === b.chips.length && a.chips.every((c, i) => c.at === b.chips[i].at && c.id === b.chips[i].id && c.label === b.chips[i].label && c.problem === b.chips[i].problem) &&
+    a.chips.length === b.chips.length && a.chips.every((c, i) => c.at === b.chips[i].at && c.id === b.chips[i].id && c.what === b.chips[i].what && c.label === b.chips[i].label && c.problem === b.chips[i].problem && c.auto === b.chips[i].auto) &&
     a.gaps.length === b.gaps.length && a.gaps.every((g, i) => g.at === b.gaps[i].at && g.cutId === b.gaps[i].cutId && g.side === b.gaps[i].side && g.count === b.gaps[i].count)
   )
 }

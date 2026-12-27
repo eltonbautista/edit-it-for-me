@@ -1,8 +1,11 @@
 import cases from '../../assets/script/tests/layers_cases.json'
-import { beside, brollAt, cornerBox, frameAt, frameSize, keepOff, momentOf, onScreen, place, popupBox, shotsOf, shown, titleLines, widestLowerThird, wrapTitle } from './layers'
+import {
+  behindBox, beside, brollAt, cornerBox, frameAt, frameSize, isMedia, keepOff, momentOf, onScreen, opening, place, popupBox, settled, shotsOf, shown,
+  spotOf, titleLines, usualSpot, widestLowerThird, wrapTitle,
+} from './layers'
 import type { CaptionsAt } from './layers'
 import type { ScriptWord } from './script'
-import type { Cut, MediaLayer, PopupSpot, ReelSettings, TitleLayer } from './types'
+import type { Cut, MediaLayer, PopupSpot, ReelSettings, SpeakerSpot, TitleLayer } from './types'
 
 /** layers_cases.json is shared with test_layers.py: preview and render must put titles in the same places. */
 const title = (id: string, file: string, start: number, end: number, style: TitleLayer['style'] = 'lower-third'): TitleLayer =>
@@ -138,6 +141,58 @@ describe('where a popup goes', () => {
     const strips = beside({ layer: picture, start: 40, frames: 30 }, placed, frame, captionsAt(captions, short), () => lowerThird ?? 0)
     const { x, y, width, height } = popupBox(frame, media[0], media[1], spot as PopupSpot, strips)
     expect([x, y, width, height]).toEqual(box)
+  })
+})
+
+describe('where a picture behind whoever talks goes', () => {
+  it.each(cases.behind.cases)('$name', ({ aspect, resolution, media, spot, box }) => {
+    const found = behindBox(frameSize(aspect as ReelSettings['aspect'], resolution), media[0], media[1], spot as SpeakerSpot)
+    expect(found && [found.x, found.y, found.width, found.height]).toEqual(box)
+  })
+})
+
+describe('the spot of a layer', () => {
+  const picture: MediaLayer = { id: 'p', file: 'a.mp4', start: 0, end: 1, kind: 'media', media: 'b.png', from: 0, placement: 'popup' }
+
+  it('is the first there is when it names none, and nothing where there is no choice', () => {
+    expect(spotOf(picture)).toBe('top')
+    expect(spotOf({ ...picture, spot: 'low' })).toBe('low')
+    expect(spotOf({ ...picture, placement: 'behind', spot: null })).toBe('right')
+    expect(spotOf({ ...picture, placement: 'corner' })).toBeNull()
+  })
+
+  it('is for one more where the nearest of its kind on that clip is, which leaves the face free', () => {
+    const at = (id: string, start: number, spot: PopupSpot, file = './a.mp4'): MediaLayer => ({ ...picture, id, file, start, end: start + 1, spot })
+    const one = { ...picture, start: 5 }
+    expect(usualSpot([at('x', 20, 'left'), at('y', 3, 'low'), at('z', 5, 'right', 'other.mp4')], one)).toBe('low')
+    expect(usualSpot([at('x', 6, 'left'), at('y', 3, 'low')], one)).toBe('left')
+    expect(usualSpot([at('y', 3, 'low')], { ...one, placement: 'behind' })).toBe('right')
+    expect(usualSpot([title('t', 'a.mp4', 5, 6)], one)).toBe('top')
+    expect(usualSpot([at('y', 3, 'low')], { ...one, placement: 'full' })).toBeNull()
+  })
+})
+
+describe('the opening title', () => {
+  it.each(cases.opening.cases)('$name', ({ hook, said, frames, title: wanted }) => {
+    const words = said.map(([start, end, text], i) => ({ key: `${i}`, start: start as number, end: end as number, text: text as string }))
+    const found = opening(hook, words, 30, frames)
+    expect(found.map((p) => [p.layer.text, p.start, p.frames])).toEqual(wanted ? [wanted] : [])
+    expect(found.every((p) => p.layer.style === 'hook')).toBe(true)
+  })
+})
+
+describe('what is left of the graphics that came by themselves', () => {
+  it.each(cases.settled.cases)('$name', ({ placed, settled: wanted }) => {
+    const found = settled(placed.map(([id, what, auto, start, frames, seconds]) => {
+      const base = { id: id as string, file: 'a.mp4', start: 0, end: seconds as number, auto: auto as boolean }
+      const media = what === 'popup' || what === 'behind'
+      const layer: TitleLayer | MediaLayer = media
+        ? { ...base, kind: 'media', media: 'b.png', from: 0, placement: what }
+        : { ...base, kind: 'title', text: 'Hi', subtitle: null, style: what as TitleLayer['style'] }
+      return { layer, start: start as number, frames: frames as number }
+    }), 30)
+    expect(found.map((p) => [p.layer.id, p.start, p.frames])).toEqual(wanted)
+    expect(found.every((p) => isMedia(p.layer) || p.layer.kind === 'title')).toBe(true)
   })
 })
 

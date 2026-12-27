@@ -4,7 +4,8 @@ import { mainCamera } from '../core/cameras'
 import { joinWords } from '../core/captions'
 import { clipName, durationOf, nameOf } from '../core/clipName'
 import { newId } from '../core/id'
-import { chipsFor, isAngle, isMedia, isTitle, MAX_LAYERS, momentOf, place as placeLayers, shotsOf, TITLE_CHARS } from '../core/layers'
+import { cardFile, cardText, drawings, isCard, saidLines } from '../core/cards'
+import { chipsFor, isAngle, isMedia, isTitle, MAX_LAYERS, momentOf, place as placeLayers, shotsOf, shown as shownLayers, spotOf, TITLE_CHARS, usualSpot } from '../core/layers'
 import { lookup } from '../core/lookup'
 import {
   cleanText, hiddenAtEdges, hiddenBetween, insertCuts, keepComments, NAME_CHARS, paragraphs, removeWords, restoreAfter,
@@ -19,7 +20,7 @@ import { useWordSelection, wordAt } from '../hooks/useWordSelection'
 import { holdsUnsaved } from '../hooks/beforeSwitch'
 import { useProject } from '../state/useProject'
 import { versionFiles } from '../store/ProjectStore'
-import { CameraEditor, MediaEditor, TitleEditor } from './LayerEditor'
+import { CameraEditor, CardEditor, MediaEditor, TitleEditor } from './LayerEditor'
 import { ShortBox } from './ShortsMenu'
 import { ScriptParagraph } from './ScriptParagraph'
 import type { Chip, Gap } from './ScriptParagraph'
@@ -134,13 +135,19 @@ function quote(words: ScriptWord[]): string {
 }
 
 /** What a layer's box edits, as the box would save it. */
-function boxFields(layer: BoxLayer) {
+function boxFields(layer: BoxLayer): Record<string, unknown> {
   if (isTitle(layer)) {
     const { text, subtitle, style } = layer
     return { text: cleanText(text, TITLE_CHARS), subtitle: cleanText(subtitle ?? '', TITLE_CHARS) || null, style }
   }
-  return isMedia(layer) ? { media: layer.media, from: layer.from, placement: layer.placement } : { show: layer.show }
+  if (isAngle(layer)) return { show: layer.show }
+  const where = { placement: layer.placement, spot: spotOf(layer) }
+  return isCard(layer) ? { card: layer.card, ...where } : { media: layer.media, from: layer.from, ...where }
 }
+const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
+
+/** A graphic on fewer seconds of speech stays this long, to be read: as long as popups.py shows one. */
+const GRAPHIC_SECONDS = 2
 
 /**
  * The edit as a document: deleting, moving and restoring words changes which footage plays. Correcting a word or
@@ -172,17 +179,23 @@ export function ScriptView({ onSeek, currentKey, clipboardRef, keptLayer }: Scri
   }, [])
 
   // the layers this version draws; others stay in layers.json untouched
-  const own = useMemo(() => layers.filter((layer): layer is BoxLayer => isTitle(layer) || isMedia(layer) || isAngle(layer)), [layers])
+  const own = useMemo(
+    () => shownLayers(layers, settings.popups).filter((layer): layer is BoxLayer => isTitle(layer) || isMedia(layer) || isAngle(layer)),
+    [layers, settings.popups],
+  )
   const chips = useMemo(() => chipsFor(own, words), [own, words])
   /** Those with no word to sit at: their words are cut out, or their clip has no transcript. */
   const unmarked = useMemo(() => {
     const marked = new Set([...chips.values()].flat())
-    const missing = own.filter((layer) => !marked.has(layer))
+    // one that came up by itself needs nobody to look after it when its words are cut out
+    const missing = own.filter((layer) => !marked.has(layer) && layer.auto !== true)
     if (missing.length === 0) return []
     const placed = new Set(placeLayers(missing, shotsOf(cuts, durations, settings.fps), settings.fps).map((p) => p.layer))
     // a short plays a little of the footage: the layers on the rest are the other versions', not to be removed from here
     return missing.map((layer) => ({ layer, shown: placed.has(layer) })).filter(({ shown }) => shown || state.version === null)
   }, [own, chips, cuts, durations, settings.fps, state.version])
+
+  const drawn = useMemo(() => drawings(layers), [layers])
 
   const layersBlocked = blocked || state.layersError !== null || state.layersConflict !== null
   const [writing, setWriting] = useState<Writing | null>(() => {
@@ -221,6 +234,16 @@ export function ScriptView({ onSeek, currentKey, clipboardRef, keptLayer }: Scri
     const { file, start, end } = moment
     openBox({ id: newId(), file, start, end, kind: 'media', media: '', from: 0, placement: 'full' }, true)
   }
+  const addGraphic = () => {
+    if (!moment) return
+    const { file, start, end } = moment
+    const graphic: BoxLayer = {
+      id: newId(), file, start, end: Math.max(end, start + GRAPHIC_SECONDS), kind: 'media', media: cardFile(), from: 0,
+      placement: settings.popups === 'behind' ? 'behind' : 'popup',
+      card: { look: 'words', lines: saidLines(selected.slice(0, moment.words).map((w) => w.word.text)) },
+    }
+    openBox({ ...graphic, spot: usualSpot(layers, graphic) }, true)
+  }
   // cameras go by the main one's footage, which is what the edit plays
   const main = mainCamera(settings.angles)
   const elsewhere = main !== null && moment !== null && moment.file !== main
@@ -243,12 +266,13 @@ export function ScriptView({ onSeek, currentKey, clipboardRef, keptLayer }: Scri
     if (writing?.isNew) dispatch({ type: 'setLayers', layers: [...layers, saved] })
     else if (writing) {
       // only what was changed in the box, on the layer as it is now: the rest may have changed on disk meanwhile
-      const opened: Record<string, unknown> = boxFields(writing.layer)
-      const changed = Object.entries(boxFields(saved)).filter(([key, value]) => value !== opened[key])
+      const opened = boxFields(writing.layer)
+      const changed = Object.entries(boxFields(saved)).filter(([key, value]) => !same(value, opened[key]))
       const now = own.find((layer) => layer.id === saved.id)
-      if (now && changed.some(([key, value]) => now[key as keyof typeof now] !== value)) {
-        const edited = Object.fromEntries(changed)
-        dispatch({ type: 'setLayers', layers: layers.map((l) => (l.id === saved.id ? { ...l, ...edited } : l)) })
+      if (now && changed.some(([key, value]) => !same(value, boxFields(now)[key]))) {
+        const edited: BoxLayer = { ...now, ...Object.fromEntries(changed), ...(isCard(saved) && { media: cardFile() }) }
+        delete edited.auto // from here on it is the user's, and popups.py leaves it alone
+        dispatch({ type: 'setLayers', layers: layers.map((l) => (l.id === saved.id ? edited : l)) })
       }
     }
     closeBox()
@@ -264,15 +288,17 @@ export function ScriptView({ onSeek, currentKey, clipboardRef, keptLayer }: Scri
     return once.length ? quote(once) : 'footage that is not in the script'
   }
   /** What a layer is called on its chip and in the list, and why the render would leave it out. */
-  const named = (layer: BoxLayer): Pick<Chip, 'label' | 'what' | 'problem'> => {
-    if (isTitle(layer)) return { label: layer.text, what: 'Title', problem: '' }
+  const named = (layer: BoxLayer): Omit<Chip, 'at' | 'id'> => {
+    const auto = layer.auto === true
+    if (isTitle(layer)) return { label: layer.text, what: 'Title', problem: '', auto }
+    if (isCard(layer)) return { label: cardText(layer.card), what: 'Graphic', problem: '', auto } // the render draws its file
     const name = nameOf(isMedia(layer) ? layer.media : layer.show)
     const label = name.slice(name.lastIndexOf('/') + 1)
-    if (isMedia(layer)) return { label, what: 'B-roll', problem: state.media.includes(name) ? '' : 'file missing' }
+    if (isMedia(layer)) return { label, what: 'B-roll', problem: state.media.includes(name) ? '' : 'file missing', auto }
     const together = name === 'split' ? 'Both at once' : name === 'corner' ? 'Second one in a corner' : null
     const known = main !== null && (together !== null || settings.angles.some((angle) => nameOf(angle.file) === name))
     const problem = !known ? 'not one of the cameras' : nameOf(layer.file) !== main ? 'not on the main camera' : ''
-    return { label: together ?? label, what: 'Camera', problem }
+    return { label: together ?? label, what: 'Camera', problem, auto }
   }
 
   // The spoken word changes several times a second, so it is marked on the element itself and nothing re-renders.
@@ -419,6 +445,9 @@ export function ScriptView({ onSeek, currentKey, clipboardRef, keptLayer }: Scri
           <button type="button" className="btn" disabled={addBlocked} aria-describedby={full ? fullId : undefined} title="Select words first: a video or picture shows while they play" onClick={addBroll}>
             Add B-roll
           </button>
+          <button type="button" className="btn" disabled={addBlocked} aria-describedby={full ? fullId : undefined} title="Select words first: a number, a list or a few words show as they are said" onClick={addGraphic}>
+            Add graphic
+          </button>
           <button ref={shortButton} type="button" className="btn" disabled={blocked || state.settingsError !== null || selected.length === 0}
             title="Select words first: they become a short of their own, leaving this edit as it is"
             onClick={() => setShortened({ cuts: shortCuts(cuts, selected, transcripts), on: cuts, words: selected.length })}>
@@ -454,8 +483,12 @@ export function ScriptView({ onSeek, currentKey, clipboardRef, keptLayer }: Scri
         if (isTitle(layer)) {
           return <TitleEditor key={layer.id} {...box} layer={layer} draft={draft as typeof layer} onDraft={keep} onSave={save} />
         }
+        if (isCard(layer)) {
+          return <CardEditor key={layer.id} {...box} layer={layer} draft={draft as typeof layer} onDraft={keep} onSave={save} />
+        }
         return isMedia(layer) ? (
-          <MediaEditor key={layer.id} {...box} media={state.media} layer={layer} draft={draft as typeof layer} onDraft={keep} onSave={save} />
+          <MediaEditor key={layer.id} {...box} media={state.media.filter((name) => !drawn.has(name))} layer={layer} draft={draft as typeof layer}
+            onDraft={keep} onSave={save} />
         ) : (
           <CameraEditor key={layer.id} {...box} angles={main === null ? [] : settings.angles} layer={layer}
             draft={draft as typeof layer} onDraft={keep} onSave={save} />

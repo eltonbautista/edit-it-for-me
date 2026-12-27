@@ -14,9 +14,10 @@ import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright-core'
 import { build } from 'vite'
 
-const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.mp4': 'video/mp4', '.woff2': 'font/woff2' }
+const TYPES = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.mp4': 'video/mp4', '.woff2': 'font/woff2', '.png': 'image/png' }
 const SCREENSHOT = join(tmpdir(), 'edit-it-for-me-e2e.png')
 const SHORT_SCREENSHOT = join(tmpdir(), 'edit-it-for-me-e2e-short.png')
+const LOOK_SCREENSHOT = join(tmpdir(), 'edit-it-for-me-e2e-look.png')
 const CUTS = 'talk.mp4 0 6\n'
 // one word every half second
 const WORDS = 'one two three four five six seven eight nine ten eleven twelve.'.split(' ')
@@ -40,6 +41,7 @@ try {
   execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=360x640:rate=30:duration=6',
     '-f', 'lavfi', '-i', 'sine=frequency=440:duration=6', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-g', '30', '-c:a', 'aac', join(site, 'talk.mp4')])
   execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'testsrc2=size=360x640:duration=1', '-frames:v', '1', join(site, 'sheet.jpg')])
+  execFileSync('ffmpeg', ['-v', 'error', '-f', 'lavfi', '-i', 'color=c=orange:size=400x300', '-frames:v', '1', join(site, 'chart.png')])
 
   server = createServer(async (request, response) => {
     const { pathname } = new URL(request.url, 'http://localhost') // which also resolves any ".."
@@ -389,6 +391,7 @@ try {
       await writable.close()
     }
     await write('style-sheet.jpg', await (await fetch('/sheet.jpg')).blob())
+    await write('chart.png', await (await fetch('/chart.png')).blob())
     await write('style.json', style)
   }, JSON.stringify(STYLE))
   await group('Look').click()
@@ -398,6 +401,64 @@ try {
   const sheet = page.getByRole('img', { name: /frames from the reference/ })
   await sheet.waitFor()
   await page.waitForFunction(() => document.querySelector('.ref__sheet').naturalWidth === 360)
+
+  // the creator look, in one click: the opening title, captions of a few words, and graphics
+  await page.getByRole('group', { name: 'Creator look' }).getByRole('button', { name: 'Graphics above your head' }).click()
+  const look = await savedAs('reel.settings.json', (settings) => settings.popups === 'above')
+  assert.deepEqual([look.captions, look.captionLength, look.zoomCuts, look.hook, look.angles.length], [true, 'short', true, '', 2])
+  const chosen = async (first, last) => {
+    await word(first).click()
+    await word(last).click({ modifiers: ['Shift'] })
+  }
+  const inFrame = (selector) => page.locator(selector).evaluate((element) => {
+    const frame = element.closest('.prev__frame').getBoundingClientRect()
+    const { left, top, right, bottom } = element.getBoundingClientRect()
+    return { left: (left - frame.left) / frame.width, top: (top - frame.top) / frame.height, right: (right - frame.left) / frame.width, bottom: (bottom - frame.top) / frame.height }
+  })
+  const near = (found, wanted, what) => assert.ok(Math.abs(found - wanted) < 0.01, `${what}: ${found} instead of ${wanted}`)
+  // a graphic is only its words until the render draws it
+  await chosen('ten', 'eleven')
+  await page.getByRole('button', { name: 'Add graphic' }).click()
+  await page.getByRole('combobox', { name: 'Kind' }).selectOption({ label: 'Number' })
+  await page.getByRole('textbox', { name: 'Words', exact: true }).fill('2\ncameras')
+  await page.getByRole('button', { name: 'Save graphic' }).click()
+  const { layers: [, graphic] } = await savedAs('layers.json', (file) => file.layers.length === 2)
+  assert.match(graphic.media, /^graphics\/card-[\w-]+\.png$/)
+  assert.deepEqual({ ...graphic, id: '', media: '' }, {
+    id: '', file: 'talk.mp4', start: 4.5, end: 6.5, kind: 'media', media: '', from: 0, placement: 'popup', spot: 'top', card: { look: 'number', lines: ['2', 'cameras'] },
+  })
+  await word('ten').click()
+  await page.locator('.sketch').waitFor()
+  assert.deepEqual(await page.locator('.sketch__line').allTextContents(), ['2', 'cameras'])
+  // a picture pops up between the title and the captions
+  await chosen('eight', 'Kampot')
+  await page.getByRole('button', { name: 'Add B-roll' }).click()
+  await page.getByRole('listbox', { name: 'File' }).selectOption('chart.png')
+  const placement = page.getByRole('combobox', { name: 'Placement' })
+  await placement.selectOption({ label: 'Popup' })
+  await page.getByRole('button', { name: 'Save B-roll' }).click()
+  await word('eight').click()
+  await page.locator('.broll--popup:not(.sketch)').waitFor()
+  await page.locator('.caption--short').waitFor()
+  assert.ok((await page.locator('.caption__text').textContent()).length <= 18, 'captions of a few words')
+  const popup = await inFrame('.broll--popup:not(.sketch)')
+  assert.ok(popup.top > (await inFrame('.title--hook .title__box')).bottom, 'a popup keeps off the title')
+  assert.ok(popup.bottom < (await inFrame('.caption__text')).top, 'and off the captions')
+  assert.ok(popup.left > 0.07 && popup.right < 0.93)
+  near((popup.right - popup.left) * 9 / ((popup.bottom - popup.top) * 16), 4 / 3, 'the shape of the picture')
+  // or it is behind whoever talks, who is in front of it, on the right
+  await page.getByRole('button', { name: /^B-roll chart\.png/ }).click()
+  await placement.selectOption({ label: 'Behind whoever talks' })
+  await page.getByRole('button', { name: 'Save B-roll' }).click()
+  const { layers: [, , behind] } = await savedAs('layers.json', (file) => file.layers[2]?.placement === 'behind')
+  assert.deepEqual([behind.media, behind.spot], ['chart.png', 'right'])
+  await word('eight').click()
+  await page.locator('.broll--behind[data-on]').waitFor()
+  await page.waitForTimeout(400) // they slide there
+  const speaker = await inFrame('.prev__clip')
+  for (const [side, wanted] of Object.entries({ left: 0.36, top: 0.5, right: 0.98, bottom: 1 })) near(speaker[side], wanted, `the ${side} of whoever talks`)
+  assert.ok((await inFrame('.broll--behind')).bottom < speaker.top, 'the picture is above them')
+  await page.locator('.prev__frame').screenshot({ path: LOOK_SCREENSHOT })
 
   // both fonts, the waveform and the cut rows' colours got through the policy
   const fonts = await page.evaluate(async () => {
@@ -460,7 +521,7 @@ try {
   for (const what of ['/fetch', '/beacon', '/socket', '/image', '/video', '/script']) {
     assert.ok(refused.some((each) => each.endsWith(what)), `${what} was refused by the policy: ${refused}`)
   }
-  console.log(`ok: script, delete, undo, playback, timeline trim, correction, cameras, shorts and recording work, and the policy lets nothing out (${((Date.now() - started) / 1000).toFixed(1)} s). Screenshots: ${SCREENSHOT} ${SHORT_SCREENSHOT}`)
+  console.log(`ok: script, delete, undo, playback, timeline trim, correction, cameras, shorts, recording and the creator look work, and the policy lets nothing out (${((Date.now() - started) / 1000).toFixed(1)} s). Screenshots: ${SCREENSHOT} ${SHORT_SCREENSHOT} ${LOOK_SCREENSHOT}`)
 } finally {
   await browser?.close()
   server?.close()

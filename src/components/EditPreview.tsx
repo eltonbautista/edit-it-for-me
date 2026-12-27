@@ -1,8 +1,10 @@
 import { useCallback, useEffect, useState } from 'react'
+import { isCard } from '../core/cards'
 import { durationOf, nameOf } from '../core/clipName'
-import { isMedia } from '../core/layers'
+import { isWide } from '../core/layers'
 import { editTime } from '../core/playback'
 import type { CutPlayerApi } from '../hooks/useCutPlayer'
+import { usePlacedLayers } from '../hooks/usePlacedLayers'
 import { useProject } from '../state/useProject'
 import { BrollOverlay } from './BrollOverlay'
 import { CaptionOverlay } from './CaptionOverlay'
@@ -46,7 +48,8 @@ function Transport({ player }: { player: CutPlayerApi }) {
 
 /** The edit as it will play, straight from the source clips: nothing is rendered. */
 export function EditPreview({ player }: { player: CutPlayerApi }) {
-  const { doc, settings, layers, media } = useProject().state
+  const { doc, settings, media } = useProject().state
+  const on = usePlacedLayers()
   // B-roll that would not load; looked at again when the files in the folder change
   const [broken, setBroken] = useState<string[]>([])
   const [seen, setSeen] = useState(media)
@@ -61,14 +64,17 @@ export function EditPreview({ player }: { player: CutPlayerApi }) {
   }
   const [across, down] = settings.aspect.split(':').map(Number)
   const skipped = player.skipped.filter((file) => doc.cuts.some((cut) => cut.file === file))
-  const notShown = broken.filter((name) => layers.some((layer) => isMedia(layer) && nameOf(layer.media) === name))
+  const isBroken = (name: string) => !media.includes(name) || broken.includes(name)
+  const notShown = broken.filter((name) => on.media.some(({ layer }) => !isCard(layer) && nameOf(layer.media) === name))
+  const sketched = on.media.some(({ layer }) => isCard(layer) && isBroken(nameOf(layer.media)))
+  const wide = isWide({ width: across, height: down })
   return (
     <>
-      <div className={`prev__frame prev__frame--${settings.fit}`} style={{ aspectRatio: `${across} / ${down}`, width: `min(100%, ${Math.round((360 * across) / down)}px)` }}
+      <div className={`prev__frame prev__frame--${settings.fit}${wide ? ' prev__frame--wide' : ''}`} style={{ aspectRatio: `${across} / ${down}`, width: `min(100%, ${Math.round((360 * across) / down)}px)` }}
         onClick={player.toggle}>
-        <video ref={player.videoRef} playsInline preload="auto" style={{ objectFit: settings.fit === 'blur' ? 'contain' : 'cover' }} />
-        <BrollOverlay onTick={player.onTick} playing={player.playing} broken={broken} onBroken={onBroken} />
-        <TitleOverlay onTick={player.onTick} />
+        <video ref={player.videoRef} className="prev__clip" playsInline preload="auto" />
+        <BrollOverlay on={on} onTick={player.onTick} playing={player.playing} broken={broken} onBroken={onBroken} />
+        <TitleOverlay on={on} onTick={player.onTick} />
         {settings.captions && <CaptionOverlay onTick={player.onTick} />}
       </div>
       <Transport player={player} />
@@ -79,6 +85,10 @@ export function EditPreview({ player }: { player: CutPlayerApi }) {
             : `The render stops at the ${settings.maxLength} s length cap, so it will be shorter than a longer preview.`}
         </p>
       )}
+      {on.media.some(({ layer }) => layer.placement === 'behind') && (
+        <p className="prev__note">Behind you: the render has you cut out of the footage, in front of the picture. Here the footage is in a box.</p>
+      )}
+      {sketched && <p className="prev__note">A graphic you added or changed is only a sketch here until the next render draws it.</p>}
       {notShown.length > 0 && (
         <p className="shot__warn" role="status">B-roll left out of the preview, as it can't be shown here: {notShown.join(', ')}</p>
       )}

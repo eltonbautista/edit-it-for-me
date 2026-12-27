@@ -111,9 +111,10 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 .speaker-edit input, .search input { border: 1px solid var(--ln); border-radius: 8px; padding: 6px 10px; font: 14px var(--font-ui); color: var(--tx); background: var(--pn); }
 .speaker-edit .btn { padding: 5px 10px; font-size: 12px; }
 .word-edit { field-sizing: content; min-width: 3ch; max-width: 100%; border: 1px solid var(--ink); border-radius: 4px; padding: 0 3px; font: inherit; color: var(--tx); background: var(--pn); user-select: text; }
-input[aria-invalid='true'] { border-color: var(--warn-ink); outline: 2px solid var(--warn-ink); }
+:is(input, textarea)[aria-invalid='true'] { border-color: var(--warn-ink); outline: 2px solid var(--warn-ink); }
 .search { position: sticky; top: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 6px; align-items: center; padding: 6px 0; background: var(--bg); }
 .search input { flex: 1; min-width: 22ch; }
+.search .btn { padding: 0 11px; }
 .search__count { min-width: 9ch; text-align: right; font-size: 12px; color: var(--t2); font-variant-numeric: tabular-nums; }
 .para__text { margin: 0; overflow-wrap: anywhere; }
 /* selected, under the cursor and being spoken each differ by shape as well as colour */
@@ -133,14 +134,18 @@ input[aria-invalid='true'] { border-color: var(--warn-ink); outline: 2px solid v
 .chip { max-width: 18ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: -3px; margin-right: 4px; border: 1px solid var(--ac); border-radius: 6px; background: var(--acs); padding: 0 6px; font: 600 12px/1.6 var(--font-ui); color: var(--tx); }
 .chip::before { content: 'T  '; font-weight: 800; }
 .chip--media::before { content: '▣  '; }
+.chip--card::before { content: '✦  '; }
 .chip--camera::before { content: '◉  '; }
+/* one that came up by itself is quieter than what the user put there */
+.chip--auto { border-color: var(--ln); background: none; color: var(--t2); }
 .chip--missing { border-style: dashed; text-decoration: line-through; }
 .layer-edit { display: flex; flex-wrap: wrap; gap: 8px; align-items: flex-end; border: 1px solid var(--ink); border-radius: 14px; background: var(--pn); padding: 10px 14px; font: 13px var(--font-ui); }
 .layer-edit__on { flex-basis: 100%; margin: 0; color: var(--t2); }
 .layer-edit__on strong { color: var(--tx); }
 .layer-edit label { display: flex; flex-direction: column; gap: 2px; font-weight: 600; color: var(--t2); flex: 1; min-width: 12ch; }
-.layer-edit input, .layer-edit select { border: 1px solid var(--ln); border-radius: 8px; padding: 6px 10px; font: 14px var(--font-ui); color: var(--tx); background: var(--pn); }
-.layer-edit__files { flex-basis: 100%; }
+.layer-edit input, .layer-edit select, .layer-edit textarea { border: 1px solid var(--ln); border-radius: 8px; padding: 6px 10px; font: 14px var(--font-ui); color: var(--tx); background: var(--pn); }
+.layer-edit textarea { resize: vertical; line-height: 1.4; }
+.layer-edit label.layer-edit__files { flex-basis: 100%; }
 .layer-edit__none { flex-basis: 100%; margin: 0; color: var(--t2); }
 .layer-edit__actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .script__unmarked { list-style: none; margin: 0; padding: 8px 12px; border: 1px dashed var(--t3); border-radius: 9px; font-size: 13px; display: flex; flex-direction: column; gap: 6px; }
@@ -194,28 +199,61 @@ input[aria-invalid='true'] { border-color: var(--warn-ink); outline: 2px solid v
 .prev__points { font: 12px var(--font-ui); color: var(--t2); font-variant-numeric: tabular-nums; }
 .prev__frame { position: relative; margin: 0 auto; overflow: hidden; border-radius: 14px; background: #111; container-type: size; }
 .prev__frame video { width: 100%; height: 100%; display: block; }
+.prev__clip { object-fit: cover; }
+.prev__frame--blur > .prev__clip { object-fit: contain; }
 .prev__transport { display: flex; align-items: center; gap: 8px; }
 .prev__transport input { flex: 1; min-width: 0; accent-color: var(--ac); }
 .prev__note { margin: 0; font: 12px/1.4 var(--font-ui); color: var(--t2); }
 
-/* B-roll over the edit preview, placed as render.py places it; titles and captions lie over it */
+/* B-roll over the edit preview, placed as render.py places it, lowest first; titles and captions lie over it */
 .broll { position: absolute; display: block; pointer-events: none; }
-.broll--full { inset: 0; width: 100%; height: 100%; object-fit: cover; z-index: 1; }
+.broll--full, .broll--behind, .broll--ground { inset: 0; width: 100%; height: 100%; object-fit: cover; }
 .prev__frame--blur .broll--full { object-fit: contain; background: #111; }
-.broll--corner { z-index: 2; }
-.caption, .title { z-index: 3; }
+.broll--full { z-index: 2; }
+.broll--popup { z-index: 3; }
+.broll--corner { z-index: 4; }
+.caption, .title { z-index: 5; }
+.broll--boxed { object-fit: fill; filter: drop-shadow(0 0.6cqmin 1.2cqmin rgb(0 0 0 / 0.45)); }
+/* round a picture behind whoever talks that has another shape: a dark blurred copy of it */
+.broll--ground { background: #55585e; filter: blur(4cqmin) brightness(0.45); transform: scale(1.1); }
+/* in front of a picture the render has whoever talks cut out of the footage, about this large; here the footage stands in for them */
+.prev__frame:has(> .broll--behind[data-on]) > .prev__clip { position: absolute; z-index: 1; left: 36%; bottom: 0; width: 62%; height: 50%; object-fit: cover;
+  border-radius: 2.8cqmin 2.8cqmin 0 0; transition: left 0.3s ease-out; }
+.prev__frame:has(> .broll--behind[data-on][data-spot='left']) > .prev__clip { left: 2%; }
+.prev__frame:has(> .broll--behind[data-on][data-spot='middle']) > .prev__clip { left: 19%; }
+.prev__frame:has(> .broll--behind[data-on][data-spot='large']) > .prev__clip { left: 6%; width: 88%; height: 66%; }
+.prev__frame--wide:has(> .broll--behind[data-on]) > .prev__clip { left: 57%; width: 41%; height: 84%; }
+.prev__frame--wide:has(> .broll--behind[data-on][data-spot='middle']) > .prev__clip { left: 29.5%; }
+.prev__frame--wide:has(> .broll--behind[data-on][data-spot='large']) > .prev__clip { left: 18%; width: 64%; height: 92%; }
+
+/* a graphic the render has not drawn yet; the colours are those of cards.py */
+.sketch { display: flex; align-items: center; justify-content: center; background: #f6f4ef; color: #15171c; line-height: 1.25; text-align: center;
+  font-family: 'Avenir Next', Arial, Helvetica, sans-serif; font-weight: 800; -webkit-font-smoothing: antialiased; }
+.sketch--number, .sketch--quote, .sketch--chat { background: #111318; color: #fff; }
+.sketch.broll--boxed { border-radius: 2.8cqmin; }
+.sketch__words { width: 88%; display: flex; flex-direction: column; justify-content: center; }
+.broll--behind > .sketch__words, .broll--full > .sketch__words { position: absolute; }
+.sketch__line { overflow-wrap: anywhere; }
+.sketch--number .sketch__line:first-child { color: var(--accent); }
+.sketch--words .sketch__line:last-child, .sketch--steps .sketch__line:last-child { align-self: center; border-radius: 1cqmin; padding: 0 0.3em; background: var(--accent); }
+.sketch--list { text-align: start; counter-reset: thing; }
+.sketch--list .sketch__line + .sketch__line { counter-increment: thing; }
+.sketch--list .sketch__line + .sketch__line::before { content: counter(thing) '  '; color: #6b7079; }
 /* captions over the edit preview, to the measures of captions.py: sizes follow the frame's short side */
 .caption { position: absolute; left: 5%; right: 5%; padding: 0 0.32em; display: flex; justify-content: center; pointer-events: none;
   font: bold calc(6.2cqmin * var(--shrink, 1)) / 1.25 Arial, Helvetica, sans-serif; color: #fff; text-align: center; white-space: nowrap;
   -webkit-font-smoothing: antialiased; }
-.caption--top { top: calc(8% + 0.32em); }
+.caption--top { top: calc(8% + var(--pad, 0.32em)); }
 .caption--middle { top: 50%; transform: translateY(-50%); }
-.caption--bottom { bottom: calc(8% + 0.32em); }
+.caption--bottom { bottom: calc(8% + var(--pad, 0.32em)); }
 /* phone apps cover the edges of a tall video */
-.caption--tall.caption--top { top: calc(12% + 0.32em); }
-.caption--tall.caption--bottom { bottom: calc(20% + 0.32em); }
+.caption--tall.caption--top { top: calc(12% + var(--pad, 0.32em)); }
+.caption--tall.caption--bottom { bottom: calc(20% + var(--pad, 0.32em)); }
+/* a few words at a time, in larger, narrower letters */
+.caption--short { --pad: 1.36cqmin; padding: 0 2.5cqmin; font: 800 calc(8.5cqmin * var(--shrink, 1)) / 1.25 'Avenir Next Condensed', Arial, Helvetica, sans-serif; }
 .caption--outline .caption__text, .caption--highlight .caption__text { -webkit-text-stroke: 0.22em #000; paint-order: stroke fill; }
 .caption--box .caption__text { background: rgb(0 0 0 / 0.67); border-radius: 0.25em; padding: 0.125em 0.32em; }
+.caption--short.caption--box .caption__text { padding: 0.125em 2cqmin; }
 
 .media__grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .media__empty { margin: 0; font: 13px var(--font-ui); color: var(--t3); }
@@ -233,6 +271,9 @@ input[aria-invalid='true'] { border-color: var(--warn-ink); outline: 2px solid v
 .opt__text { width: 150px; }
 .opt__problem { flex-basis: 100%; color: var(--warn-ink); font: 500 12px var(--font-ui); }
 .opt:has(.opt__problem) { flex-wrap: wrap; }
+.opt--wide { flex-wrap: wrap; justify-content: flex-start; }
+.opt--wide > span { flex-basis: 100%; }
+.opt--wide .btn[aria-pressed='true'] { border-color: var(--ac); background: var(--acs); }
 .opts > .opt__hint, .cameras > .opt__hint, .cameras > .opt__problem { margin: 0; }
 .cameras { border: 0; margin: 0; padding: 0; min-width: 0; display: flex; flex-direction: column; gap: 9px; }
 .cameras legend { font-weight: 700; padding: 0 0 6px; }
@@ -316,21 +357,24 @@ input[aria-invalid='true'] { border-color: var(--warn-ink); outline: 2px solid v
 .title { position: absolute; left: 5%; right: 5%; display: flex; pointer-events: none; font: bold 5.2cqmin / 1.25 Arial, Helvetica, sans-serif;
   color: #fff; white-space: nowrap; -webkit-font-smoothing: antialiased; }
 .title span { display: inline-block; }
-.title--lower-third { bottom: 8%; justify-content: flex-start; }
-.title--headline { top: 8%; justify-content: center; text-align: center; }
-.title--lower-third.title--tall { bottom: 20%; }
-.title--headline.title--tall { top: 12%; }
-/* past the captions: their edge, their height (19.84) and a gap */
-.title--lower-third.title--moved { bottom: calc(8% + 20.84cqmin); }
-.title--lower-third.title--moved.title--tall { bottom: calc(20% + 20.84cqmin); }
-.title--headline.title--moved { top: calc(8% + 20.84cqmin); }
-.title--headline.title--moved.title--tall { top: calc(12% + 20.84cqmin); }
+.title--lower-third { justify-content: flex-start; }
+.title--headline, .title--hook { top: calc(8% + var(--past, 0px)); justify-content: center; text-align: center; }
+.title--lower-third { bottom: calc(8% + var(--past, 0px)); }
+.title--lower-third.title--tall { bottom: calc(20% + var(--past, 0px)); }
+.title--headline.title--tall, .title--hook.title--tall { top: calc(12% + var(--past, 0px)); }
+/* past the captions: their height and a gap */
+.title--moved { --past: 20.84cqmin; }
+.title--by-short { --past: 14.6cqmin; }
 .title--lower-third .title__box { background: rgb(0 0 0 / 0.67); border-left: 1.2cqmin solid; padding: 1.5cqmin 2.5cqmin; }
 .title--lower-third .title__line0 { font-size: calc(5.2cqmin * var(--shrink, 1)); }
 .title--lower-third .title__line1 { font-size: calc(3.6cqmin * var(--shrink, 1)); }
 .title--headline .title__box { padding: 0.8cqmin 2.5cqmin; -webkit-text-stroke: 0.22em #000; paint-order: stroke fill; }
 .title--headline .title__line0 { font-size: calc(7cqmin * var(--shrink, 1)); }
 .title--headline .title__line1 { font-size: calc(4cqmin * var(--shrink, 1)); }
+.title--hook { color: #000; font-family: 'Avenir Next', Arial, Helvetica, sans-serif; }
+.title--hook .title__box { background: #fff; border-radius: 2.5cqmin; padding: 2.2cqmin 4cqmin; }
+.title--hook .title__line0 { font-size: calc(5.8cqmin * var(--shrink, 1)); }
+.title--hook .title__line1 { font-size: calc(4cqmin * var(--shrink, 1)); color: #555; }
 .title__rule { display: block; width: 20cqmin; height: 1.2cqmin; margin: 1.2cqmin auto 0; }
 
 /* versions: which one is open, in the header */

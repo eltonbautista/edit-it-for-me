@@ -1,12 +1,13 @@
 /**
- * Where titles and B-roll land in the edit, for the preview and the script. A copy of place, in_turn, wrap and where
- * the corner picture and the popups go in assets/script/layers.py and render.py: change them together.
+ * Where titles and B-roll land in the edit, for the preview and the script. A copy of place, in_turn, wrap and opening
+ * in assets/script/layers.py, of settled in popups.py, and of where pictures go in places.py: change them together.
  */
-import { CAPTIONS, wrap } from './captions'
+import { CAPTIONS, openingText, wrap } from './captions'
 import { clipName, nameOf } from './clipName'
 import { cutSeconds, locate, printable } from './playback'
+import type { TimedWord } from './playback'
 import type { ScriptWord } from './script'
-import type { AngleLayer, Card, Cut, Layer, LayerBase, MediaLayer, PopupSpot, ReelSettings, SpeakerSpot, TitleLayer } from './types'
+import type { AngleLayer, Cut, Layer, LayerBase, MediaLayer, PopupSpot, ReelSettings, SpeakerSpot, TitleLayer } from './types'
 
 /** Characters in a title, and in its second line: MAX_TEXT in layers.py. */
 export const TITLE_CHARS = 100
@@ -30,10 +31,12 @@ export const SPOTS: { popup: PopupSpot[]; behind: SpeakerSpot[] } = {
   popup: ['top', 'low', 'left', 'right'],
   behind: ['right', 'left', 'middle', 'large'],
 }
-/** LOOKS, MAX_LINES and MAX_CHARS in cards.py. */
-export const CARD_LOOKS: Card['look'][] = ['number', 'words', 'list', 'versus', 'steps', 'quote', 'chat', 'search', 'emoji']
-export const CARD_LINES = 8
-export const CARD_CHARS = 100
+/** How long the opening title stays, in seconds: HOOK_SECONDS in layers.py. */
+const HOOK_SECONDS = 4
+/** LEFT and LEFT_OF_TITLE in popups.py: less than this left by a cut, or by a title, of a graphic that came by itself is
+ *  not shown. */
+const LEFT = 0.6
+const LEFT_OF_TITLE = 1
 /** A word this much later than the one before is another part of the footage, not the same moment. */
 const SAME_MOMENT_SECONDS = 10
 
@@ -48,6 +51,20 @@ export const isPicture = (name: string) => PICTURE_EXTENSIONS.some((end) => name
 /** The layers to draw: without those placed automatically when that is off. They stay in the file. */
 export const shown = (layers: Layer[], popups: ReelSettings['popups']) =>
   popups === 'off' ? layers.filter((layer) => layer.auto !== true) : layers
+
+/** Where a popup goes, or whoever talks in front of the picture; null for B-roll with no such choice. As in layers.py. */
+export const spotOf = ({ placement, spot }: MediaLayer): PopupSpot | SpeakerSpot | null =>
+  placement === 'popup' || placement === 'behind' ? (spot ?? SPOTS[placement][0]) : null
+
+/** The spot for one more like this: where the nearest on its clip is, as popups.py picked the one that leaves the face free. */
+export function usualSpot(layers: Layer[], layer: MediaLayer): PopupSpot | SpeakerSpot | null {
+  const away = (other: MediaLayer) => Math.abs(other.start - layer.start)
+  const [nearest] = layers
+    .filter(isMedia)
+    .filter((other) => other.placement === layer.placement && nameOf(other.file) === nameOf(layer.file))
+    .sort((a, b) => away(a) - away(b))
+  return spotOf(nearest ?? { ...layer, spot: null })
+}
 
 /** The B-roll files the layers show. */
 export const mediaNames = (layers: Layer[]) => layers.filter(isMedia).map((layer) => nameOf(layer.media))
@@ -119,6 +136,35 @@ export function place<L extends LayerBase>(layers: L[], shots: PlacedShot[], fps
   })
 }
 
+/**
+ * The title over the first seconds of a reel of this many frames: `hook`, or when it is blank the first thing said, and
+ * none when it is null.
+ */
+export function opening(hook: string | null, words: TimedWord[], fps: number, frames: number): Placed<TitleLayer>[] {
+  const text = hook === null ? '' : printable(hook) || openingText(words)
+  if (!text) return []
+  const seconds = Math.min(frames, roundHalfUp(HOOK_SECONDS * fps))
+  return [{ layer: { id: 'hook', file: '', start: 0, end: HOOK_SECONDS, kind: 'title', text, subtitle: null, style: 'hook' }, start: 0, frames: seconds }]
+}
+
+/**
+ * What is on this version of the reel, without the graphics that came by themselves where a title at the top is, or
+ * where a cut leaves only a blink of one.
+ */
+export function settled<L extends TitleLayer | MediaLayer>(placed: Placed<L>[], fps: number): Placed<L>[] {
+  const over = placed
+    .filter(({ layer }) => isTitle(layer) && TITLE_PLACES[0].includes(layer.style))
+    .map(({ start, frames }) => [start, start + frames])
+  return placed.flatMap((p) => {
+    if (p.layer.auto !== true) return p
+    const start = Math.max(p.start, ...over.filter(([first, end]) => first <= p.start && p.start < end).map(([, end]) => end))
+    const frames = p.start + p.frames - start
+    const own = (p.layer.end - p.layer.start) * fps
+    const least = start > p.start ? LEFT_OF_TITLE * fps : Math.min(LEFT * fps, 0.9 * own)
+    return frames >= least ? { ...p, start, frames } : []
+  })
+}
+
 /** The one of those sharing a place shown at a frame: the latest to start, the last in the file among equals. */
 function topAt<L>(placed: Placed<L>[], frame: number): Placed<L> | undefined {
   let top: Placed<L> | undefined
@@ -147,6 +193,12 @@ const roundEven = (x: number) => {
 export interface Size {
   width: number
   height: number
+}
+
+/** A place on the frame, from its top left, in the reel's pixels. */
+export interface Box extends Size {
+  x: number
+  y: number
 }
 
 /** The render's size in pixels, as output_format in render.py. */
@@ -251,19 +303,71 @@ export function beside(
   return strips
 }
 
-/** POPUPS in render.py: left, top, right and bottom in hundredths of a tall or square frame, then of a wide one. */
-const POPUPS: Record<PopupSpot, [number, number, number, number][]> = {
+/** Left, top, right and bottom of a part of the frame, in hundredths. */
+type Part = [number, number, number, number]
+/** POPUPS in places.py: where a popup goes, in a tall or square frame and in a wide one. */
+const POPUPS: Record<PopupSpot, [Part, Part]> = {
   top: [[8, 9, 92, 43], [25, 6, 75, 48]],
   low: [[8, 50, 92, 72], [25, 48, 75, 80]],
   left: [[5, 10, 55, 44], [4, 12, 42, 78]],
   right: [[45, 10, 95, 44], [58, 12, 96, 78]],
 }
 
-/** Where a popup of this shape goes: fitted into its spot, less the text drawn there. popup_box in render.py. */
-export function popupBox(frame: Size, width: number, height: number, spot: PopupSpot, avoid: Strip[]) {
-  const [left, top, right, bottom] = POPUPS[spot][frame.width >= 1.2 * frame.height ? 1 : 0]
-  const [x, endX] = [left, right].map((share) => (frame.width * share) / 100)
-  const space = [top, bottom].map((share) => (frame.height * share) / 100)
+/** BEHIND in places.py: the part a picture behind whoever talks has to itself, by where they stand; null: none. */
+const BEHIND: Record<SpeakerSpot, [Part | null, Part | null]> = {
+  right: [[6, 7, 94, 43], [4, 8, 54, 78]],
+  left: [[6, 7, 94, 43], [46, 8, 96, 78]],
+  middle: [[6, 7, 94, 43], null],
+  large: [null, null],
+}
+/** SAME_SHAPE in places.py: a picture this near the frame's shape fills it too. */
+const SAME_SHAPE = 1.15
+
+/** Whether there is room beside whoever talks: is_wide in places.py. */
+export const isWide = (frame: Size) => frame.width >= 1.2 * frame.height
+
+/** A part of the frame in the reel's pixels: its left and right, then its top and bottom. */
+const sides = (frame: Size, [left, top, right, bottom]: Part) => [
+  [(frame.width * left) / 100, (frame.width * right) / 100],
+  [(frame.height * top) / 100, (frame.height * bottom) / 100],
+]
+
+/** Something of this shape as large as it can be between these, but not much larger than it is. _middle_of in places.py. */
+function middleOf([x, endX]: number[], [y, endY]: number[], width: number, height: number): Box {
+  const scale = Math.min((endX - x) / width, (endY - y) / height, 3)
+  const [w, h] = [width, height].map((side) => Math.max(2, roundHalfUp((side * scale) / 2) * 2))
+  return { x: roundHalfUp((x + (endX - x - w) / 2) / 2) * 2, y: roundHalfUp((y + (endY - y - h) / 2) / 2) * 2, width: w, height: h }
+}
+
+/** ALONE in cards.py: where the words of a graphic with nobody in front are. */
+const ALONE: [Part, Part] = [[8, 24, 92, 64], [18, 14, 82, 80]]
+
+/** The part of the frame the words of a graphic may take. _space in cards.py. */
+export function cardSpace(frame: Size, layer: MediaLayer): Box {
+  const { placement } = layer
+  const wide = isWide(frame) ? 1 : 0
+  const spot = placement === 'corner' ? 'top' : spotOf(layer)
+  const part =
+    placement === 'full' ? ALONE[wide]
+    : placement === 'behind' ? (BEHIND[spot as SpeakerSpot][wide] ?? BEHIND.right[wide]!)
+    : POPUPS[spot as PopupSpot][wide]
+  const [[left, right], [top, bottom]] = sides(frame, part)
+  return { x: left, y: top, width: right - left, height: bottom - top }
+}
+
+/** Where a picture of this shape goes behind someone standing at `spot`; null: it fills the frame. */
+export function behindBox(frame: Size, width: number, height: number, spot: SpeakerSpot): Box | null {
+  const own = BEHIND[spot][isWide(frame) ? 1 : 0]
+  const alike = (width * frame.height) / (height * frame.width)
+  if (own === null || (alike >= 1 / SAME_SHAPE && alike <= SAME_SHAPE)) return null
+  const [across, down] = sides(frame, own)
+  return middleOf(across, down, width, height)
+}
+
+/** Where a popup of this shape goes: fitted into its spot, less the text drawn there. popup_box in places.py. */
+export function popupBox(frame: Size, width: number, height: number, spot: PopupSpot, avoid: Strip[]): Box {
+  const [across, space] = sides(frame, POPUPS[spot][isWide(frame) ? 1 : 0])
+  const [x] = across
   const gap = Math.min(frame.width, frame.height) * 0.01
   let [y, endY] = space
   for (const [begin, end, reach] of avoid) {
@@ -272,16 +376,14 @@ export function popupBox(frame: Size, width: number, height: number, spot: Popup
     else endY = begin - gap
   }
   if (endY - y < 0.1 * frame.height) [y, endY] = space
-  const scale = Math.min((endX - x) / width, (endY - y) / height, 3)
-  const [w, h] = [width, height].map((side) => Math.max(2, roundHalfUp((side * scale) / 2) * 2))
-  return { x: roundHalfUp((x + (endX - x - w) / 2) / 2) * 2, y: roundHalfUp((y + (endY - y - h) / 2) / 2) * 2, width: w, height: h }
+  return middleOf(across, [y, endY], width, height)
 }
 
 /**
  * Where a corner picture of this shape goes: at most 30% of the frame each way, at the bottom right, or as far up from
- * there as it takes to clear the text in `avoid` that reaches that far to the right. corner_box in render.py.
+ * there as it takes to clear the text in `avoid` that reaches that far to the right. corner_box in places.py.
  */
-export function cornerBox(frame: Size, width: number, height: number, avoid: Strip[]) {
+export function cornerBox(frame: Size, width: number, height: number, avoid: Strip[]): Box {
   const scale = Math.min((frame.width * 0.3) / width, (frame.height * 0.3) / height)
   const [w, h] = [width, height].map((side) => Math.max(2, roundHalfUp((side * scale) / 2) * 2))
   const margin = roundHalfUp(frame.width * 0.04)
@@ -293,6 +395,14 @@ export function cornerBox(frame: Size, width: number, height: number, avoid: Str
     if (right + gap > x && bottom > top && bottom - h < end) bottom = top - gap
   }
   return { x, y: even(Math.max(margin, bottom - h)), width: w, height: h }
+}
+
+/** Where B-roll of this size goes, clear of the text in `avoid`; null: it fills the frame. */
+export function brollBox(layer: MediaLayer, { width, height }: Size, frame: Size, avoid: Strip[]): Box | null {
+  const spot = spotOf(layer)
+  if (layer.placement === 'corner') return cornerBox(frame, width, height, avoid)
+  if (layer.placement === 'popup') return popupBox(frame, width, height, spot as PopupSpot, avoid)
+  return layer.placement === 'behind' ? behindBox(frame, width, height, spot as SpeakerSpot) : null
 }
 
 /** At most two lines of about `chars`, longer when the text needs it, rather than one very long one. */

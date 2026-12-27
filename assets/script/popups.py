@@ -322,7 +322,6 @@ def _write(folder: Path, found: Sequence[dict], record: Mapping[str, dict], made
     settings.own_folder(folder, cards.FOLDER).mkdir(exist_ok=True)
     with replacing(settings.own_file(folder, RECORD)) as part:
         part.write_text(json.dumps({"version": 1, "clips": record}, ensure_ascii=False), encoding="utf-8")
-    cards.sweep(folder, found)
 
 
 def update(folder: Path, found: Sequence[dict], clips: Mapping[str, Mapping[str, Any]], s: Mapping[str, Any], fmt: Format,

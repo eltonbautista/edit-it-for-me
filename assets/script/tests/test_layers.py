@@ -238,13 +238,11 @@ def test_a_headline_and_an_opening_title_are_never_on_at_once(tmp_path):
     assert len(tracks) == 2
 
 
-def test_the_opening_title_is_shown_for_the_first_seconds():
-    said = [captions.Word(n / 2, n / 2 + 0.4, text) for n, text in enumerate(("This", "is", "it.", "And", "more."))]
-    shown = lambda hook, words, frames: [(p.layer["text"], p.layer["style"], p.start, p.frames)
-                                         for p in layers.opening(hook, words, 30, frames)]
-    assert shown("", said, 900) == [("This is it", "hook", 0, 120)]
-    assert shown(" How I edit ", said, 60) == [("How I edit", "hook", 0, 60)]
-    assert shown(None, said, 900) == shown("", [], 900) == shown("  ", [], 900) == []
+@pytest.mark.parametrize("case", CASES["opening"]["cases"], ids=lambda case: case["name"])
+def test_shared_cases_for_the_opening_title(case):
+    said = [captions.Word(*word) for word in case["said"]]
+    found = [[p.layer["text"], p.start, p.frames] for p in layers.opening(case["hook"], said, 30, case["frames"])]
+    assert found == ([case["title"]] if case["title"] else [])
 
 
 @pytest.mark.parametrize("text", ["Maria", LONG])

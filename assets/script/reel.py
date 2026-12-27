@@ -838,6 +838,8 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
             named = [replace(shot, src=Path(transcribe.clip_name(folder, shot.src))) for shot in shots]
             overlays = popups.update(folder, overlays, transcripts, s, fmt, short is None, say, {} if made is None else made, room)
             overlays = cards.drawn(overlays, folder, own, fmt, s["captionColor"], short is None)
+            if short is None:
+                cards.sweep(folder, layers.load(folder))   # the app draws nothing: one changed there has a new name
             placed = popups.settled([*layers.opening(s["hook"], words, fmt.fps, sum(shot.frames for shot in shots)),
                                      *layers.place(overlays, named, fmt.fps)], fmt.fps)
             pictured = shots   # what is on screen; the sound, the captions and the layers go by `shots`

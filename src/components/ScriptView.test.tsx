@@ -863,6 +863,10 @@ describe('ScriptView: titles', () => {
     await user.keyboard('{Enter}')
     await user.click(save())
     expect(state.layers[0]).toMatchObject({ file: 'b.mp4', start: 0, end: 1.8, text: 'Day two', subtitle: null, style: 'headline' })
+    await user.click(screen.getByRole('button', { name: /^Title Day two/ }))
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Style' }), 'White box at the top')
+    await user.click(save())
+    expect(state.layers[0]).toMatchObject({ text: 'Day two', style: 'hook' })
   })
 
   it('takes no empty title', async () => {
@@ -1113,6 +1117,47 @@ describe('ScriptView: B-roll', () => {
     expect(chip()).toHaveTextContent('photo.jpg')
   })
 
+  it('puts a picture above the head or behind whoever talks, at a spot', async () => {
+    const { user } = setup(CUTS, { media })
+    const spot = (name: string) => screen.queryByRole('combobox', { name })
+    await drag(user, 'two', 'three')
+    await user.click(add())
+    await user.selectOptions(picker(), 'photo.jpg')
+    expect(spot('Where')).toBeNull()
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Placement' }), 'Popup')
+    expect(spot('Where')).toHaveValue('top')
+    await user.selectOptions(spot('Where')!, 'Under the chin')
+    await user.click(save())
+    expect(state.layers).toEqual([{ ...shot, id: expect.any(String), media: 'photo.jpg', placement: 'popup', spot: 'low' }])
+
+    await user.click(chip())
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Placement' }), 'Behind whoever talks')
+    expect(spot('Where')).toBeNull()
+    expect(spot('They stand')).toHaveValue('right') // a spot of the other placement means nothing here
+    await user.click(save())
+    expect(state.layers).toMatchObject([{ placement: 'behind', spot: 'right' }])
+
+    await user.click(chip())
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Placement' }), 'Corner')
+    await user.click(save())
+    expect(state.layers).toMatchObject([{ placement: 'corner', spot: null }])
+  })
+
+  it('is the user\'s own once it is changed, when it came up by itself', async () => {
+    const auto: MediaLayer = { ...shot, placement: 'popup', spot: 'top', auto: true }
+    const { user } = setup(CUTS, { media, layers: [auto], settings: { ...DEFAULT_SETTINGS, popups: 'above' } })
+    await user.click(chip())
+    expect(screen.getByRole('form')).toHaveTextContent('It came up by itself')
+    await user.click(save())
+    expect(state.layers).toEqual([auto])
+    expect(state.layers[0].auto).toBe(true) // nothing was changed
+    await user.click(chip())
+    await user.selectOptions(picker(), 'photo.jpg')
+    await user.click(save())
+    expect(state.layers).toEqual([{ ...auto, media: 'photo.jpg', auto: undefined }])
+    expect(state.layers[0]).not.toHaveProperty('auto')
+  })
+
   it('says on its chip that the file is missing', async () => {
     const { user } = setup(CUTS, { media: ['b.mp4'], layers: [shot] })
     expect(chip()).toHaveAccessibleName('B-roll logo.png, file missing. Edit or remove')
@@ -1130,6 +1175,138 @@ describe('ScriptView: B-roll', () => {
     expect(list).toHaveTextContent('not in the edit')
     await user.click(screen.getByRole('button', { name: 'Remove logo.png' }))
     expect(state.layers).toEqual([])
+  })
+})
+
+describe('ScriptView: graphics', () => {
+  const list: MediaLayer = {
+    id: 'g', file: 'a.mp4', start: 1, end: 3, kind: 'media', media: 'graphics/card-1.png', from: 0, placement: 'popup', spot: 'top',
+    card: { look: 'list', lines: ['Three tools', 'Figma', '', ''] }, auto: true,
+  }
+  const on = { ...DEFAULT_SETTINGS, popups: 'above' as const }
+  const add = () => screen.getByRole('button', { name: 'Add graphic' })
+  const chip = () => screen.getByRole('button', { name: /^Graphic / })
+  const words = () => screen.getByRole('textbox', { name: 'Words' })
+  const kind = () => screen.getByRole('combobox', { name: 'Kind' })
+  const save = () => screen.getByRole('button', { name: 'Save graphic' })
+  const type = async (user: ReturnType<typeof userEvent.setup>, text: string) => {
+    await user.clear(words())
+    if (text) await user.type(words(), text)
+  }
+
+  it('adds one over the words selected, with those words in it, for long enough to be read', async () => {
+    const { user } = setup()
+    expect(add()).toBeDisabled()
+    await drag(user, 'two', 'three')
+    await user.click(add())
+    expect(words()).toHaveFocus()
+    expect(words()).toHaveValue('two three')
+    expect(words()).toHaveAccessibleDescription(/a line for each part/i)
+    await user.selectOptions(kind(), 'Number')
+    expect(words()).toHaveAccessibleDescription(/what it counts/i)
+    await type(user, ' 2 {Enter}and 3')
+    await user.click(save())
+    expect(state.layers).toEqual([{
+      id: expect.any(String), file: 'a.mp4', start: 1, end: 3, kind: 'media', media: expect.stringMatching(/^graphics\/card-.+\.png$/), from: 0,
+      placement: 'popup', spot: 'top', card: { look: 'number', lines: ['2', 'and 3'] },
+    }])
+    expect(chip()).toHaveTextContent('2 · and 3')
+    expect(chip()).toHaveAccessibleName('Graphic 2 · and 3. Edit or remove') // that it is not drawn yet is no problem
+  })
+
+  it('goes behind whoever talks when the others do', async () => {
+    const { user } = setup(CUTS, { settings: { ...on, popups: 'behind' } })
+    await drag(user, 'two', 'three')
+    await user.click(add())
+    await user.click(save())
+    expect(state.layers).toMatchObject([{ placement: 'behind', spot: 'right', card: { look: 'words', lines: ['two three'] } }])
+  })
+
+  it('starts where the others on that clip are, which leaves the face free, and goes back there', async () => {
+    const { user } = setup(CUTS, { layers: [{ ...list, spot: 'low' }], settings: on })
+    await drag(user, 'four', 'five.')
+    await user.click(add())
+    const where = () => screen.getByRole('combobox', { name: 'Where' })
+    expect(where()).toHaveValue('low')
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Placement' }), 'Behind whoever talks')
+    expect(screen.getByRole('combobox', { name: 'They stand' })).toHaveValue('right')
+    await user.selectOptions(screen.getByRole('combobox', { name: 'Placement' }), 'Popup')
+    expect(where()).toHaveValue('low')
+    await user.click(save())
+    expect(state.layers[1]).toMatchObject({ placement: 'popup', spot: 'low' })
+  })
+
+  it('takes none without words, nor with more lines than are drawn', async () => {
+    const { user } = setup()
+    await drag(user, 'two', 'three')
+    await user.click(add())
+    await type(user, ' ')
+    await user.click(save())
+    expect(words()).toHaveAttribute('aria-invalid', 'true')
+    fireEvent.change(words(), { target: { value: 'a\n'.repeat(8) + 'b' } })
+    expect(words()).toHaveAttribute('aria-invalid', 'true')
+    expect(screen.getByRole('alert')).toHaveTextContent('8 lines')
+    await user.click(save())
+    expect(state.layers).toEqual([])
+    await type(user, 'Hello')
+    expect(words()).toHaveAttribute('aria-invalid', 'false')
+  })
+
+  it('makes one that came up by itself the user\'s own, drawn into another file', async () => {
+    const { user } = setup(CUTS, { layers: [list], settings: on })
+    expect(chip()).toHaveAccessibleName('Graphic 1. Figma, placed by itself. Edit or remove')
+    await user.click(chip())
+    expect(words()).toHaveValue('Three tools\nFigma\n\n')
+    expect(screen.getByRole('form')).toHaveTextContent(/heard wrong, correct the word/)
+    await type(user, 'Three tools{Enter}Framer{Enter}')
+    await user.click(save())
+    expect(state.layers).toEqual([{ ...list, auto: undefined, media: expect.stringMatching(/^graphics\/card-/), card: { look: 'list', lines: ['Three tools', 'Framer', ''] } }])
+    expect(state.layers[0]).not.toHaveProperty('auto')
+    expect((state.layers[0] as MediaLayer).media).not.toBe(list.media)
+    dispatch({ type: 'undo' })
+    expect(state.layers).toEqual([list]) // and the drawing there is of this one
+  })
+
+  it('keeps one that was only looked at as it is', async () => {
+    const { user } = setup(CUTS, { layers: [list], settings: on })
+    await user.click(chip())
+    await user.click(save())
+    expect(state.layers).toEqual([list])
+  })
+
+  it('removes one, and asks before what was typed is lost', async () => {
+    const ask = vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const { user } = setup(CUTS, { layers: [list], settings: on })
+    await user.click(chip())
+    await user.type(words(), 'x')
+    await drag(user, 'six', 'seven')
+    await user.click(screen.getByRole('button', { name: 'Add title' }))
+    expect(ask).toHaveBeenCalledWith(expect.stringContaining('The graphic you are editing'))
+    ask.mockRestore()
+    await user.click(screen.getByRole('button', { name: 'Remove graphic' }))
+    expect(state.layers).toEqual([])
+  })
+
+  it('shows none that came up by themselves while that is off, and keeps them', () => {
+    const mine = { ...list, id: 'm', auto: undefined, card: { look: 'words' as const, lines: ['Mine'] } }
+    setup(CUTS, { layers: [list, mine] })
+    expect(chip()).toHaveTextContent('Mine')
+    expect(state.layers).toHaveLength(2)
+  })
+
+  it('does not list those whose words were cut: they came up by themselves', async () => {
+    const { user } = setup(CUTS, { layers: [list], settings: on })
+    await drag(user, 'two', 'three')
+    await user.keyboard('{Delete}')
+    expect(screen.queryByRole('button', { name: /^Graphic / })).toBeNull()
+    expect(screen.queryByRole('list', { name: 'Not in the script' })).toBeNull()
+  })
+
+  it('does not offer their drawings as B-roll', async () => {
+    const { user } = setup(CUTS, { layers: [list], settings: on, media: ['b.mp4', 'graphics/card-1.png'] })
+    await drag(user, 'six', 'seven')
+    await user.click(screen.getByRole('button', { name: 'Add B-roll' }))
+    expect([...(screen.getByRole('listbox', { name: 'File' }) as HTMLSelectElement).options].map((o) => o.value)).toEqual(['b.mp4'])
   })
 })
 

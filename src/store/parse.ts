@@ -1,5 +1,6 @@
 import { clipName, nameOf } from '../core/clipName'
-import { CARD_CHARS, CARD_LINES, CARD_LOOKS, isPicture, MAX_LAYERS, PLACEMENTS, SPOTS, TITLE_CHARS } from '../core/layers'
+import { CARD_CHARS, CARD_LINES, CARD_LOOKS } from '../core/cards'
+import { isPicture, MAX_LAYERS, PLACEMENTS, SPOTS, TITLE_CHARS } from '../core/layers'
 import { DEFAULT_SETTINGS } from '../core/types'
 import { VIDEO_EXTENSIONS } from './ProjectStore'
 import type { Layer, ReelSettings, RenderStatus, StyleBreakdown, StyleProfile, Summary, TitleLayer, Transcript, Word } from '../core/types'

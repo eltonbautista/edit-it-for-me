@@ -1,6 +1,8 @@
 import { fireEvent, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
+import { withLook } from '../core/look'
 import { DEFAULT_SETTINGS } from '../core/types'
+import type { Layer } from '../core/types'
 import { loadedState, renderWithProject } from '../test/renderWithProject'
 import { OptionsPanel } from './OptionsPanel'
 
@@ -350,3 +352,87 @@ describe('OptionsPanel: background', () => {
   })
 })
 
+
+describe('OptionsPanel: the creator look', () => {
+  const above = () => screen.getByRole('button', { name: 'Graphics above your head' })
+  const behind = () => screen.getByRole('button', { name: 'Graphics behind you' })
+
+  it('sets everything it needs with one press', async () => {
+    const { dispatch } = show()
+    expect(screen.getByRole('group', { name: 'Creator look' })).toHaveAccessibleDescription(/captions.*opening title.*zooms.*pauses.*graphics/i)
+    await userEvent.click(above())
+    expect(dispatch).toHaveBeenLastCalledWith({ type: 'setSettings', settings: withLook(DEFAULT_SETTINGS, 'above') })
+    await userEvent.click(behind())
+    expect(dispatch).toHaveBeenLastCalledWith({ type: 'setSettings', settings: withLook(DEFAULT_SETTINGS, 'behind') })
+  })
+
+  it('says which one is on', () => {
+    show(withLook(DEFAULT_SETTINGS, 'behind'))
+    expect(above()).toHaveAttribute('aria-pressed', 'false')
+    expect(behind()).toHaveAttribute('aria-pressed', 'true')
+  })
+
+  it('shows captions a few words at a time, when there are captions', async () => {
+    show().unmount()
+    expect(screen.queryByLabelText('Caption length')).not.toBeInTheDocument()
+    const { dispatch } = show({ ...DEFAULT_SETTINGS, captions: true })
+    await userEvent.selectOptions(screen.getByLabelText('Caption length'), 'A few words')
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ captions: true, captionLength: 'short' }))
+  })
+
+  it('opens with a title, the first thing said unless it is written', async () => {
+    const { dispatch, unmount } = show()
+    expect(screen.queryByLabelText('Words of the opening title')).not.toBeInTheDocument()
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Opening title' }))
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ hook: '' }))
+    unmount()
+
+    const on = show({ ...DEFAULT_SETTINGS, hook: '' })
+    const words = screen.getByLabelText('Words of the opening title')
+    await userEvent.click(words)
+    await userEvent.tab()
+    expect(on.dispatch).not.toHaveBeenCalled()
+    await userEvent.type(words, ' Three tools{Enter}')
+    expect(on.dispatch).toHaveBeenLastCalledWith(changed({ hook: 'Three tools' }))
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Opening title' }))
+    expect(on.dispatch).toHaveBeenLastCalledWith(changed({ hook: null }))
+  })
+
+  it('goes back to the first thing said when the title is emptied, and takes none that is too long', async () => {
+    const { dispatch } = show({ ...DEFAULT_SETTINGS, hook: 'Mine' })
+    const words = screen.getByLabelText('Words of the opening title')
+    await userEvent.clear(words)
+    await userEvent.type(words, '{Enter}')
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ hook: '' }))
+    dispatch.mockClear()
+    fireEvent.change(words, { target: { value: 'x'.repeat(101) } })
+    await userEvent.type(words, '{Enter}')
+    expect(dispatch).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert')).toHaveTextContent('100')
+  })
+
+  it('places pictures and graphics by themselves, or none', async () => {
+    const { dispatch } = show({ ...DEFAULT_SETTINGS, popups: 'above' })
+    const box = screen.getByRole('combobox', { name: 'Pictures and graphics' })
+    expect(box).toHaveValue('above')
+    expect(box).toHaveAccessibleDescription(/when the video is rendered.*named/i)
+    await userEvent.selectOptions(box, 'Behind you')
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ popups: 'behind' }))
+    await userEvent.selectOptions(box, 'None by themselves')
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ popups: 'off' }))
+  })
+
+  it('zooms between sentences', async () => {
+    const { dispatch } = show()
+    await userEvent.click(screen.getByRole('checkbox', { name: 'Zoom between sentences' }))
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ zoomCuts: true }))
+  })
+
+  it('does not offer the drawings of graphics as a background', () => {
+    const layers: Layer[] = [{ id: 'g', file: 'a.mp4', start: 0, end: 2, kind: 'media', media: 'graphics/card-1.png', from: 0, placement: 'popup',
+      card: { look: 'words', lines: ['Hi'] } } as Layer]
+    renderWithProject(<AllOptions />, loadedState(null, { layers, media: ['graphics/card-1.png', 'room.png'] }))
+    const background = screen.getByRole('combobox', { name: 'Background' })
+    expect([...background.querySelectorAll('option')].map((o) => o.textContent)).toEqual(['Keep it', 'Blur it', 'A colour', 'room.png'])
+  })
+})

@@ -195,6 +195,17 @@ def test_a_short_has_drawings_of_its_own(tmp_path):
     assert Image.open(tmp_path / found[0]["media"]).size == (640, 360)
 
 
+def test_drawings_no_layer_shows_any_more_are_taken_away(tmp_path):
+    kept, gone = layer(), layer(media=cards.name_for("b"), id="b")
+    draw(tmp_path, [kept, gone])
+    mine = [tmp_path / "graphics" / name for name in ("card-mine.png", "photo.png")]
+    for path in mine:
+        Image.new("RGB", (8, 8)).save(path)
+    cards.sweep(tmp_path, [{**kept, "media": f"./{kept['media']}"}])
+    assert set((tmp_path / "graphics").iterdir()) == {tmp_path / kept["media"], *mine}
+    cards.sweep(tmp_path / "none", [])   # nor is a folder made for it
+
+
 def test_a_layer_with_a_card_needs_no_file_before_the_render(tmp_path):
     (tmp_path / layers.FILE).write_text(json.dumps({"version": 1, "layers": [layer()]}))
     layers.check_media(tmp_path, layers.load(tmp_path))

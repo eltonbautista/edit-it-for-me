@@ -1223,6 +1223,22 @@ def test_graphics_come_up_by_themselves_on_what_is_said(project, cut_out, look):
     reel.run(project, QUICK, say=say, transcriber=talking())   # off again: it stays in the file, unseen
     assert in_colour(project / "reel.mp4", NIGHT, 1.2) < 0.01
     assert json.loads((project / "layers.json").read_text())["layers"] == [layer]
+    assert (project / layer["media"]).is_file()
+
+
+def test_a_graphic_changed_in_the_app_is_drawn_into_its_new_file_and_the_old_one_goes(project):
+    (project / "cuts.txt").write_text("a.mp4 0 6\n")
+    options = {**QUICK, "popups": "above"}
+    reel.run(project, options, say=lambda _: None, transcriber=talking())
+    path = project / "layers.json"
+    layer, = json.loads(path.read_text())["layers"]
+    # as the app saves it: under another name, and no longer one that came by itself
+    changed = {**layer, "media": "graphics/card-new.png", "card": {"look": "words", "lines": ["A lot"]}}
+    del changed["auto"]
+    path.write_text(json.dumps({"version": 1, "layers": [changed]}))
+    reel.run(project, options, say=lambda _: None, transcriber=talking())
+    assert json.loads(path.read_text())["layers"] == [changed]
+    assert {file.name for file in (project / "graphics").iterdir()} == {"card-new.png", "made.json"}
 
 
 def test_the_watch_does_not_render_again_for_the_graphics_it_placed_itself(project, monkeypatch):

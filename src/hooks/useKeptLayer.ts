@@ -1,10 +1,12 @@
 import { useEffect, useState } from 'react'
+import { isCard } from '../core/cards'
 import type { AngleLayer, MediaLayer, TitleLayer } from '../core/types'
 import { holdsUnsaved } from './beforeSwitch'
 
 /** What a box can write. */
 export type BoxLayer = TitleLayer | MediaLayer | AngleLayer
 const NAMES = { title: 'title', media: 'B-roll', angle: 'camera change' }
+const nameOfBox = (layer: BoxLayer) => (isCard(layer) ? 'graphic' : NAMES[layer.kind])
 
 /** The layer box that is open: the layer as the box opened, and what is in it now. */
 export interface Writing {
@@ -22,7 +24,7 @@ const unsaved = ({ layer, draft }: Writing) => written(draft) !== written(layer)
 /** Before the box is taken away: asks first when what was typed in it would be lost. False: it stays. */
 export function mayDrop(writing: Writing | null): boolean {
   if (!writing || !unsaved(writing)) return true
-  return window.confirm(`The ${NAMES[writing.layer.kind]} you are ${writing.isNew ? 'adding' : 'editing'} is not saved. Leave it and lose what you typed?`)
+  return window.confirm(`The ${nameOfBox(writing.layer)} you are ${writing.isNew ? 'adding' : 'editing'} is not saved. Leave it and lose what you typed?`)
 }
 
 /** The boxes there are, for the provider, which can't see into them, to ask about before another folder opens. */

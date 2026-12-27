@@ -2,7 +2,7 @@ import { act, fireEvent, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import type { CutPlayerApi } from '../hooks/useCutPlayer'
 import { DEFAULT_SETTINGS } from '../core/types'
-import type { Layer, MediaLayer, ReelSettings, TitleLayer, Transcript } from '../core/types'
+import type { Card, Layer, MediaLayer, ReelSettings, TitleLayer, Transcript } from '../core/types'
 import { MemoryStore } from '../store/MemoryStore'
 import { loadedState, renderWithProject } from '../test/renderWithProject'
 import { EditPreview } from './EditPreview'
@@ -12,7 +12,10 @@ const transcript: Transcript = {
   words: ['We', 'slip', 'into', 'the', 'dark', 'tunnel.'].map((text, i) => ({ text, start: i * 0.3, end: i * 0.3 + 0.25, speaker: null })),
 }
 
-function show(settings: Partial<ReelSettings> = {}, cuts = 'a.mp4 0 4\n', skipped: string[] = [], layers: Layer[] = [], store: MemoryStore | null = null, playing = false) {
+function show(
+  settings: Partial<ReelSettings> = {}, cuts = 'a.mp4 0 4\n', skipped: string[] = [], layers: Layer[] = [], store: MemoryStore | null = null, playing = false,
+  media: string[] = [],
+) {
   const listeners = new Set<(at: number) => void>()
   let now = 0
   const player: CutPlayerApi = {
@@ -23,7 +26,7 @@ function show(settings: Partial<ReelSettings> = {}, cuts = 'a.mp4 0 4\n', skippe
       return () => void listeners.delete(listener)
     },
   }
-  const state = loadedState(cuts, { transcripts: { 'a.mp4': transcript }, settings: { ...DEFAULT_SETTINGS, ...settings }, layers })
+  const state = loadedState(cuts, { transcripts: { 'a.mp4': transcript }, settings: { ...DEFAULT_SETTINGS, ...settings }, layers, media })
   const result = renderWithProject(
     <>
       <textarea aria-label="Plan" />
@@ -100,6 +103,14 @@ describe('EditPreview', () => {
     expect(caption(show({ captions: false }).container)).toBeNull()
   })
 
+  it('shows a few words at a time, without the stop they end with, when captions are short', () => {
+    const { container, tick } = show({ captions: true, captionLength: 'short' })
+    expect(lines(container)).toEqual(['We slip into the'])
+    expect(caption(container)).toHaveClass('caption--short')
+    tick(1.3)
+    expect(lines(container)).toEqual(['dark tunnel'])
+  })
+
   it('colours the word being said in the highlight style', () => {
     const { container, tick } = show({ captions: true, captionStyle: 'highlight', captionColor: '#00ff00' })
     tick(0.65)
@@ -143,6 +154,41 @@ describe('EditPreview: titles', () => {
   })
 })
 
+describe('EditPreview: the opening title', () => {
+  const opening = (container: HTMLElement) => [...container.querySelectorAll('.title--hook .title__box > div')].map((line) => line.textContent)
+
+  it('is the first thing said, for the first four seconds', () => {
+    const { container, tick } = show({ hook: '' }, 'a.mp4 0 9\n')
+    expect(opening(container)).toEqual(['We slip into', 'the dark tunnel'])
+    tick(3.9)
+    expect(opening(container)).not.toEqual([])
+    tick(4)
+    expect(opening(container)).toEqual([])
+  })
+
+  it('is what was written for it, or none', () => {
+    expect(opening(show({ hook: ' My  day ' }).container)).toEqual(['My day'])
+    expect(opening(show({ hook: null }).container)).toEqual([])
+  })
+
+  it('is under captions at the top, which are lower when they are short', () => {
+    const { container } = show({ hook: 'My day', captions: true, captionPosition: 'top', captionLength: 'short' })
+    expect(container.querySelector('.title--hook')).toHaveClass('title--moved', 'title--by-short')
+    const full = show({ hook: 'My day', captions: true, captionPosition: 'bottom' }).container
+    expect(full.querySelector('.title--hook')).not.toHaveClass('title--moved')
+  })
+
+  it('gives way to a headline that starts later, and comes back', () => {
+    const headline: TitleLayer = { id: 'h', file: 'a.mp4', start: 1, end: 2, kind: 'title', text: 'Part one', subtitle: null, style: 'headline' }
+    const { container, tick } = show({ hook: 'My day' }, 'a.mp4 0 9\n', [], [headline])
+    tick(1.5)
+    expect(opening(container)).toEqual([])
+    expect(container.querySelector('.title--headline')).toHaveTextContent('Part one')
+    tick(2.5)
+    expect(opening(container)).toEqual(['My day'])
+  })
+})
+
 describe('EditPreview: B-roll', () => {
   const broll = (id: string, start: number, end: number, media: string, more: Partial<MediaLayer> = {}): MediaLayer =>
     ({ id, file: 'a.mp4', start, end, kind: 'media', media, from: 0, placement: 'full', ...more })
@@ -158,8 +204,14 @@ describe('EditPreview: B-roll', () => {
   })
   afterEach(() => vi.restoreAllMocks())
 
-  const open = (layers: Layer[], settings: Partial<ReelSettings> = {}, playing = false) =>
-    show({ captions: false, ...settings }, 'a.mp4 0 9\n', [], layers, new MemoryStore({ name: 'trip', files }), playing)
+  const open = (layers: Layer[], settings: Partial<ReelSettings> = {}, playing = false, media: string[] = []) =>
+    show({ captions: false, ...settings }, 'a.mp4 0 9\n', [], layers, new MemoryStore({ name: 'trip', files }), playing, media)
+  /** As the browser says how large a picture is. */
+  const load = (picture: Element, width: number, height: number) => {
+    Object.defineProperties(picture, { naturalWidth: { value: width }, naturalHeight: { value: height } })
+    fireEvent.load(picture)
+  }
+  const boxOf = (element: HTMLElement) => ['left', 'top', 'width', 'height'].map((side) => parseFloat(element.style.getPropertyValue(side)))
   const items = (container: HTMLElement) => [...container.querySelectorAll<HTMLElement>('.broll')]
   const shown = (container: HTMLElement) => items(container).filter((el) => el.style.visibility !== 'hidden').map((el) => el.dataset.media)
 
@@ -228,6 +280,67 @@ describe('EditPreview: B-roll', () => {
       canvas.mockRestore()
     })
 
+  it('puts a popup where the render does, off the captions and the title at the top', async () => {
+    const { container, tick } = open([broll('1', 0, 9, 'logo.png', { placement: 'popup' })], { hook: 'My day' })
+    tick(5)
+    await waitFor(() => expect(items(container)).toHaveLength(1))
+    const [picture] = items(container)
+    expect(picture.style.visibility).toBe('hidden') // until its shape is known
+    load(picture, 1920, 1080)
+    expect(picture.style.visibility).not.toBe('hidden')
+    expect(picture).toHaveClass('broll--popup', 'broll--boxed')
+    // under the title for as long as it is up, for the two are on at the same time at first
+    const [left, top, width, height] = boxOf(picture)
+    expect(left).toBeGreaterThan(8)
+    expect(top).toBeGreaterThan(18)
+    expect([left + width / 2, (width * 1080) / (height * 1920)]).toEqual([expect.closeTo(50, 0), expect.closeTo(16 / 9, 1)])
+  })
+
+  it('puts one behind whoever talks, who stands at its spot', async () => {
+    const { container, tick } = open([broll('1', 1, 3, 'logo.png', { placement: 'behind', spot: 'left' })])
+    const behind = () => container.querySelector<HTMLElement>('.prev__frame > .broll--behind[data-on]')
+    expect(screen.queryByText(/cut out of the footage/)).toBeInTheDocument()
+    tick(0)
+    await waitFor(() => expect(items(container)).toHaveLength(1))
+    expect(behind()).toBeNull() // loaded ahead
+    tick(2)
+    expect(behind()).toBeNull() // of no known shape yet: whoever talks stays as large as they are
+    load(items(container)[0], 1080, 1920)
+    expect(behind()).toHaveAttribute('data-spot', 'left')
+    expect(behind()).not.toHaveClass('broll--boxed')
+    tick(5)
+    expect(behind()).toBeNull()
+  })
+
+  it('is a card over a blurred copy of itself behind them, when it has another shape', async () => {
+    const { container, tick } = open([broll('1', 0, 3, 'logo.png', { placement: 'behind' })])
+    tick(1)
+    await waitFor(() => expect(items(container)).toHaveLength(1))
+    load(items(container)[0], 1920, 1080)
+    const [ground, card] = items(container)
+    expect(ground).toHaveClass('broll--ground')
+    expect(ground).toHaveAttribute('src', card.getAttribute('src'))
+    expect(card).toHaveClass('broll--boxed')
+    const wanted = [(66 / 1080) * 100, (214 / 1920) * 100, (950 / 1080) * 100, (534 / 1920) * 100]
+    boxOf(card).forEach((share, i) => expect(share).toBeCloseTo(wanted[i], 2))
+  })
+
+  it('leaves out what came up by itself while that is off, and what the opening title covers', async () => {
+    const auto = [broll('1', 1, 3, 'logo.png', { placement: 'popup', auto: true }), broll('2', 5, 7, 'logo.png', { placement: 'popup', auto: true })]
+    const off = open(auto)
+    off.tick(6)
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(items(off.container)).toEqual([])
+    off.unmount()
+    const { container, tick } = open(auto, { popups: 'above', hook: 'My day' })
+    tick(2)
+    await waitFor(() => expect(items(container)).toHaveLength(1)) // the next one, loaded ahead
+    load(items(container)[0], 1080, 1080)
+    expect(shown(container)).toEqual([])
+    tick(6)
+    expect(shown(container)).toEqual(['logo.png'])
+  })
+
   it('says which can not be played or is not there, and leaves the edit playing', async () => {
     const { container, tick, player } = open([broll('1', 0, 3, 'b.mp4'), broll('2', 0, 3, 'gone.png', { placement: 'corner' })])
     tick(1)
@@ -237,5 +350,56 @@ describe('EditPreview: B-roll', () => {
     expect(screen.getByRole('status')).toHaveTextContent('b.mp4')
     expect(items(container)).toEqual([])
     expect(player.toggle).not.toHaveBeenCalled()
+  })
+})
+
+describe('EditPreview: graphics', () => {
+  const files = { 'graphics/card-1.png': 'x' }
+  const graphic = (card: Card, more: Partial<MediaLayer> = {}): MediaLayer =>
+    ({ id: 'g', file: 'a.mp4', start: 0, end: 3, kind: 'media', media: 'graphics/card-1.png', from: 0, placement: 'popup', card, ...more })
+  const list: Card = { look: 'list', lines: ['Three tools', 'Figma', ''] }
+  const open = (layer: MediaLayer, settings: Partial<ReelSettings> = {}, media: string[] = []) =>
+    show(settings, 'a.mp4 0 9\n', [], [layer], new MemoryStore({ name: 'trip', files }), false, media)
+  const sketch = (container: HTMLElement) => container.querySelector<HTMLElement>('.sketch')
+
+  it('is the drawing the render made of it', async () => {
+    const { container } = open(graphic(list), {}, ['graphics/card-1.png'])
+    await waitFor(() => expect(container.querySelector('img.broll--popup')).toHaveAttribute('src'))
+    expect(sketch(container)).toBeNull()
+    expect(screen.queryByText(/sketch/)).toBeNull()
+  })
+
+  it('is a sketch with its words until the render draws it, and nothing is said to be missing', () => {
+    const { container, tick } = open(graphic(list))
+    expect([...sketch(container)!.querySelectorAll('.sketch__line')].map((line) => line.textContent)).toEqual(['Three tools', 'Figma', ''])
+    expect(sketch(container)).toHaveClass('broll--popup', 'broll--boxed', 'sketch--list')
+    expect(parseFloat(sketch(container)!.style.left)).toBeCloseTo(8, 0)
+    expect(screen.getByText(/sketch.*until the next render/)).toBeInTheDocument()
+    expect(screen.queryByRole('status')).toBeNull()
+    tick(4)
+    expect(sketch(container)).toBeNull()
+  })
+
+  it('behind whoever talks fills the frame', () => {
+    const { container } = open(graphic({ look: 'number', lines: ['3 000', 'users'] }, { placement: 'behind', spot: 'left' }))
+    expect(sketch(container)).toHaveAttribute('data-on')
+    expect(sketch(container)).toHaveAttribute('data-spot', 'left')
+    expect(sketch(container)).not.toHaveClass('broll--boxed')
+  })
+
+  it('is a sketch where its drawing is of another shape, as in a short of a wide video', async () => {
+    const { container } = open(graphic(list, { placement: 'behind' }), {}, ['graphics/card-1.png'])
+    await waitFor(() => expect(container.querySelector('img.broll--behind')).toHaveAttribute('src'))
+    const drawing = container.querySelector('img.broll--behind')!
+    Object.defineProperties(drawing, { naturalWidth: { value: 1920 }, naturalHeight: { value: 1080 } })
+    fireEvent.load(drawing)
+    expect(sketch(container)).not.toBeNull()
+    expect(container.querySelector('img')).toBeNull()
+  })
+
+  it('is a sketch when its drawing will not load', async () => {
+    const { container } = open(graphic(list, { media: 'graphics/card-2.png' }), {}, ['graphics/card-2.png'])
+    await waitFor(() => expect(sketch(container)).not.toBeNull())
+    expect(screen.queryByRole('status')).toBeNull()
   })
 })
