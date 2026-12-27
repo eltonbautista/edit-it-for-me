@@ -64,6 +64,25 @@ def test_words_come_only_from_usable_segments_and_fall_back_to_the_segment_when_
     assert [(w.text, w.start) for w in got] == [("good", 0.0), ("morning", 0.5), ("later on", 5)]
 
 
+def test_half_a_minute_whisper_doubts_but_hears_clearly_keeps_its_words():
+    """
+    Real talk: Whisper gave thirty seconds of it a 0.72 chance of being no speech at all, and got every word right.
+    It judges half a minute at a time, so the short sentence in there has the same numbers.
+    """
+    heard = dict(no_speech=0.72, logprob=-0.22, compression=1.81)
+    segs = [seg("Okay.", start=27.0, end=27.4, **heard),
+            seg("So have your AI pull the last ten videos that did well.", start=27.6, end=31.0, **heard)]
+    assert " ".join(w.text for w in captions.words_of(segs)) == "Okay. So have your AI pull the last ten videos that did well."
+
+
+@pytest.mark.parametrize("text, logprob", [
+    ("Thank you.", -0.2),                                                            # what it hears in noise is short
+    ("So have your AI pull the last ten videos that did well for you.", -0.7),       # or it is guessing
+])
+def test_half_a_minute_whisper_doubts_with_little_in_it_or_guessed_stays_out(text, logprob):
+    assert captions.words_of([seg(text, no_speech=0.72, logprob=logprob)]) == []
+
+
 def pieces(*words):
     """Whisper's words as it gives them, one every half second."""
     return [{"start": i * 0.5, "end": (i + 1) * 0.5, "word": word} for i, word in enumerate(words)]

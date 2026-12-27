@@ -31,7 +31,9 @@ import models
 from settings import printable
 from render import Format, Shot, Track, cached, round_half_up, replacing
 
-NO_SPEECH_MAX = 0.6      # Whisper's own "this is not speech" probability
+NO_SPEECH_MAX = 0.6      # Whisper's own "this is not speech" probability, which is often wrong about real talk:
+SURE_LOGPROB = -0.5      # it does not count when Whisper was at least this sure of the words it heard
+SURE_WORDS = 8           # and heard at least this many of them
 LOGPROB_MIN = -1.0       # Whisper's average confidence in its words
 COMPRESSION_MAX = 2.4    # text that repeats itself is the classic sign of a hallucination
 REPEAT_MAX = 0.34        # three or more words with this few different ones is a loop, not speech
@@ -124,12 +126,16 @@ def repetitive(text: str) -> bool:
     return len(words) >= 3 and len(set(words)) / len(words) <= REPEAT_MAX
 
 
-def usable(segment: dict) -> bool:
-    """Whether a Whisper segment (a dict with text and its confidence numbers) is believable speech."""
+def usable(segment: dict, heard: int = 0) -> bool:
+    """
+    Whether a Whisper segment (a dict with text and its confidence numbers) is believable speech. heard is how many
+    words Whisper heard in the half minute it is from.
+    """
     text = segment.get("text", "").strip()
     if not any(c.isalpha() for c in text):
         return False
-    if segment.get("no_speech_prob", 0.0) > NO_SPEECH_MAX:
+    sure = heard >= SURE_WORDS and segment.get("avg_logprob", 0.0) >= SURE_LOGPROB
+    if segment.get("no_speech_prob", 0.0) > NO_SPEECH_MAX and not sure:
         return False
     if segment.get("avg_logprob", 0.0) < LOGPROB_MIN:
         return False
@@ -163,11 +169,19 @@ def _whole_words(segment: dict) -> List[Word]:
     return out
 
 
+def _half_minute(segment: dict) -> Tuple:
+    """Whisper judges about half a minute at a time: the segments from one have the same numbers."""
+    return tuple(segment.get(key) for key in ("no_speech_prob", "avg_logprob", "compression_ratio"))
+
+
 def words_of(segments: Sequence[dict]) -> List[Word]:
     """The words of the usable segments, in order. A segment without word timings becomes one word per segment."""
+    heard: Counter = Counter()
+    for seg in segments:
+        heard[_half_minute(seg)] += len(seg.get("words") or seg.get("text", "").split())
     out: List[Word] = []
     for seg in segments:
-        if not usable(seg):
+        if not usable(seg, heard[_half_minute(seg)]):
             continue
         if seg.get("words"):
             out += _whole_words(seg)
