@@ -32,7 +32,7 @@ You need:
 
 - **Node.js** 20.19+ or 22.12+
 - **Chrome, Edge, Brave or Arc.** Firefox and Safari can't open your folder.
-- **Python** 3.9+ (as `python3`) and **ffmpeg** (with `ffprobe`)
+- **Python** 3.9 to 3.12 (as `python3`; the pinned packages don't install on 3.13 or later, so if yours is newer, make `.venv` with `python3.12`) and **ffmpeg** (with `ffprobe`)
 - macOS, only for the computer narration voice (`say`); the rest works elsewhere
 
 In a terminal, in this folder (the second line makes `.venv`, with the helpers for beats, faces, captions, speakers, pictures and reference links):
