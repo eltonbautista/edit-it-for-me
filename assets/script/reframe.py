@@ -73,16 +73,35 @@ def face_box(gray: np.ndarray) -> Optional[Box]:
     return x / w, y / h, (x + across) / w, (y + down) / h
 
 
-def head(path: Path, seconds: float, display: Tuple[int, int],
-         detect: Callable[[np.ndarray], Optional[Box]] = face_box) -> Optional[Box]:
+def head_file(cache: Path, src: Path, start: float, seconds: float) -> Path:
+    """Where the place of a head in this part of a clip is kept."""
+    return cache / f"{cache_name('faces', src, FACES_VERSION, 'head', start, seconds)}.json"
+
+
+def head(path: Path, seconds: float, display: Tuple[int, int], detect: Callable[[np.ndarray], Optional[Box]] = face_box,
+         start: float = 0.0, cache: Optional[Path] = None) -> Optional[Box]:
     """
-    Where the head of whoever talks usually is in a clip of this length, hair included: the middle of what is found at a
-    few moments all through it. None when no face is found, or only once, which may be a mistake.
+    Where the head of whoever talks usually is in these seconds of a clip, hair included: the middle of what is found at
+    a few moments all through them. None when no face is found, or only once, which may be a mistake. `cache` keeps it.
     """
+    store = head_file(cache, path, start, seconds) if cache else None
+    if store and cached(store):
+        kept = json.loads(store.read_text(encoding="utf-8"))
+        return tuple(kept) if kept else None
+    found = _head(path, start, seconds, display, detect)
+    if store:
+        store.parent.mkdir(parents=True, exist_ok=True)
+        with replacing(store) as part:
+            part.write_text(json.dumps(found), encoding="utf-8")
+    return found
+
+
+def _head(path: Path, start: float, seconds: float, display: Tuple[int, int],
+          detect: Callable[[np.ndarray], Optional[Box]]) -> Optional[Box]:
     width, height = DETECT_WIDTH, max(2, round(display[1] * DETECT_WIDTH / display[0] / 2) * 2)
     found = []
     for n in range(LOOKS):
-        out = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{seconds * (n + 0.5) / LOOKS:.3f}", "-i", str(path), "-an",
+        out = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{start + seconds * (n + 0.5) / LOOKS:.3f}", "-i", str(path), "-an",
                               "-frames:v", "1", "-vf", f"scale={width}:{height},format=gray", "-f", "rawvideo", "-"],
                              capture_output=True).stdout
         if len(out) == width * height:

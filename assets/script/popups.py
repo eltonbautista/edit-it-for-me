@@ -175,11 +175,20 @@ def spot_for(head: Optional[Tuple[float, float, float, float]], fmt: Format) -> 
     return "low"
 
 
-def room(path: Path, info: Mapping[str, Any], fit: str, fmt: Format) -> str:
-    """Where popups go in a clip, so that they are not over the head of whoever talks. `info` is what probe_clip says."""
+def head_at(path: Path, start: float, seconds: float, info: Mapping[str, Any], fit: str, fmt: Format,
+            cache: Optional[Path] = None) -> Optional[Tuple[float, float, float, float]]:
+    """
+    Where in the frame the head of whoever talks is in these seconds of a clip (left, top, right, bottom, 0 to 1), None
+    when nobody is seen. `info` is what probe_clip says of it.
+    """
     size = info["width"], info["height"]
-    head = reframe.head(path, info["duration"], size)
-    return spot_for(head and on_frame(fmt, size, head, fit), fmt)
+    head = reframe.head(path, seconds, size, start=start, cache=cache)
+    return head and on_frame(fmt, size, head, fit)
+
+
+def room(path: Path, info: Mapping[str, Any], fit: str, fmt: Format) -> str:
+    """Where popups go in a clip, so that they are not over the head of whoever talks."""
+    return spot_for(head_at(path, 0.0, info["duration"], info, fit, fmt), fmt)
 
 
 def settled(placed: Sequence[Placed], fps: int) -> List[Placed]:

@@ -837,8 +837,13 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
             overlays = cards.drawn(overlays, folder, own, fmt, s["captionColor"], short is None)
             if short is None:
                 cards.sweep(folder, layers.load(folder))   # the app draws nothing: one changed there has a new name
-            placed = popups.settled([*layers.opening(s["hook"], words, fmt.fps, sum(shot.frames for shot in shots)),
-                                     *layers.place(overlays, named, fmt.fps)], fmt.fps)
+            captions_at = s["captionPosition"] if s["captions"] else None
+            first = layers.opening(s["hook"], words, fmt.fps, sum(shot.frames for shot in shots))
+            others, head, looked = layers.place(overlays, named, fmt.fps), None, []
+            if first and not cameras:   # who is on screen under the opening title, so that it keeps off their face
+                looked = [(shots[0].src, shots[0].start / fmt.fps, min(first[0].frames, shots[0].frames) / fmt.fps)]
+                head = popups.head_at(*looked[0], summarize.probe_clip(shots[0].src), s["fit"], fmt, cache)
+            placed = popups.settled([*layers.lowered(first, others, head, fmt, captions_at, few), *others], fmt.fps)
             pictured = shots   # what is on screen; the sound, the captions and the layers go by `shots`
             if cameras:
                 words_said = by_clip.get(str(cameras[0].src), {}).get("words", [])
@@ -859,7 +864,6 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
                 say(f"Drawing {len(seen)} caption(s)" if seen else "No speech in the transcripts, so no captions")
                 track = captions.caption_track(seen, words, s["captionStyle"], s["captionPosition"], s["captionColor"],
                                                fmt, own, length)
-            captions_at = s["captionPosition"] if s["captions"] else None
             titles = layers.title_tracks(placed, fmt, s["captionColor"], own, captions_at, few)
             inserts = layers.inserts(placed, fmt, folder, captions_at, few)
             tracks = titles + ([track] if track else [])
@@ -880,7 +884,8 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
             # the clips' own and cleaned sound are both kept, so switching Studio Sound costs nothing the second time
             used = {*(soundtrack.clip_sound(src, cache) for src in sources),
                     *(soundtrack.clean_file(src, cache) for src in sources),
-                    *(reframe.faces_file(cache, src, size) for src, size in sizes.items())}
+                    *(reframe.faces_file(cache, src, size) for src, size in sizes.items()),
+                    *(reframe.head_file(cache, *at) for at in looked)}
             # with the background off too, so turning it on costs less
             used |= background.kept([*parts, *standing], fmt.fps, cache)
             drawn = {png for each in tracks for _, _, png in each.items}

@@ -160,6 +160,24 @@ def test_where_the_head_of_whoever_talks_is(walker):
 
 
 @needs_ffmpeg
+def test_where_it_is_for_a_moment_is_kept(walker, tmp_path):
+    seen = []
+
+    def detect(gray):
+        seen.append(1)
+        return 0.4, 0.4, 0.5, 0.5
+
+    first = reframe.head(walker, 2.0, (1280, 720), detect, start=3.0, cache=tmp_path)
+    looks = len(seen)
+    assert reframe.head(walker, 2.0, (1280, 720), detect, start=3.0, cache=tmp_path) == first and len(seen) == looks
+    assert [path.name for path in tmp_path.iterdir()] == [reframe.head_file(tmp_path, walker, 3.0, 2.0).name]
+    reframe.head(walker, 2.0, (1280, 720), detect, start=1.0, cache=tmp_path)
+    assert len(seen) == 2 * looks
+    assert reframe.head(walker, 2.0, (1280, 720), lambda gray: None, start=2.0, cache=tmp_path) is None
+    assert reframe.head(walker, 2.0, (1280, 720), detect, start=2.0, cache=tmp_path) is None   # nobody is kept as well
+
+
+@needs_ffmpeg
 def test_one_face_alone_may_be_a_mistake(walker):
     found = iter([(0.4, 0.4, 0.5, 0.5)])
     assert reframe.head(walker, 6.0, (1280, 720), detect=lambda gray: next(found, None)) is None

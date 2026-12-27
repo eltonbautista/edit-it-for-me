@@ -11,7 +11,7 @@ import hashlib
 import json
 import os
 import posixpath
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from typing import List, Mapping, Optional, Sequence, Tuple
@@ -47,6 +47,7 @@ PAD_X = {"headline": 0.025, "lower-third": 0.025, "hook": 0.04}
 PAD_Y = {"headline": 0.008, "lower-third": 0.015, "hook": 0.022}
 HOOK_SECONDS = 4.0    # how long the opening title stays
 HOOK_RADIUS = 0.025   # of its box's corners
+COVERED = 0.25        # of a head, hair included: a title at the top that is over more of it than this hides the face
 RULE = 0.012          # the accent: how wide the lower third's bar is, how tall the headline's rule
 RULE_WIDTH = 0.2      # how long the headline's rule is
 GAP = 0.01            # between a title and the captions it moves out of the way of
@@ -59,6 +60,7 @@ class Placed:
     layer: dict
     start: int      # reel frames
     frames: int
+    low: bool = False   # a title that is under the chin of whoever talks instead of near the top
 
 
 # ---------------------------------------------------------------- reading
@@ -421,16 +423,17 @@ def _height(style: str, short_side: int) -> int:
     return _depth((0, 0, 1, 1), style, short_side)
 
 
-def _title_top(style: str, fmt: Format, captions_at: Optional[str], short: bool = False) -> int:
+def _title_top(style: str, fmt: Format, captions_at: Optional[str], short: bool = False, low: bool = False) -> int:
     """
-    Where the titles of a style are drawn: a headline or hook near the top, a lower third near the bottom. Where the
-    captions are (`captions_at`, their position), the title that wants the same place moves next to them.
+    Where the titles of a style are drawn: a headline or hook near the top, unless it is to be `low`, and a lower third
+    near the bottom. Where the captions are (`captions_at`, their position), the title that wants the same place moves
+    next to them.
     """
     short_side = min(fmt.width, fmt.height)
     top_edge, bottom_edge = captions.edges(fmt)
     _, caption_height, _, caption_y = captions.band(fmt, captions_at or "bottom", _length(short))
     gap = round(short_side * GAP)
-    if style != "lower-third":
+    if style != "lower-third" and not low:
         y = fmt.height * top_edge
         if captions_at == "top":
             y = caption_y + caption_height + gap
@@ -451,18 +454,37 @@ def opening(hook: Optional[str], words: Sequence[captions.Word], fps: int, frame
     return [Placed(layer, 0, min(frames, round_half_up(HOOK_SECONDS * fps)))]
 
 
+def lowered(first: Sequence[Placed], others: Sequence[Placed], head: Optional[Tuple[float, float, float, float]],
+            fmt: Format, captions_at: Optional[str], short: bool = False) -> List[Placed]:
+    """
+    The opening title, under the chin of whoever talks if it would be over their face at the top. `head` is where theirs
+    is in the frame meanwhile (left, top, right, bottom, 0 to 1). It stays at the top where there is no room below
+    either, or where the user has put something: `others` are all else there is.
+    """
+    if not first or head is None:
+        return list(first)
+    title, = first
+    top, bottom = head[1] * fmt.height, head[3] * fmt.height
+    depth = _depth([level for _, level in _lines(title.layer)], "hook", min(fmt.width, fmt.height))
+    hidden = _title_top("hook", fmt, captions_at, short) + depth - top
+    taken = any(p.start < title.frames and p.layer.get("auto") is not True
+                and (p.layer["kind"] == "media" or p.layer.get("style") == "lower-third") for p in others)
+    room = bottom <= _title_top("hook", fmt, captions_at, short, low=True)
+    return [replace(title, low=hidden > COVERED * (bottom - top) and room and not taken)]
+
+
 def title_tracks(placed: Sequence[Placed], fmt: Format, color: str, folder: Path,
                  captions_at: Optional[str] = None, short: bool = False) -> List[Track]:
     """
-    The titles as images in `folder`, a track for each style, placed by _title_top so that they and the captions (at
+    The titles as images in `folder`, a track for each style and place, by _title_top, so that they and the captions (at
     `captions_at`, `short` for a few words at a time) never cover each other. An image is named by what it shows.
     """
     short_side = min(fmt.width, fmt.height)
     titled = [p for p in placed if p.layer["kind"] == "title" and _lines(p.layer)]
     turns = [turn for styles in TITLE_PLACES for turn in in_turn([p for p in titled if p.layer["style"] in styles])]
     tracks: List[Track] = []
-    for style in STYLES:
-        mine = [turn for turn in turns if turn[2].layer["style"] == style]
+    for style, low in ((style, low) for style in STYLES for low in (False, True)):
+        mine = [turn for turn in turns if (turn[2].layer["style"], turn[2].low) == (style, low)]
         if not mine:
             continue
         folder.mkdir(parents=True, exist_ok=True)
@@ -478,5 +500,5 @@ def title_tracks(placed: Sequence[Placed], fmt: Format, color: str, folder: Path
                 with replacing(png) as part:
                     _draw(lines, style, color, short_side, width, height).save(part)
             items.append((start, frames, png))
-        tracks.append(Track(x, _title_top(style, fmt, captions_at, short), tuple(items)))
+        tracks.append(Track(x, _title_top(style, fmt, captions_at, short, low), tuple(items)))
     return tracks

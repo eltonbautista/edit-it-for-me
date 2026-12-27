@@ -23,6 +23,7 @@ import exports  # noqa: E402
 import media  # noqa: E402
 import models  # noqa: E402
 import reel  # noqa: E402
+import reframe  # noqa: E402
 import speakers  # noqa: E402
 import studiosound  # noqa: E402
 import suggest  # noqa: E402
@@ -1303,6 +1304,25 @@ def test_graphics_that_come_by_themselves_never_hide_footage_nobody_is_in(projec
     reel.run(project, {**QUICK, "popups": "behind"}, say=say, transcriber=talking())
     assert in_colour(project / "reel.mp4", NIGHT, 1.2) < 0.01
     assert any("nobody is seen" in m for m in log) and "fills the frame" not in log[-1]
+
+
+def test_an_opening_title_keeps_off_the_face(project, monkeypatch):
+    asked = []
+
+    def head(path, seconds, size, start=0.0, cache=None):
+        asked.append((path.name, start, seconds))
+        return 0.3, 0.02, 0.7, 0.45
+
+    monkeypatch.setattr(reframe, "head", head)
+    (project / "cuts.txt").write_text("a.mp4 1 7\n")
+    options = {**QUICK, "captions": False, "hook": "Watch this now"}
+    reel.run(project, options, say=lambda _: None)
+    white = lambda part: in_colour(project / "reel.mp4", (255, 255, 255), 2.0, part)
+    high, low = "720:300:0:100", "720:300:0:700"
+    assert asked == [("a.mp4", 1.0, 4.0)] and white(low) > 0.1 and white(high) < 0.05
+    monkeypatch.setattr(reframe, "head", lambda *_, **__: None)
+    reel.run(project, options, say=lambda _: None)
+    assert white(high) > 0.1 and white(low) < 0.05
 
 
 def test_they_wait_for_the_opening_title(project):

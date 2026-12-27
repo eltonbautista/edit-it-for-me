@@ -180,11 +180,18 @@ export function OptionsPanel({ part }: { part: 'cleanup' | 'look' | 'sound' | 'e
 
           <label className="opt">
             <span>Opening title</span>
-            <input type="checkbox" checked={settings.hook !== null} onChange={(e) => update({ hook: e.target.checked ? '' : null })} />
+            <input type="checkbox" aria-describedby={settings.hook !== null ? 'hook-hint' : undefined} checked={settings.hook !== null}
+              onChange={(e) => update({ hook: e.target.checked ? '' : null })} />
           </label>
           {settings.hook !== null && (
-            <TextBox label="Its words" name="Words of the opening title" placeholder="the first thing said" value={settings.hook || null}
-              check={titleProblem} onCommit={(hook) => update({ hook: hook ?? '' })} />
+            <>
+              <TextBox label="Its words" name="Words of the opening title" placeholder="the first thing said" value={settings.hook || null}
+                check={titleProblem} onCommit={(hook) => update({ hook: hook ?? '' })} />
+              <p className="opt__hint" id="hook-hint">
+                On for the first 4 seconds. The preview has it at the top; the finished video has it under your chin when it
+                would be over your face there.
+              </p>
+            </>
           )}
 
           <label className="opt">

@@ -138,7 +138,7 @@ export function place<L extends LayerBase>(layers: L[], shots: PlacedShot[], fps
 
 /**
  * The title over the first seconds of a reel of this many frames: `hook`, or when it is blank the first thing said, and
- * none when it is null.
+ * none when it is null. The render puts it lower where it would be over a face (`lowered` in layers.py).
  */
 export function opening(hook: string | null, words: TimedWord[], fps: number, frames: number): Placed<TitleLayer>[] {
   const text = hook === null ? '' : printable(hook) || openingText(words)

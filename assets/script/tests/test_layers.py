@@ -238,6 +238,58 @@ def test_a_headline_and_an_opening_title_are_never_on_at_once(tmp_path):
     assert len(tracks) == 2
 
 
+def there(top, bottom):
+    """A head that is this far down the frame."""
+    return 0.3, top, 0.7, bottom
+
+
+def shown_while(placement="popup", start=60, frames=60, **rest):
+    return layers.Placed({"id": "x", "file": "a.mp4", "start": 0, "end": 9, "kind": "media", "media": "x.png", "from": 0,
+                          "placement": placement, **rest}, start, frames)
+
+
+@pytest.mark.parametrize("aspect, head, position, others, low", [
+    ("9:16", there(0.02, 0.48), "bottom", [], True),         # wide footage cropped to a tall frame
+    ("9:16", there(0.02, 0.48), None, [], True),
+    ("9:16", there(0.02, 0.48), "top", [], True),
+    ("9:16", there(0.24, 0.5), "bottom", [], False),         # there is room above it
+    ("9:16", there(0.17, 0.5), "bottom", [], False),         # it only meets the hair
+    ("9:16", there(0.02, 0.75), "bottom", [], False),        # a face that fills the frame: over the forehead, not the mouth
+    ("9:16", None, "bottom", [], False),
+    ("16:9", there(0.02, 0.45), "bottom", [], True),
+    ("9:16", there(0.02, 0.48), "bottom", [shown_while()], False),   # the user has put something there
+    ("9:16", there(0.02, 0.48), "bottom", [shown_while("behind")], False),
+    ("9:16", there(0.02, 0.48), "bottom", [shown_while(auto=True), shown_while(start=130)], True),
+    ("9:16", there(0.02, 0.48), "bottom", placed(layer("name", text="Ann")), False),
+])
+def test_an_opening_title_goes_under_the_chin_when_it_would_be_over_the_face(tmp_path, aspect, head, position, others, low):
+    fmt = output_format(aspect, 720, 30)
+    first = layers.opening("How I edit all of my videos in one hour", [], 30, 300)
+    found = layers.lowered(first, others, head, fmt, position, True)
+    assert [(p.layer, p.start, p.frames, p.low) for p in found] == [(first[0].layer, 0, 120, low)]
+    track, = layers.title_tracks(found, fmt, "#FFD400", tmp_path, position, True)
+    _, top, _, bottom = box(track.items[0][2], track)
+    if low:
+        assert head[3] * fmt.height <= top and bottom <= fmt.height * 0.86
+        if position:
+            _, height, _, y = captions.band(fmt, position, captions.SHORT)
+            assert bottom <= y or top >= y + height
+    else:
+        assert bottom < fmt.height / 2
+
+
+def test_a_reel_without_an_opening_title_has_none_to_lower():
+    assert layers.lowered([], [], there(0.02, 0.48), output_format("9:16", 720, 30), "bottom") == []
+
+
+def test_a_title_that_is_lowered_and_one_that_is_not_have_places_of_their_own(tmp_path):
+    fmt = output_format("9:16", 720, 30)
+    both = [layers.Placed(layer("k", text="How I edit", style="hook"), 0, 60, low=True),
+            layers.Placed(layer("h", text="My day", style="hook"), 60, 20)]
+    one, other = layers.title_tracks(both, fmt, "#FFD400", tmp_path, "bottom", True)
+    assert {(track.y > fmt.height / 2, *[start for start, _, _ in track.items]) for track in (one, other)} == {(True, 0), (False, 60)}
+
+
 @pytest.mark.parametrize("case", CASES["opening"]["cases"], ids=lambda case: case["name"])
 def test_shared_cases_for_the_opening_title(case):
     said = [captions.Word(*word) for word in case["said"]]

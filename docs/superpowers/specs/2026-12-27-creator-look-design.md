@@ -65,8 +65,10 @@ artwork, and picking stock photos automatically (see Approaches).
 **Where pictures come from**
 
 1. **The user's folder, and an explicit command to fetch one (chosen).** `pictures.py` takes a screenshot of a page whose
-   link it is given, or finds a free-licence photo for words it is given. Photos come from Wikimedia Commons, which needs no
-   account (Openverse allows 10 searches a day without one). Only those that ask for nothing, or for the maker's name, are used.
+   link it is given, or finds a free-licence photo or logo for words it is given. They come from the Wikipedia article of
+   that name, where someone chose them to stand for the thing, and then from a search of Wikimedia Commons, which was too
+   busy to answer in about half of my tries. Neither needs an account (Openverse allows 10 searches a day without one). Only
+   those that ask for nothing, or for the maker's name, are used.
 2. **Search the web for every noun said.** It would send the user's words to someone else, and pictures picked by one word are
    often wrong. A wrong picture is worse than none.
 
@@ -111,7 +113,9 @@ A `media` layer gets two new placements and three optional fields:
   which the render makes again when the words change.
 - `auto`: placed by the planner. The app takes the mark off a layer the user changes.
 
-Titles get a third style, `hook`: black words in a white box, in the headline's place.
+Titles get a third style, `hook`: black words in a white box, in the headline's place. The opening title goes under the
+chin instead where it would hide the face: a webcam's wide picture, cropped to a tall frame, has the head at the top. The
+render looks for the head in those seconds; the preview, which follows no faces, keeps it at the top and says so.
 
 One of each placement shows at a time, the latest to start, as today. From the bottom: behind, full, popup, corner, titles,
 captions.
