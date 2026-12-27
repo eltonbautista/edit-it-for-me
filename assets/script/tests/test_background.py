@@ -2,6 +2,7 @@ import json
 import shutil
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import cv2
@@ -12,6 +13,7 @@ from PIL import Image
 SCRIPT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPT_DIR))
 
+import applevision  # noqa: E402
 import background  # noqa: E402
 import media  # noqa: E402
 import models  # noqa: E402
@@ -24,6 +26,12 @@ needs_model = pytest.mark.skipif(not models.where("background").exists(), reason
 FMT = Format(320, 240, 30)
 DARK, BRIGHT, GREEN = (40, 60, 80), (230, 200, 40), "#20C040"
 GREEN_RGB = (32, 192, 64)
+
+
+@pytest.fixture(autouse=True)
+def without_vision(monkeypatch):
+    """The model for every computer, or the stand-in put in its place; test_applevision.py asks the Mac's own."""
+    monkeypatch.setattr(applevision, "available", lambda: False)
 
 
 def ff(*args, **kwargs):
@@ -291,7 +299,8 @@ def footage(tmp_path: Path, kind: str) -> Path:
 
 @pytest.mark.parametrize("kind", ["steady", "60 fps", "uneven", "on its side"])
 def test_the_matte_lines_up_with_its_picture_on_every_frame(tmp_path, seen, monkeypatch, kind):
-    monkeypatch.setattr(background, "NEW", 1.0)     # no smoothing: each frame's matte is its own picture's
+    # no smoothing: each frame's matte is its own picture's
+    monkeypatch.setattr(background, "HUMANSEG", replace(background.HUMANSEG, new=1.0))
     monkeypatch.setattr(background, "CHUNK", 1)     # seconds: the matte is made from several seeks
     src = footage(tmp_path, kind)
     cache = tmp_path / ".reel-cache"
@@ -311,7 +320,7 @@ def test_the_matte_lines_up_with_its_picture_on_every_frame(tmp_path, seen, monk
 
 def grey(path: Path) -> np.ndarray:
     raw = ff("-i", str(path), "-f", "rawvideo", "-pix_fmt", "gray", "-").stdout
-    return np.frombuffer(raw, np.uint8).reshape(-1, background.MATTE, background.MATTE)
+    return np.frombuffer(raw, np.uint8).reshape(-1, background.HUMANSEG.matte, background.HUMANSEG.matte)
 
 
 def test_only_footage_not_seen_before_is_given_to_the_model(tmp_path, seen):
@@ -335,6 +344,79 @@ def test_smoothing_starts_fresh_at_each_shot(tmp_path, monkeypatch):
 
     assert whole[5].mean() == pytest.approx(0.64 * 255, abs=4)   # 0.6 of the new and 0.4 of the nothing before
     assert cut[0].mean() == 255                                  # nothing is carried over a cut
+
+
+def test_a_microphone_leaves_no_hole_in_a_person_but_a_real_gap_stays(tmp_path, seen):
+    frame, _ = square(60, side=140)
+    frame[100:114, 80:94] = DARK        # a clip-on microphone: 0.3% of the picture
+    frame[150:190, 140:180] = DARK      # between an arm and the body: 2%
+    src = write(tmp_path / "a.mp4", [frame] * 3)
+
+    found = grey(background.matte(src, 0, 3, 30, tmp_path / "c"))[2]
+
+    at = lambda x, y: found[round(y / 240 * found.shape[0]), round(x / 320 * found.shape[1])]
+    assert [at(x, 107) for x in range(70, 105, 3)] == [255] * 12
+    assert at(160, 170) == 0 and at(20, 20) == 0
+
+
+def test_a_model_that_goes_by_the_frames_before_starts_anew_on_each_stretch(tmp_path, monkeypatch):
+    fed = []
+
+    def watch():
+        fed.append(0)
+
+        def look(rgb):
+            fed[-1] += 1
+            return by_green(rgb)
+        return look
+    monkeypatch.setattr(background, "HUMANSEG", replace(background.HUMANSEG, watch=watch))
+    monkeypatch.setattr(background, "CHUNK", 1)
+    background.matte(footage(tmp_path, "steady"), 10, 45, 30, tmp_path / "c")
+    assert fed == [30, 15]
+
+
+def test_what_one_model_said_is_not_taken_for_anothers(tmp_path, seen, monkeypatch):
+    src = footage(tmp_path, "steady")
+    background.matte(src, 0, 12, 30, tmp_path / "c")
+    monkeypatch.setattr(background, "HUMANSEG", replace(background.HUMANSEG, name="another"))
+    background.matte(src, 0, 12, 30, tmp_path / "c")
+    assert len(seen) == 24
+
+
+def test_an_answer_that_is_not_a_square_fills_the_kept_one(tmp_path, monkeypatch):
+    """The Mac's own model is shown the frame at its own shape, and answers in a shape of its own."""
+    shapes = set()
+
+    def look(rgb):
+        shapes.add(rgb.shape)
+        return cv2.resize(by_green(rgb), (48, 64))
+    monkeypatch.setattr(background, "HUMANSEG", background.Model("own shape", 96, 160, 128, False, (0.3, 0.7), 1.0, lambda: look))
+    frame, _ = square(200)
+    src = write(tmp_path / "a.mp4", [frame] * 2)
+    raw = ff("-i", str(background.matte(src, 0, 2, 30, tmp_path / "c")), "-f", "rawvideo", "-pix_fmt", "gray", "-").stdout
+    found = np.frombuffer(raw, np.uint8).reshape(2, 128, 128)[1]
+    assert shapes == {(120, 160, 3)}
+    assert found[round(120 / 240 * 128), round(240 / 320 * 128)] == 255 and found[64, 20] == 0
+
+
+def test_where_the_person_is_does_not_mind_the_odd_frame(tmp_path, seen):
+    frames = [square(100)[0] for _ in range(24)] + [square(220)[0] for _ in range(2)]
+    frames[5] = np.full((240, 320, 3), DARK, np.uint8)      # out of the picture for a moment
+    src = write(tmp_path / "a.mp4", frames)
+
+    cut, unfound = background.cutout([(src, 0, 12), (src, 12, 14)], 30, tmp_path / "c", lambda m: None)
+
+    left, top, right, bottom = cut.box(src)
+    near([left * 320, top * 240, right * 320, bottom * 240], [100, 80, 180, 160], 4)
+    assert not unfound and cut.matte(src, 0, 12).exists()
+
+
+def test_where_nobody_is_there_is_nobody_to_cut_out(tmp_path, seen):
+    src = write(tmp_path / "a.mp4", [square(100)[0]] * 12 + [np.full((240, 320, 3), DARK, np.uint8)] * 12)
+    log = []
+    cut, unfound = background.cutout([(src, 0, 12), (src, 12, 12)], 30, tmp_path / "c", log.append)
+    assert cut.matte(src, 12, 12) is None and cut.matte(src, 0, 12) and unfound == ["a.mp4 (0.4-0.8 s)"]
+    assert any("no person found in a.mp4 (0.4-0.8 s)" in line for line in log)
 
 
 def test_a_shot_with_no_person_keeps_its_picture(tmp_path, seen):

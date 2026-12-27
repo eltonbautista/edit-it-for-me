@@ -14,6 +14,7 @@ import pytest
 SCRIPT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPT_DIR))
 
+import applevision  # noqa: E402
 import audiomix  # noqa: E402
 import background  # noqa: E402
 import exports  # noqa: E402
@@ -1077,6 +1078,7 @@ def cut_out(monkeypatch):
         return answer
 
     monkeypatch.setattr(models, "fetch", lambda name: Path("unused"))
+    monkeypatch.setattr(applevision, "available", lambda: False)
     monkeypatch.setattr(background, "_predict", predict)
     return asked
 
@@ -1136,6 +1138,7 @@ def test_a_missing_background_picture_stops_before_anything_slow(project, cut_ou
 
 
 def test_a_model_that_cannot_be_downloaded_stops_before_anything_slow(project, tmp_path, monkeypatch):
+    monkeypatch.setattr(applevision, "available", lambda: False)
     monkeypatch.setattr(models, "CACHE", tmp_path / "no-models")
     with pytest.raises(SystemExit, match="background can't be changed: could not download"):
         reel.run(project, {**QUICK, "background": "blur"}, say=lambda m: None,

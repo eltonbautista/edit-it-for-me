@@ -597,7 +597,7 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
     audiomix, beats, captions, narrate, reframe = m["audiomix"], m["beats"], m["captions"], m["narrate"], m["reframe"]
     style, render, soundtrack, transcribe, exports = m["style"], m["render"], m["soundtrack"], m["transcribe"], m["exports"]
     settings, suggest, reel_maker, summarize = m["settings"], m["suggest"], m["reel_maker"], m["summarize"]
-    layers, angles, background, models = m["layers"], m["angles"], m["background"], m["models"]
+    layers, angles, background = m["layers"], m["angles"], m["background"]
     shorts = m["shorts"]
     started = time.time()
     mine = shorts.version(short)
@@ -622,7 +622,7 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
     look = background.check(folder, s["background"])
     if look:
         try:
-            models.fetch("background")
+            background.prepare()
         except RuntimeError as err:
             sys.exit(f"The background can't be changed: {err}")
     if any(layer["kind"] not in ("title", "media", "angle") for layer in overlays):

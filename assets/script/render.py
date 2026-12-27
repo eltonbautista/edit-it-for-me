@@ -94,6 +94,15 @@ class Backdrop:
 
 
 @dataclass(frozen=True)
+class Cutout:
+    """The people in the footage, to stand in front of a picture put behind them (background.py makes one)."""
+    made_with: object         # for a shot's name
+    # (clip, first frame, frames) -> a grey video of where the person is; None: nobody, so the picture is all there is
+    matte: Callable[[Path, int, int], Optional[Path]]
+    box: Callable[[Path], Tuple[float, float, float, float]]   # where in a clip they are: left, top, right, bottom, 0 to 1
+
+
+@dataclass(frozen=True)
 class Insert:
     """B-roll laid over the picture for `frames` reel frames from `start`: a video, or a still picture."""
     start: int
