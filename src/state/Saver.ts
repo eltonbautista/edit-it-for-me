@@ -28,6 +28,14 @@ class GuardedFile {
   /** What the write under way is writing: seeing it on disk before the write answers is no change. */
   writing: string | null = null
 
+  /**
+   * The file was found on disk with this time. One our last write did not leave is someone else's doing, and then no
+   * earlier time of ours can be swapped for the newest: a copy moved back brings its old time with it.
+   */
+  found(modified: number | null): void {
+    if (modified !== this.newest) this.replaced.clear()
+  }
+
   write(text: string, expected: number | null, write: (expected: number | null) => Promise<number>): Promise<number> {
     const done = this.queue.then(async () => {
       const from = this.replaced.has(expected) ? this.newest : expected
@@ -77,7 +85,16 @@ export class Saver {
 
   /** Whether cuts.txt or layers.json holding `text` is our own write coming back. */
   isEcho(kind: 'cuts' | 'layers', text: string): boolean {
-    return (kind === 'cuts' ? this.cutsFile : this.layersFile).writing === text
+    return this.file(kind).writing === text
+  }
+
+  /** cuts.txt or layers.json was read from disk and is not our own write coming back. */
+  found(kind: 'cuts' | 'layers', modified: number | null): void {
+    this.file(kind).found(modified)
+  }
+
+  private file(kind: 'cuts' | 'layers'): GuardedFile {
+    return kind === 'cuts' ? this.cutsFile : this.layersFile
   }
 
   async cuts(doc: CutsDoc, expected: number | null): Promise<string | null> {
@@ -94,6 +111,7 @@ export class Saver {
         // A read that fails says nothing about what is in the file, so the edit on screen is not touched.
         try {
           const disk = await this.store.readCuts()
+          this.found('cuts', disk?.modified ?? null)
           this.report({ type: 'externalCuts', text: disk?.text ?? '', modified: disk?.modified ?? null })
           return `${file} changed on disk: choose which version to keep first.`
         } catch (unread) {
@@ -113,6 +131,7 @@ export class Saver {
     } catch (error) {
       if (error instanceof WriteConflictError) {
         const { value, error: unread } = await attempt(this.store.readLayers())
+        if (!unread) this.found('layers', value?.modified ?? null)
         this.report(unread ? { type: 'externalLayers', error: unread } : { type: 'externalLayers', read: value })
         return 'layers.json changed on disk: choose which titles to keep first.'
       }

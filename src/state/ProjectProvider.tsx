@@ -123,10 +123,12 @@ export function ProjectProvider({ store: injected, children }: { store?: Project
       if (kind === 'cuts') {
         const file = await store.readCuts()
         if (file && saver.current?.isEcho('cuts', file.text)) return // our own write, seen before the store answered
+        saver.current?.found('cuts', file?.modified ?? null)
         dispatchLive({ type: 'externalCuts', text: file?.text ?? '', modified: file?.modified ?? null })
       } else if (kind === 'layers') {
         const { value, error } = await attempt(store.readLayers())
         if (value && saver.current?.isEcho('layers', JSON.stringify(value.layers))) return
+        if (!error) saver.current?.found('layers', value?.modified ?? null)
         dispatchLive(error ? { type: 'externalLayers', error } : { type: 'externalLayers', read: value })
       } else if (kind === 'summary') {
         const summary = await attempt(store.readSummary())

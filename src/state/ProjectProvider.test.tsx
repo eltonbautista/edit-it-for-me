@@ -1174,3 +1174,93 @@ describe('ProjectProvider: closing the tab', () => {
     expect(closing()).toBe(false)
   })
 })
+
+describe('ProjectProvider: a file put back with a time the app had replaced', () => {
+  const title = (id: string): Layer => ({ id, file: 'a.mp4', start: 0, end: 1, kind: 'title', text: id, subtitle: null, style: 'headline' })
+  const look = (store: MemoryStore) => act(async () => { store.tick(); await vi.advanceTimersByTimeAsync(0) })
+  const cuts = 'a.mp4 1 2\nb.mp4 3 4\nc.mp4 5 6\n'
+  const remove = () => act(() => api.dispatch({ type: 'edit', edit: { op: 'remove', index: 0 } }))
+
+  /** Two saves of cuts.txt; then the copy made after the first is moved back over it. */
+  async function putBack() {
+    const { store } = await mount({ 'cuts.txt': cuts })
+    remove()
+    await settle(400)
+    const copy = (await store.readCuts())!
+    await look(store)
+    remove()
+    await settle(400)
+    await look(store)
+    store.externalWrite('cuts.txt', copy.text, copy.modified)
+    return { store }
+  }
+
+  it('saves the next edit of cuts.txt', async () => {
+    const { store } = await putBack()
+    await look(store)
+    expect(api.state.doc.cuts.map((each) => each.file)).toEqual(['b.mp4', 'c.mp4'])
+    remove()
+    await settle(400)
+    expect((await store.readCuts())?.text).toBe('c.mp4 5 6\n')
+    expect(api.state.dirty).toBe(false)
+    expect(api.state.conflict).toBeNull()
+  })
+
+  it('asks, then saves what is kept, when the edit is made before the folder is looked at', async () => {
+    const { store } = await putBack()
+    remove()
+    await settle(400)
+    expect((await store.readCuts())?.text).toBe('b.mp4 3 4\nc.mp4 5 6\n') // not written over without asking
+    expect(api.state.conflict?.diskText).toBe('b.mp4 3 4\nc.mp4 5 6\n')
+    act(() => api.dispatch({ type: 'resolveConflict', choice: 'keep' }))
+    await settle(400)
+    expect((await store.readCuts())?.text).toBe('')
+    expect(api.state.dirty).toBe(false)
+  })
+
+  it('takes none of its own quick writes for someone else\'s, looking at the folder while one is under way', async () => {
+    const { store } = await mount({ 'cuts.txt': cuts })
+    const write = store.writeCuts.bind(store)
+    let release = () => {}
+    vi.spyOn(store, 'writeCuts').mockImplementationOnce(async (text, expected) => {
+      const modified = await write(text, expected) // on disk, but not yet answered
+      await new Promise<void>((resolve) => (release = resolve))
+      return modified
+    })
+    remove()
+    await settle(400)
+    await look(store)
+    remove()
+    await settle(400) // the second write waits its turn, still expecting the time from before the first
+    await act(async () => release())
+    await look(store)
+    await settle(400)
+    expect((await store.readCuts())?.text).toBe('c.mp4 5 6\n')
+    expect(api.state.conflict).toBeNull()
+    expect(api.state.dirty).toBe(false)
+  })
+
+  it.each(['looked at', 'not yet looked at'])('saves layers.json too, the folder %s before the next change', async (when) => {
+    const { store } = await mount({})
+    const set = (id: string) => act(() => api.dispatch({ type: 'setLayers', layers: [title(id)] }))
+    const onDisk = async () => (await store.readLayers())!.layers.map((layer) => layer.id)
+    set('first')
+    await settle(400)
+    const { modified } = (await store.readLayers())!
+    await look(store)
+    set('second')
+    await settle(400)
+    await look(store)
+    store.externalWrite('layers.json', JSON.stringify({ version: 1, layers: [title('first')] }), modified)
+    if (when === 'looked at') await look(store)
+    set('third')
+    await settle(400)
+    if (when !== 'looked at') {
+      expect(await onDisk()).toEqual(['first'])
+      act(() => api.dispatch({ type: 'resolveLayersConflict', choice: 'keep' }))
+      await settle(400)
+    }
+    expect(await onDisk()).toEqual(['third'])
+    expect(api.state.layersDirty).toBe(false)
+  })
+})

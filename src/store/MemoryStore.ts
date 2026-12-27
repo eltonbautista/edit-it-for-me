@@ -77,9 +77,13 @@ export class MemoryStore implements ProjectStore {
     return { ...WATCHED_FILES, ...versionFiles(this.short) }
   }
 
-  /** Someone other than the store changes a file. The next `tick` reports it. */
-  externalWrite(file: string, text: string): void {
+  /**
+   * Someone other than the store changes a file. The next `tick` reports it. `modified`: the file brings its own time
+   * with it, as a copy that is moved back does.
+   */
+  externalWrite(file: string, text: string, modified?: number): void {
     this.put(file, text)
+    if (modified !== undefined) this.disk.files.set(file, { text, modified })
   }
 
   /** Someone other than the store deletes a file. */
