@@ -216,6 +216,10 @@ export class MemoryStore implements ProjectStore {
     return entry ? URL.createObjectURL(new Blob([entry.text])) : null
   }
 
+  async getClipModified(file: string): Promise<number | null> {
+    return this.modifiedOf(file)
+  }
+
   async getRenderUrl(): Promise<{ url: string; modified: number } | null> {
     const entry = this.disk.files.get(this.files.render)
     return entry ? { url: URL.createObjectURL(new Blob([entry.text])), modified: entry.modified } : null

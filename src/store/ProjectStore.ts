@@ -147,6 +147,8 @@ export interface ProjectStore {
   listMedia(named?: string[]): Promise<string[]>
   /** An object URL a <video> can play, or null if the clip is not in the folder. The caller revokes it. */
   getClipUrl(file: string): Promise<string | null>
+  /** When the clip last changed, which tells a replaced file from the same one; null when it is not there. */
+  getClipModified(file: string): Promise<number | null>
   /** reel.mp4 as an object URL plus its `modified`, or null when there is no render yet. The caller revokes it. */
   getRenderUrl(): Promise<{ url: string; modified: number } | null>
   /**

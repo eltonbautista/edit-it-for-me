@@ -226,6 +226,10 @@ export class FsAccessStore implements ProjectStore {
     return found ? URL.createObjectURL(found) : null
   }
 
+  async getClipModified(file: string): Promise<number | null> {
+    return (await this.getFile(file))?.lastModified ?? null
+  }
+
   async getRenderUrl(): Promise<{ url: string; modified: number } | null> {
     const found = await this.getFile(this.files.render)
     return found ? { url: URL.createObjectURL(found), modified: found.lastModified } : null

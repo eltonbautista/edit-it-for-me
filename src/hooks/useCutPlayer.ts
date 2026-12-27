@@ -54,10 +54,13 @@ class CutPlayer {
   private turn = 0
   private frameRequest = 0
   private nearEnd: ReturnType<typeof setTimeout> | undefined
-  private readonly urls = new Map<string, Promise<string | null>>()
+  /** The URL made for each clip, and when the file it was made from had last changed. */
+  private readonly urls = new Map<string, { url: Promise<string | null>; modified: Promise<number | null> }>()
   private readonly missing = new Set<string>()
   /** Clips that have loaded from the URL kept for them: one that fails after that may only have been replaced. */
   private readonly played = new Set<string>()
+  /** The version of each clip that has been asked for a second time: a damaged file loads and fails for ever. */
+  private readonly retried = new Map<string, number | null>()
   private readonly listeners = new Set<(at: number) => void>()
 
   constructor(setPlaying: (playing: boolean) => void, setSkipped: (files: string[]) => void) {
@@ -108,7 +111,7 @@ class CutPlayer {
   }
 
   dispose() {
-    for (const url of this.urls.values()) void url.then((made) => made && URL.revokeObjectURL(made), () => {})
+    for (const { url } of this.urls.values()) void url.then((made) => made && URL.revokeObjectURL(made), () => {})
     this.urls.clear()
   }
 
@@ -233,12 +236,14 @@ class CutPlayer {
     this.loaded = null
     video.pause()
     this.emit()
-    let url = this.urls.get(place.file)
-    if (!url) {
-      url = project.store.getClipUrl(place.file)
-      this.urls.set(place.file, url)
+    let kept = this.urls.get(place.file)
+    if (!kept) {
+      // asked first: a file changed between the two then counts as a new version, and is asked for again
+      const modified = project.store.getClipModified(place.file).catch(() => null)
+      kept = { modified, url: project.store.getClipUrl(place.file) }
+      this.urls.set(place.file, kept)
     }
-    url.catch(() => null).then((source) => {
+    kept.url.catch(() => null).then((source) => {
       if (turn !== this.turn || !this.place) return
       if (!source) {
         this.urls.delete(place.file)
@@ -313,11 +318,23 @@ class CutPlayer {
   private broken() {
     const file = this.loaded
     if (!file) return
-    void this.urls.get(file)?.then((url) => url && URL.revokeObjectURL(url), () => {})
+    const kept = this.urls.get(file)
+    void kept?.url.then((url) => url && URL.revokeObjectURL(url), () => {})
     this.urls.delete(file)
     this.loaded = null
-    // the URL of a file that has been replaced on disk no longer reads: ask for it again, once
-    if (this.played.delete(file)) return this.show()
+    // the URL of a file that has been replaced on disk no longer reads: ask for it again, once for each version
+    if (!kept || !this.played.delete(file)) return this.giveUp(file)
+    const turn = this.turn
+    void kept.modified.then((modified) => {
+      const again = this.retried.get(file) !== modified
+      this.retried.set(file, modified)
+      if (turn !== this.turn) return // something else has been asked of the video meanwhile
+      if (again) this.show()
+      else this.giveUp(file)
+    })
+  }
+
+  private giveUp(file: string) {
     this.project?.failed(file)
     this.missing.add(file)
     this.skip()

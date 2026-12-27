@@ -74,7 +74,7 @@ async function play(cuts: Cut[], overrides: Partial<ProjectState> = {}) {
     await settle()
   }
   return {
-    video, dispatch,
+    video, dispatch, store, run,
     player: () => hook.result.current,
     at: () => at,
     toggle: () => run(() => hook.result.current.toggle()),
@@ -194,6 +194,53 @@ describe('useCutPlayer', () => {
     await fire('error') // and if the new one won't read either, it can't be played
     expect(player().skipped).toEqual(['b.mp4'])
     expect(video.currentTime).toBe(5)
+  })
+
+  /** Loads, then fails where the damage is: every time, as a damaged file does. */
+  const damaged = async ({ video, fire }: Awaited<ReturnType<typeof play>>) => {
+    video.duration = 8
+    await fire('loadedmetadata')
+    await fire('error')
+  }
+
+  it('asks once more for a damaged clip that loads and then fails, then skips it and plays the next cut', async () => {
+    const played = await play([cut('b.mp4', 1, 2), cut('a.mp4', 5, 6)])
+    const { video, toggle, player, dispatch } = played
+    await toggle()
+    await damaged(played)
+    expect(player().skipped).toEqual([])
+    expect(video.currentTime).toBe(1)
+    await damaged(played)
+    expect(player().skipped).toEqual(['b.mp4'])
+    expect(video.currentTime).toBe(5)
+    expect(player().playing).toBe(true)
+    expect(dispatch).toHaveBeenCalledWith({ type: 'previewFailed', file: 'b.mp4' })
+  })
+
+  it('does the same while paused, on seeking into the damage', async () => {
+    const played = await play([cut('b.mp4', 1, 2), cut('a.mp4', 5, 6)])
+    await played.seek(0.5)
+    await damaged(played)
+    await damaged(played)
+    expect(played.player().skipped).toEqual(['b.mp4'])
+    expect(played.video.currentTime).toBe(5)
+    expect(played.player().playing).toBe(false)
+    expect(played.video.paused).toBe(true)
+  })
+
+  it('asks again each time the clip is replaced on disk', async () => {
+    const played = await play([cut('b.mp4', 1, 2)])
+    const { video, store, player, dispatch } = played
+    for (const version of ['second', 'third']) {
+      video.duration = 8
+      await played.fire('loadedmetadata')
+      const old = video.src
+      store.externalWrite('b.mp4', version)
+      await played.fire('error') // the old URL no longer reads
+      expect(video.src).not.toBe(old)
+    }
+    expect(player().skipped).toEqual([])
+    expect(dispatch).not.toHaveBeenCalledWith({ type: 'previewFailed', file: 'b.mp4' })
   })
 
   it('stops when no cut can be played, and when there are none', async () => {

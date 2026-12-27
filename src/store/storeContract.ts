@@ -547,6 +547,16 @@ export function runStoreContract(make: MakeHarness): void {
         expect(await store.getClipUrl('other/c.mp4')).toBeNull()
       })
 
+      it('says when a clip changed, a new time once it is replaced, and null when it is not there', async () => {
+        const { store, externalWrite } = await make({ 'b-roll/c.mp4': 'video' })
+        const first = await store.getClipModified('b-roll/c.mp4')
+        expect(typeof first).toBe('number')
+        expect(await store.getClipModified('b-roll/c.mp4')).toBe(first)
+        await externalWrite('b-roll/c.mp4', 'another')
+        expect(await store.getClipModified('b-roll/c.mp4')).not.toBe(first)
+        expect(await store.getClipModified('missing.mp4')).toBeNull()
+      })
+
       it('has no render URL until reel.mp4 exists', async () => {
         expect(await (await make({})).store.getRenderUrl()).toBeNull()
         const { store } = await make({ 'reel.mp4': 'render' })
