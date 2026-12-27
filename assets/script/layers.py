@@ -22,7 +22,8 @@ import cards
 import media
 import reel_maker
 import settings
-from render import PLACEMENTS, POPUPS, cached, Format, Insert, Shot, Track, replacing, round_half_up, rounded
+from places import POPUPS, Format, round_half_up
+from render import PLACEMENTS, cached, Insert, Shot, Track, replacing, rounded
 
 FILE = "layers.json"
 MAX_BYTES = 1_000_000
