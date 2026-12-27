@@ -4,8 +4,9 @@ captions.py - what is said, as captions on the reel; and the Whisper that hears 
 
 Whisper happily "hears" words in wind and engine noise, so every segment is checked before it is used: Whisper's
 own confidence numbers, whether the text is mostly one writing system, and whether it has real letters at all.
-The transcripts keep what survives. reel_words() picks the words the reel plays, group_words() makes short two-line
-captions of them, and caption_track() draws those as images (this ffmpeg has no text filters) for render.py.
+The transcripts keep what survives. reel_words() picks the words the reel plays, group_words() makes captions of them,
+two lines or a few words at a time (FULL, SHORT), and caption_track() draws those as images (this ffmpeg has no text
+filters) for render.py.
 
 Run as a program it is only the child process of make_transcriber().
 """
@@ -20,6 +21,7 @@ import tempfile
 import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
+from functools import lru_cache, partial
 from pathlib import Path
 from typing import Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
@@ -65,6 +67,9 @@ FONTS = [
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
 ]
 WIDE_FONT = "/System/Library/Fonts/Supplemental/Arial Unicode.ttf"
+# (file, which of its fonts), used where they have every letter of the text
+NARROW_FONT = ("/System/Library/Fonts/Avenir Next Condensed.ttc", 8)   # the heaviest: for a few large words
+TITLE_FONT = ("/System/Library/Fonts/Avenir Next.ttc", 0)              # bold
 ARIAL_SCRIPTS = {"LATIN", "GREEK", "CYRILLIC", "HEBREW", "ARABIC"}   # other letters need WIDE_FONT
 MAX_SHOWN = 80           # characters; only a very long "word" reaches this
 LOOK = 1                 # raise when captions are drawn differently, so cached images are drawn again
@@ -377,6 +382,27 @@ def reel_words(shots: Sequence[Shot], transcripts: Mapping[str, dict], fps: int)
 
 # ---------------------------------------------------------------- drawing
 
+@lru_cache(maxsize=None)
+def _probe(path: str, index: int) -> Optional[Tuple[ImageFont.FreeTypeFont, bytes]]:
+    """A font, small, and what it draws for a letter it does not have; None when it is not on this machine."""
+    try:
+        font = ImageFont.truetype(path, 20, index=index)
+    except OSError:
+        return None
+    return font, bytes(font.getmask("\U0010ffff"))
+
+
+def find_face(text: str, face: Tuple[str, int]) -> Callable[[int], ImageFont.FreeTypeFont]:
+    """
+    What gives the font for a text at any size: `face` when it is here and has every letter (one it lacks would be an
+    empty box), else the usual bold.
+    """
+    probe = _probe(*face)
+    if probe and all(c.isspace() or bytes(probe[0].getmask(c)) != probe[1] for c in set(text)):
+        return lambda size: ImageFont.truetype(face[0], size, index=face[1])
+    return lambda size: find_font(size, needs_wide(text))
+
+
 def find_font(size: int, wide: bool = False) -> ImageFont.FreeTypeFont:
     """A bold font; `wide` puts one with Chinese, Japanese, Indian and other letters first."""
     for path in ([WIDE_FONT] if wide else []) + FONTS:
@@ -407,27 +433,29 @@ def _shown(group: Sequence[Word]) -> List[Tuple[str, int]]:
 
 
 def _draw(pieces: Sequence[Tuple[str, int]], lit: Optional[int], style: str, color: str, position: str,
-          short_side: int, width: int, height: int) -> Image.Image:
+          short_side: int, width: int, height: int, length: Length = FULL) -> Image.Image:
     """
-    A transparent image of one caption: at most two lines, shrunk until they fit. `lit` is the word drawn in
-    `color`; `position` says which edge of the image the text sits against.
+    A transparent image of one caption: at most as many lines as `length` has, shrunk until they fit. `lit` is the word
+    drawn in `color`; `position` says which edge of the image the text sits against.
     """
-    text = join_words([piece for piece, _ in pieces])
+    said = [piece for piece, _ in pieces]
+    text = join_words(said)
     lines = []
     rest = list(pieces)
-    for line in wrap_words([piece for piece, _ in pieces]):
+    for line in wrap_words(said) if length.lines > 1 else [said]:
         lines.append(rest[:len(line)])
         del rest[:len(line)]
     joined = [join_words([piece for piece, _ in line]) for line in lines]
-    wide = needs_wide(text)
+    face = partial(find_font, wide=needs_wide(text)) if length is FULL else find_face(text, NARROW_FONT)
 
-    size = max(24, round(short_side * FULL.size))
-    pad = height // 10   # room for the outline or the box round the text
-    font = find_font(size, wide)
+    size = max(24, round(short_side * length.size))
+    pad = height // 10   # room for the outline or the box round the text, above and below it
+    beside, boxed = (pad, pad) if length is FULL else (short_side // 40, short_side // 50)   # and at its sides
+    font = face(size)
     widest = max(font.getlength(line) for line in joined)
-    while widest > width - 2 * pad and size > 1:
-        size = max(1, min(size - 1, int(size * (width - 2 * pad) / widest)))
-        font = find_font(size, wide)
+    while widest > width - 2 * beside and size > 1:
+        size = max(1, min(size - 1, int(size * (width - 2 * beside) / widest)))
+        font = face(size)
         widest = max(font.getlength(line) for line in joined)
 
     line_h = round(size * 1.25)
@@ -437,7 +465,7 @@ def _draw(pieces: Sequence[Tuple[str, int]], lit: Optional[int], style: str, col
     draw = ImageDraw.Draw(img)
     look = {"font": font}
     if style == "box":
-        side, above = min(size // 3, pad), size // 8
+        side, above = min(size // 3, boxed), size // 8
         draw.rounded_rectangle([(width - widest) / 2 - side, top - above,
                                 (width + widest) / 2 + side, top + block + above], radius=size // 4, fill=(0, 0, 0, 170))
     else:
@@ -475,17 +503,17 @@ def band(fmt: Format, position: str, length: Length = FULL) -> Tuple[int, int, i
 
 
 def caption_track(captions: Sequence[Caption], words: Sequence[Word], style: str, position: str, color: str,
-                  fmt: Format, folder: Path) -> Optional[Track]:
+                  fmt: Format, folder: Path, length: Length = FULL) -> Optional[Track]:
     """
     The captions as images in `folder`, placed on the reel's frames. `words` are those the captions were grouped
-    from; "highlight" gets an image for each, lit until the next one is said. An image is named by what it shows,
-    so the same caption is the same file from one render to the next.
+    from, by `length`; "highlight" gets an image for each, lit until the next one is said. An image is named by what it
+    shows, so the same caption is the same file from one render to the next.
     """
     if not captions:
         return None
     folder.mkdir(parents=True, exist_ok=True)
     short_side = min(fmt.width, fmt.height)
-    width, height, x, y = band(fmt, position)
+    width, height, x, y = band(fmt, position, length)
 
     remaining = iter(words)
     timed: List[Tuple[float, float, List[Tuple[str, int]], Optional[int]]] = []
@@ -494,6 +522,8 @@ def caption_track(captions: Sequence[Caption], words: Sequence[Word], style: str
         while join_words([w.text for w in group]) != caption.text:
             group.append(next(remaining))
         pieces = _shown(group)
+        if length is SHORT and pieces:
+            pieces[-1] = (without_stop(pieces[-1][0]), pieces[-1][1])
         if style != "highlight":
             timed.append((caption.start, caption.end, pieces, None))
             continue
@@ -509,10 +539,12 @@ def caption_track(captions: Sequence[Caption], words: Sequence[Word], style: str
         if stop <= first:
             continue
         made_of = (LOOK, pieces, lit, style, color if style == "highlight" else None, position, short_side, width, height)
+        if length is not FULL:
+            made_of += (length,)
         png = folder / f"caption-{hashlib.sha1(repr(made_of).encode('utf-8')).hexdigest()}.png"
         if not cached(png):
             with replacing(png) as part:
-                _draw(pieces, lit, style, color, position, short_side, width, height).save(part)
+                _draw(pieces, lit, style, color, position, short_side, width, height, length).save(part)
         items.append((first, stop - first, png))
     return Track(x, y, tuple(items))
 

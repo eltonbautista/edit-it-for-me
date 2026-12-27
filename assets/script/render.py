@@ -19,7 +19,7 @@ from functools import lru_cache, partial
 from pathlib import Path
 from typing import Callable, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
 
-from PIL import Image, ImageFilter, ImageOps
+from PIL import Image, ImageDraw, ImageFilter, ImageOps
 
 import media
 import reel_maker
@@ -144,6 +144,14 @@ def corner_box(fmt: Format, width: float, height: float,
         if right + gap > left and bottom > top and bottom - h < end:
             bottom = top - gap
     return left, max(margin, bottom - h) // 2 * 2, w, h
+
+
+def rounded(width: int, height: int, radius: float) -> Image.Image:
+    """A mask of a rectangle with round corners, their edges smooth."""
+    fine = 4   # drawn this much larger: Pillow's own corners are jagged
+    mask = Image.new("L", (width * fine, height * fine), 0)
+    ImageDraw.Draw(mask).rounded_rectangle([0, 0, width * fine - 1, height * fine - 1], round(radius * fine), fill=255)
+    return mask.resize((width, height), Image.BOX)
 
 
 def popup_box(fmt: Format, width: float, height: float, spot: str,

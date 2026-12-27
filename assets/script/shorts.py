@@ -10,7 +10,7 @@ import json
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, List, Optional, Sequence, Set
+from typing import Callable, List, Mapping, Optional, Sequence, Set
 
 import settings
 from render import CACHE, replacing
@@ -21,6 +21,14 @@ RECORD = "made.json"   # in a version's cache folder: what of the shared cache i
 # cut it short or lay the main edit's words over it. shortSettings in src/core/shorts.ts, pinned by tests/keep_cases.json.
 OPTIONS = {"aspect": "9:16", "captions": True, "maxLength": None, "removeSilence": False, "beatSync": False,
            "cutTimes": [], "matchPacing": False, "reference": None, "voiceover": None, "voiceoverStart": 0}
+
+
+def options(main: Mapping) -> dict:
+    """
+    A new short's options, from those of the version it is taken from. A title written for the opening of that one says
+    nothing about the short, which opens with the first thing said in it.
+    """
+    return {**main, **OPTIONS, "hook": None if main["hook"] is None else ""}
 
 
 @dataclass(frozen=True)

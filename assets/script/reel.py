@@ -800,11 +800,13 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
         cache = folder / render.CACHE   # what is made from a whole clip, shared by every version
         own = folder / mine.cache       # this version's shots, joined picture and drawn text
         words = captions.reel_words(shots, by_clip, fmt.fps)
-        cues = captions.group_words(words)
+        cues = captions.group_words(words)   # the subtitle files' too, whatever the picture shows
+        few = s["captionLength"] == "short"
         try:
             # 6. pick the camera for each moment, follow faces, then render the picture and the clips' own sound
             named = [replace(shot, src=Path(transcribe.clip_name(folder, shot.src))) for shot in shots]
-            placed = layers.place(overlays, named, fmt.fps)
+            placed = [*layers.opening(s["hook"], words, fmt.fps, sum(shot.frames for shot in shots)),
+                      *layers.place(overlays, named, fmt.fps)]
             pictured = shots   # what is on screen; the sound, the captions and the layers go by `shots`
             if cameras:
                 words_said = by_clip.get(str(cameras[0].src), {}).get("words", [])
@@ -815,14 +817,16 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
             sizes = {src: (info["width"], info["height"]) for src, info in probed.items()}   # as displayed
             track = None
             if s["captions"]:
-                say(f"Drawing {len(cues)} caption(s)" if cues else "No speech in the transcripts, so no captions")
-                track = captions.caption_track(cues, words, s["captionStyle"], s["captionPosition"], s["captionColor"],
-                                               fmt, own)
+                length = captions.SHORT if few else captions.FULL
+                seen = captions.group_words(words, length)
+                say(f"Drawing {len(seen)} caption(s)" if seen else "No speech in the transcripts, so no captions")
+                track = captions.caption_track(seen, words, s["captionStyle"], s["captionPosition"], s["captionColor"],
+                                               fmt, own, length)
             captions_at = s["captionPosition"] if s["captions"] else None
-            titles = layers.title_tracks(placed, fmt, s["captionColor"], own, captions_at)
-            inserts = layers.inserts(placed, fmt, folder, captions_at)
+            titles = layers.title_tracks(placed, fmt, s["captionColor"], own, captions_at, few)
+            inserts = layers.inserts(placed, fmt, folder, captions_at, few)
             tracks = titles + ([track] if track else [])
-            avoid = layers.keep_off(placed, fmt, captions_at)
+            avoid = layers.keep_off(placed, fmt, captions_at, few)
             crops = _faces(pictured, fmt, sizes, avoid, cache, say) if s["reframe"] else {}
             # everything on screen that comes from the footage: its whole shot, or each panel of it
             parts = [(part.src, part.start, shot.frames) for shot in pictured for part in (shot.panels or (shot,))]

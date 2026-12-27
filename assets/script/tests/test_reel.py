@@ -168,6 +168,27 @@ def test_captions_come_from_the_transcripts_and_subtitle_files_are_written_eithe
     assert not list((project / ".reel-cache").glob("caption-*"))
 
 
+def test_captions_of_a_few_words_and_an_opening_title(project):
+    long = [{"start": 0.0, "end": 3.0, "text": "This is how I edit my videos.", "no_speech_prob": 0.0,
+             "avg_logprob": -0.2, "compression_ratio": 1.0,
+             "words": [{"start": n * 0.4, "end": n * 0.4 + 0.4, "word": f" {word}"}
+                       for n, word in enumerate("This is how I edit my videos.".split())]}]
+    options = {"beatSync": False, "music": "", "captions": True, "captionLength": "short", "hook": ""}
+    (project / "cuts.txt").write_text("a.mp4 0 3.3\n")
+    (project / "shorts").mkdir()
+    (project / "shorts" / "clip.txt").write_text("b.mp4 0 3\n")
+    (project / "shorts" / "clip.settings.json").write_text(json.dumps({**options, "hook": "Watch this"}))
+    for name in (None, "clip"):
+        reel.run(project, None if name else options, say=lambda _: None, transcriber=lambda wav: long, short=name)
+    cache = project / ".reel-cache"
+    assert len(list(cache.glob("caption-*"))) == 2          # "This is how I" and "edit my videos"
+    assert len(list(cache.glob("title-*"))) == len(list((cache / "clip").glob("title-*"))) == 1
+    whole = (project / "exports" / "reel.srt").read_text()
+    assert "This is how I edit my videos." in whole.replace("\n", " ")   # subtitle files keep whole lines
+    marked = lambda name: [each.text for each in ET.parse(project / "exports" / name).iter("name")]
+    assert "This is how I edit my videos" in marked("reel.xml") and "Watch this" in marked("clip.xml")
+
+
 def test_captions_with_no_speech_say_so(project):
     log, say = messages()
     reel.run(project, {"captions": True}, say=say)

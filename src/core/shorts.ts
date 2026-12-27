@@ -39,7 +39,8 @@ export function shortNames(files: string[]): string[] {
 
 /**
  * A new short's options: the open version's, but tall and captioned, and with nothing that would cut it short or
- * lay the main edit's words over it (the length cap, pause removal, beat and pace matching, the voiceover).
+ * lay the main edit's words over it (the length cap, pause removal, beat and pace matching, the voiceover). Where that
+ * one opens with a title, the short opens with the first thing said in it. options in assets/script/shorts.py.
  */
 export function shortSettings(settings: ReelSettings): ReelSettings {
   return {
@@ -54,6 +55,7 @@ export function shortSettings(settings: ReelSettings): ReelSettings {
     reference: null,
     voiceover: null,
     voiceoverStart: 0,
+    hook: settings.hook === null ? null : '',
   }
 }
 

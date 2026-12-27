@@ -452,7 +452,7 @@ def new_short(folder: Path, edit: Edit, name: str, chosen: Sequence[int]) -> Non
     for path in sorted(root.iterdir()) if root.is_dir() else []:
         if settings.name_key(f"{shorts.FOLDER}/{path.name}") in wanted:
             raise SystemExit(f"{shorts.FOLDER}/{path.name} is already there. Choose another name, or delete that file.")
-    options = {**settings.load(folder, name=edit.version.settings), **shorts.OPTIONS}
+    options = shorts.options(settings.load(folder, name=edit.version.settings))
     cuts = [cut for _, cut in kept(edit.cuts, edit.timelines, edit.sentences, chosen)]
     root.mkdir(exist_ok=True)
     try:

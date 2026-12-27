@@ -197,6 +197,55 @@ def test_long_titles_stay_inside_the_frame_and_off_the_captions_and_each_other(t
                 assert bottom <= y or top >= y + height, (position, top, bottom, y, height)
 
 
+@pytest.mark.parametrize("aspect", SHAPES)
+@pytest.mark.parametrize("text, subtitle", [("How I edit", None), (LONG, LONG)])
+def test_an_opening_title_stays_inside_the_frame_and_off_the_captions(tmp_path, aspect, text, subtitle):
+    fmt = output_format(aspect, 720, 30)
+    for position in ("bottom", "middle", "top", None):
+        for short in (False, True):
+            track, = layers.title_tracks(placed(layer("k", text=text, subtitle=subtitle, style="hook")), fmt, "#FFD400",
+                                         tmp_path, position, short)
+            left, top, right, bottom = box(track.items[0][2], track)
+            assert 0 <= left < right <= fmt.width and 0 <= top < bottom <= fmt.height
+            assert abs((left + right) / 2 - fmt.width / 2) <= 2
+            if position:
+                _, height, _, y = captions.band(fmt, position, captions.SHORT if short else captions.FULL)
+                assert bottom <= y or top >= y + height, (position, short)
+
+
+def test_an_opening_title_is_black_on_a_white_box_with_round_corners_as_wide_as_its_words(tmp_path):
+    fmt = output_format("9:16", 720, 30)
+    drawn = lambda text: layers.title_tracks(placed(layer("k", text=text, style="hook")), fmt, "#FFD400", tmp_path)[0]
+    track = drawn("How I edit")
+    left, top, right, bottom = box(track.items[0][2], track)
+    img = np.array(Image.open(track.items[0][2]).convert("RGBA")).astype(int)
+    img = img[top - track.y:bottom - track.y, left - track.x:right - track.x]
+    middle = img[img.shape[0] // 2]
+    assert (middle[:, 3] == 255).all() and middle[:4, :3].min() > 250 and middle[-4:, :3].min() > 250
+    solid = img[img[..., 3] == 255][:, :3]
+    assert (solid.max(axis=1) < 40).sum() > 200                    # the letters
+    assert img[0, 0, 3] == img[0, -1, 3] == img[-1, 0, 3] == 0     # the corners
+    wider = drawn("How I edit my videos")
+    assert box(wider.items[0][2], wider)[0] < left
+
+
+def test_a_headline_and_an_opening_title_are_never_on_at_once(tmp_path):
+    both = [layers.Placed(layer("k", text="How I edit", style="hook"), 0, 60),
+            layers.Placed(layer("h", text="My day", style="headline"), 20, 20)]
+    tracks = layers.title_tracks(both, output_format("9:16", 720, 30), "#FFD400", tmp_path)
+    assert sorted((start, frames) for track in tracks for start, frames, _ in track.items) == [(0, 20), (20, 20), (40, 20)]
+    assert len(tracks) == 2
+
+
+def test_the_opening_title_is_shown_for_the_first_seconds():
+    said = [captions.Word(n / 2, n / 2 + 0.4, text) for n, text in enumerate(("This", "is", "it.", "And", "more."))]
+    shown = lambda hook, words, frames: [(p.layer["text"], p.layer["style"], p.start, p.frames)
+                                         for p in layers.opening(hook, words, 30, frames)]
+    assert shown("", said, 900) == [("This is it", "hook", 0, 120)]
+    assert shown(" How I edit ", said, 60) == [("How I edit", "hook", 0, 60)]
+    assert shown(None, said, 900) == shown("", [], 900) == shown("  ", [], 900) == []
+
+
 @pytest.mark.parametrize("text", ["Maria", LONG])
 @pytest.mark.parametrize("aspect", SHAPES)
 def test_a_corner_picture_never_covers_the_captions_or_a_lower_third(tmp_path, aspect, text):

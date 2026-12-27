@@ -22,7 +22,7 @@ import cards
 import media
 import reel_maker
 import settings
-from render import POPUPS, cached, Format, Insert, Shot, Track, replacing, round_half_up
+from render import POPUPS, cached, Format, Insert, Shot, Track, replacing, round_half_up, rounded
 
 FILE = "layers.json"
 MAX_BYTES = 1_000_000
@@ -40,8 +40,11 @@ RENDERED = "reel.mp4"             # never B-roll: each render would change what 
 # For each style, the size of each line as a share of the frame's short side and how many characters one holds.
 LOOKS = {"headline": ((0.07, 20), (0.04, 32)), "lower-third": ((0.052, 26), (0.036, 36)),
          "hook": ((0.058, 24), (0.04, 32))}
-PAD_X = 0.025         # beside the text, and above and below it in the lower third's box: shares of the short side
+# beside the text and above and below it, as its box has them: shares of the short side
+PAD_X = {"headline": 0.025, "lower-third": 0.025, "hook": 0.04}
 PAD_Y = {"headline": 0.008, "lower-third": 0.015, "hook": 0.022}
+HOOK_SECONDS = 4.0    # how long the opening title stays
+HOOK_RADIUS = 0.025   # of its box's corners
 RULE = 0.012          # the accent: how wide the lower third's bar is, how tall the headline's rule
 RULE_WIDTH = 0.2      # how long the headline's rule is
 GAP = 0.01            # between a title and the captions it moves out of the way of
@@ -266,7 +269,7 @@ def keep_off(placed: Sequence[Placed], fmt: Format, captions_at: Optional[str],
         width, _, x, _ = captions.band(fmt, captions_at or "bottom")
         y = _title_top("lower-third", fmt, captions_at, short)
         widest = max(_measured(lines, "lower-third", short_side)[2] for lines in third)
-        box = round(short_side * RULE) + 2 * round(short_side * PAD_X) + round(widest)   # as _draw draws it
+        box = round(short_side * RULE) + 2 * round(short_side * PAD_X["lower-third"]) + round(widest)   # as _draw does
         strips.append((y, y + _height("lower-third", short_side), x + min(width, box)))
     return strips
 
@@ -325,17 +328,20 @@ def _lines(layer: dict) -> List[Tuple[str, int]]:
 def _measured(lines: Sequence[Tuple[str, int]], style: str, short_side: int,
               sizes: Optional[Sequence[int]] = None) -> Tuple[list, List[int], float]:
     """(fonts, sizes, width of the widest line) of a title's lines, at its style's own sizes unless others are given."""
-    wide = captions.needs_wide("".join(line for line, _ in lines))
+    text = "".join(line for line, _ in lines)
     sizes = list(sizes or (round(short_side * size) for size, _ in LOOKS[style]))
-    fonts = [captions.find_font(size, wide) for size in sizes]
+    if style == "hook":
+        fonts = [captions.find_face(text, captions.TITLE_FONT)(size) for size in sizes]
+    else:
+        fonts = [captions.find_font(size, captions.needs_wide(text)) for size in sizes]
     return fonts, sizes, max(fonts[level].getlength(line) for line, level in lines)
 
 
 def _draw(lines: Sequence[Tuple[str, int]], style: str, color: str, short_side: int, width: int,
           height: int) -> Image.Image:
     """A transparent image of one title, shrunk until it fits. It sits at the bottom left, or the top middle."""
-    third = style == "lower-third"
-    pad_x, pad_y, rule = (round(short_side * share) for share in (PAD_X, PAD_Y[style], RULE))
+    third, hook = style == "lower-third", style == "hook"
+    pad_x, pad_y, rule = (round(short_side * share) for share in (PAD_X[style], PAD_Y[style], RULE))
     room = width - 2 * pad_x - (rule if third else 0)
     fonts, sizes, widest = _measured(lines, style, short_side)
     while widest > room and max(sizes) > 1:
@@ -351,15 +357,21 @@ def _draw(lines: Sequence[Tuple[str, int]], style: str, color: str, short_side: 
         right = rule + 2 * pad_x + round(widest)
         draw.rectangle([0, y - pad_y, right - 1, height - 1], fill=(0, 0, 0, 170))
         draw.rectangle([0, y - pad_y, rule - 1, height - 1], fill=color)
+    if hook:
+        across, down = round(widest) + 2 * pad_x, text_height + 2 * pad_y
+        img.paste("white", ((width - across) // 2, 0), rounded(across, down, short_side * HOOK_RADIUS))
+        y += round(sizes[0] * 0.05)   # letters sit high in their line
     for line, level in lines:
         font = fonts[level]
         if third:
             draw.text((rule + pad_x, y), line, font=font, fill="white")
+        elif hook:
+            draw.text(((width - font.getlength(line)) / 2, y), line, font=font, fill=("black", "#555555")[level])
         else:
             draw.text(((width - font.getlength(line)) / 2, y), line, font=font, fill="white",
                       stroke_width=max(2, sizes[level] // 9), stroke_fill=(0, 0, 0, 255))
         y += round(sizes[level] * LINE)
-    if not third:
+    if style == "headline":
         half = round(short_side * RULE_WIDTH) // 2
         draw.rectangle([width // 2 - half, y + rule, width // 2 + half, y + 2 * rule - 1], fill=color)
     return img
@@ -399,23 +411,34 @@ def _title_top(style: str, fmt: Format, captions_at: Optional[str], short: bool 
     return int(y) // 2 * 2
 
 
+def opening(hook: Optional[str], words: Sequence[captions.Word], fps: int, frames: int) -> List[Placed]:
+    """The title over the first seconds of a reel of this many frames: `hook`, or when it is blank the first thing said."""
+    text = "" if hook is None else captions.printable(hook) or captions.opening(words)
+    if not text:
+        return []
+    layer = {"id": "hook", "kind": "title", "text": text, "subtitle": None, "style": "hook"}
+    return [Placed(layer, 0, min(frames, round_half_up(HOOK_SECONDS * fps)))]
+
+
 def title_tracks(placed: Sequence[Placed], fmt: Format, color: str, folder: Path,
-                 captions_at: Optional[str] = None) -> List[Track]:
+                 captions_at: Optional[str] = None, short: bool = False) -> List[Track]:
     """
-    The titles as images in `folder`, a track for each style, placed by _title_top so that they and the captions
-    never cover each other. An image is named by what it shows.
+    The titles as images in `folder`, a track for each style, placed by _title_top so that they and the captions (at
+    `captions_at`, `short` for a few words at a time) never cover each other. An image is named by what it shows.
     """
     short_side = min(fmt.width, fmt.height)
+    titled = [p for p in placed if p.layer["kind"] == "title" and _lines(p.layer)]
+    turns = [turn for styles in TITLE_PLACES for turn in in_turn([p for p in titled if p.layer["style"] in styles])]
     tracks: List[Track] = []
     for style in STYLES:
-        mine = [p for p in placed if p.layer["kind"] == "title" and p.layer["style"] == style and _lines(p.layer)]
+        mine = [turn for turn in turns if turn[2].layer["style"] == style]
         if not mine:
             continue
         folder.mkdir(parents=True, exist_ok=True)
         width, _, x, _ = captions.band(fmt, captions_at or "bottom")
         height = _height(style, short_side)
         items = []
-        for start, frames, p in in_turn(mine):
+        for start, frames, p in mine:
             lines = _lines(p.layer)
             made_of = (LOOK, lines, style, color, short_side, width, height)
             png = folder / f"title-{hashlib.sha1(repr(made_of).encode('utf-8')).hexdigest()}.png"
@@ -423,5 +446,5 @@ def title_tracks(placed: Sequence[Placed], fmt: Format, color: str, folder: Path
                 with replacing(png) as part:
                     _draw(lines, style, color, short_side, width, height).save(part)
             items.append((start, frames, png))
-        tracks.append(Track(x, _title_top(style, fmt, captions_at), tuple(items)))
+        tracks.append(Track(x, _title_top(style, fmt, captions_at, short), tuple(items)))
     return tracks

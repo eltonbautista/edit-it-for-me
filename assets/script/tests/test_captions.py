@@ -222,8 +222,9 @@ def test_a_clip_without_a_transcript_still_takes_its_time():
 TALL = Format(360, 640, 30)
 
 
-def track(tmp_path, words, style="outline", position="bottom", color="#FFD400", fmt=TALL):
-    return captions.caption_track(captions.group_words(words), words, style, position, color, fmt, tmp_path / "cache")
+def track(tmp_path, words, style="outline", position="bottom", color="#FFD400", fmt=TALL, length=captions.FULL):
+    return captions.caption_track(captions.group_words(words, length), words, style, position, color, fmt,
+                                  tmp_path / "cache", length)
 
 
 def image(png: Path) -> np.ndarray:
@@ -277,9 +278,10 @@ def test_highlight_lays_right_to_left_words_from_the_right(tmp_path, monkeypatch
     "שלום חבר, מה שלומך היום", "مرحبا بكم في البرنامج", "Å̂̂̂̂̂̂̂ 🎉 'quoted' \\ 100% {x} <b> -->", " ".join(["so"] * 300),
 ])
 @pytest.mark.parametrize("style", ["outline", "box", "highlight"])
-def test_odd_and_very_long_text_stays_inside_the_frame(tmp_path, text, style):
+@pytest.mark.parametrize("length", [captions.FULL, captions.SHORT], ids=["full", "short"])
+def test_odd_and_very_long_text_stays_inside_the_frame(tmp_path, text, style, length):
     made = captions.caption_track([Caption(0, 1, text)], [Word(0, 1, text)], style, "bottom", "#FFD400", TALL,
-                                  tmp_path / "cache")
+                                  tmp_path / "cache", length)
     alpha = image(made.items[0][2])[..., 3]
     assert alpha.max() > 0 and not alpha[:, 0].any() and not alpha[:, -1].any()
     assert made.x >= 0 and made.y >= 0 and made.x + alpha.shape[1] <= 360 and made.y + alpha.shape[0] <= 640
@@ -298,6 +300,37 @@ def test_an_image_is_named_by_what_it_shows(tmp_path):
     assert name() == plain and name(color="#00FF00") == plain   # the colour is only the highlight's
     assert len({plain, name(style="box"), name(position="top"), name(fmt=Format(640, 360, 30)),
                 name(style="highlight"), name(style="highlight", color="#00FF00")}) == 6
+
+
+def drawn_rows(png: Path) -> np.ndarray:
+    """Which rows of a caption's image have white letters."""
+    rgba = image(png)
+    return np.where(((rgba[..., 3] == 255) & (rgba[..., :3].min(axis=2) > 240)).any(axis=1))[0]
+
+
+def test_a_few_words_at_a_time_are_one_line_of_larger_letters(tmp_path):
+    words = [w("I", 0, 0.2), w("use", 0.2, 0.4), w("it", 0.4, 0.6), w("here", 0.6, 1)]
+    full, short = (track(tmp_path, words, length=length).items[0][2] for length in (captions.FULL, captions.SHORT))
+    rows = drawn_rows(short)
+    assert np.ptp(rows) > 1.15 * np.ptp(drawn_rows(full))
+    assert len(rows) == np.ptp(rows) + 1   # no gap between two lines
+
+
+def test_a_few_words_never_become_two_lines(tmp_path):
+    text = "WWWWWWWWWWWWW WWWWWWWWWWWWWW"   # one "word" of a corrected transcript, too long for a line
+    made = captions.caption_track([Caption(0, 1, text)], [Word(0, 1, text)], "outline", "bottom", "#FFD400", TALL,
+                                  tmp_path / "cache", captions.SHORT)
+    rows = drawn_rows(made.items[0][2])
+    assert len(rows) == np.ptp(rows) + 1
+
+
+@pytest.mark.parametrize("style", ["outline", "highlight"])
+def test_a_few_words_are_shown_without_their_full_stop(tmp_path, style):
+    names = lambda last, length: [png.name for _, _, png in
+                                  track(tmp_path, [w("It", 0, 0.5), w(last, 0.5, 1)], style, length=length).items]
+    assert names("works.", captions.SHORT) == names("works", captions.SHORT)
+    assert names("works.", captions.FULL) != names("works", captions.FULL)
+    assert names("works?", captions.SHORT) != names("works", captions.SHORT)
 
 
 def test_captions_that_overlap_in_time_never_overlap_on_screen(tmp_path):
