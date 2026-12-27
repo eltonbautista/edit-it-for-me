@@ -1,5 +1,6 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import type { InputHTMLAttributes, KeyboardEvent } from 'react'
+import { holdsUnsaved } from '../hooks/beforeSwitch'
 
 type Props = Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'onBlur' | 'onKeyDown'> & {
   /** The saved value. The box shows it, and follows it, until something is typed. */
@@ -13,12 +14,14 @@ type Props = Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 
 /**
  * A text box that keeps a private draft and saves it on Enter or on leaving, only when it was changed; Escape puts the
  * saved value back. A value changed from outside never replaces what is being typed, and an untouched box never
- * writes. (In Vue: a local ref that is null until the input fires, with the template showing `draft ?? modelValue`.)
+ * writes. Closing the tab asks first while the draft is not saved. (In Vue: a local ref that is null until the input fires, with the template showing `draft ?? modelValue`.)
  */
 export function DraftBox({ value, onCommit, problem: saved = null, ...input }: Props) {
   /** `from` is the value typing started on: typing that ends up there again is no change. */
   const [draft, setDraft] = useState<{ text: string; from: string; problem: string | null } | null>(null)
   const problem = draft ? draft.problem : saved
+  const unsaved = draft !== null && draft.text !== draft.from && draft.text !== value
+  useEffect(() => (unsaved ? holdsUnsaved(() => true) : undefined), [unsaved])
 
   const commit = () => {
     if (!draft) return

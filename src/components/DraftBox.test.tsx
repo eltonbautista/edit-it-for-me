@@ -71,4 +71,41 @@ describe('DraftBox', () => {
     await userEvent.type(box, 'y')
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
   })
+
+  const closingAsks = () => {
+    const event = new Event('beforeunload', { cancelable: true })
+    window.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+
+  it.each(['{Enter}', '{Escape}', '{Backspace}'])('asks before the tab closes while something typed is not entered, until %s', async (key) => {
+    const { box } = show()
+    await userEvent.click(box)
+    expect(closingAsks()).toBe(false)
+    await userEvent.keyboard('!')
+    expect(closingAsks()).toBe(true)
+    await userEvent.keyboard(key)
+    expect(closingAsks()).toBe(false)
+  })
+
+  it('goes on asking about a text that is wrong and still on screen', async () => {
+    const { box } = show('', () => 'No good')
+    await userEvent.type(box, 'x{Enter}')
+    expect(closingAsks()).toBe(true)
+  })
+
+  it('stops asking when the value becomes what was typed', async () => {
+    const { box, rerender } = show()
+    await userEvent.type(box, '!')
+    rerender('saved!')
+    expect(closingAsks()).toBe(false)
+  })
+
+  it('stops asking when the box goes away', async () => {
+    const view = render(<DraftBox aria-label="Box" value="" onCommit={() => {}} />)
+    await userEvent.type(screen.getByRole('textbox'), 'x')
+    expect(closingAsks()).toBe(true)
+    view.unmount()
+    expect(closingAsks()).toBe(false)
+  })
 })
