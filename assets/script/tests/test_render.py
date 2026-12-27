@@ -1,3 +1,4 @@
+import json
 import os
 import shutil
 import subprocess
@@ -385,14 +386,35 @@ def test_colours_survive_the_render(tmp_path, matrix, rng, tagged, overlaid):
         assert np.abs(colour_at(picture, 30, 30) - (20, 200, 40)).max() <= 4
 
 
+def called(path: Path) -> list:
+    """What a file says its colours are: a player that is told of an HDR curve shows an ordinary picture wrongly."""
+    out = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-of", "json", "-show_entries",
+                          "stream=color_space,color_transfer,color_primaries", str(path)],
+                         check=True, capture_output=True, text=True).stdout
+    found = json.loads(out)["streams"][0]
+    return [found.get(name) for name in ("color_space", "color_transfer", "color_primaries")]
+
+
 def test_an_hdr_clip_still_renders(tmp_path):
     source = tmp_path / "hlg.mp4"
     ff("-f", "lavfi", "-i", "testsrc2=s=180x320:r=30:d=1", "-vf",
        "scale=out_color_matrix=bt2020:out_range=tv,format=yuv420p10le,"
        "setparams=colorspace=bt2020nc:color_primaries=bt2020:color_trc=arib-std-b67",
        "-c:v", "libx264", "-colorspace", "bt2020nc", "-color_primaries", "bt2020", "-color_trc", "arib-std-b67", str(source))
+    assert called(source) == ["bt2020nc", "arib-std-b67", "bt2020"]
     picture = render_picture([Shot(source, 0, 30)], SMALL, "crop", tmp_path / "cache", say=lambda s: None)
-    assert len(frame_times(picture)) == 30
+    assert len(frame_times(picture)) == 30 and called(picture) == ["bt709"] * 3
+
+
+@pytest.mark.parametrize("stream", ["", "colour_primaries=5:transfer_characteristics=6:matrix_coefficients=6",
+                                    "colour_primaries=9:transfer_characteristics=18"],
+                         ids=["not said", "as television was", "the stream says HDR and the file does not"])
+def test_the_reel_says_its_colours_are_bt709_whatever_the_clip_says(tmp_path, stream):
+    """ffmpeg 9 writes what the frames say into the file, whatever it is told to write."""
+    plain, source = clip(tmp_path / "plain.mp4", 1, sound=False), tmp_path / "a.mp4"
+    ff("-i", str(plain), "-c", "copy", *(["-bsf:v", f"h264_metadata={stream}"] if stream else []), str(source))
+    picture = render_picture([Shot(source, 0, 10)], SMALL, "crop", tmp_path / "cache", say=lambda _: None)
+    assert called(picture) == ["bt709"] * 3
 
 
 def filmed(path: Path, frames: int = 150) -> Path:

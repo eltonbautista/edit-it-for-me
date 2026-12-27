@@ -15,7 +15,8 @@ import layers  # noqa: E402
 import render  # noqa: E402
 from places import Format, behind_box, stand  # noqa: E402
 from render import Cutout, Insert, Panel, Shot, output_format, render_picture, standing  # noqa: E402
-from test_background import BRIGHT, DARK, ff, inner, made_up, near, outer, read, square, write  # noqa: E402
+from test_background import BRIGHT, DARK, inner, made_up, near, outer, read, square, write  # noqa: E402
+from test_render import called  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
 
@@ -163,6 +164,8 @@ def test_a_clip_is_read_once_however_many_pictures_are_put_behind_someone_in_a_s
     got = drawn(tmp_path, shots, [behind(blue, 5, 10, "left"), behind(blue, 15, 12, "right")], cut_out(tmp_path, masks))
 
     assert opened == [1] * 4      # before them, for each, and after them
+    for part in (tmp_path / ".reel-cache").glob("shot-*.mp4"):
+        assert called(part) == ["bt709"] * 3
     assert len(got) == 40
     for n in range(40):
         if 5 <= n < 27:

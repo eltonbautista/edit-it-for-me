@@ -3,12 +3,14 @@ render.py - the picture of a reel, exact to the frame.
 
 Each run of continuous footage is one "shot", encoded on its own to a whole number of frames and kept in the cache
 folder, so a second render only encodes what changed. The shots are then joined without encoding again.
-soundtrack.py cuts the sound to the same shots. The look (crop, blur, HDR) is reel_maker.py's.
+soundtrack.py cuts the sound to the same shots. The look (crop, blur, HDR) is reel_maker.py's. hdr.py has the colours of
+HDR clips.
 """
 import hashlib
 import json
 import math
 import os
+import re
 import subprocess
 import threading
 from bisect import bisect_right
@@ -21,14 +23,13 @@ from typing import Callable, Iterator, List, Mapping, Optional, Sequence, Set, T
 
 from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps, ImageStat
 
+import hdr
 import media
 import reel_maker
 from places import Box, Format, Place, behind_box, corner_box, panel_box, popup_box, round_half_up, stand
 
 CACHE = ".reel-cache"   # in the project folder; safe to delete
-VERSION = 7   # raise when the way a shot is encoded changes, so cached shots are made again
-HDR_FILTERS = ["zscale=t=linear:npl=100", "format=gbrpf32le", "zscale=p=bt709", "tonemap=hable:desat=0",
-               "zscale=t=bt709:m=bt709:r=tv", "format=yuv420p"]   # as in reel_maker.build_filters
+VERSION = 8   # raise when the way a shot is encoded changes, so cached shots are made again
 # the reel is bt709: a picture that says it uses one of these other colour matrices has its samples converted
 OTHER_MATRICES = {"smpte170m", "bt470bg", "smpte240m", "fcc", "bt2020nc", "bt2020c"}
 TO_BT709 = "scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int"
@@ -275,13 +276,27 @@ def trimmed(frames: int, fps: int, skip: int) -> List[str]:
             f"trim=start_frame={skip}:end_frame={skip + frames}", "setpts=PTS-STARTPTS"]
 
 
-def _decoded(frames: int, fmt: Format, tonemap: bool, convert: bool, skip: int) -> List[str]:
-    chain = trimmed(frames, fmt.fps, skip)
-    if tonemap:
-        chain += HDR_FILTERS   # comes out as bt709
-    elif convert:
-        chain.append(TO_BT709)
-    return chain
+def _in_a_filter(path: Path) -> str:
+    """A path as the value of a filter's option. ffmpeg reads it twice: as part of the graph, and then as an option."""
+    return re.sub(r"([\\'\[\],;])", r"\\\1", re.sub(r"([\\':])", r"\\\1", str(path)))
+
+
+def _to_bt709(stream: dict, cache: Path) -> List[str]:
+    """
+    The filters that give a video the reel's colours, by what ffprobe says of its picture; none when it has them. The
+    table an HDR one needs is written into `cache`.
+    """
+    transfer = stream.get("color_transfer")
+    if transfer in hdr.NITS:
+        table = cache / f"hdr-{transfer}.cube"
+        with replacing(table) as part:
+            part.write_text(hdr.table(transfer), encoding="ascii")
+        return ["scale=in_color_matrix=bt2020:out_range=pc:flags=accurate_rnd+full_chroma_int", "format=gbrp16le",
+                f"lut3d=file={_in_a_filter(table.resolve())}:interp=tetrahedral",
+                "setparams=color_primaries=bt709:color_trc=bt709", TO_BT709, "format=yuv420p"]
+    # RGB and palette pictures say "gbr" or nothing, and would be turned into bt601 numbers without being told
+    yuv = stream.get("pix_fmt", "").startswith(("yuv", "nv", "p0", "gray"))
+    return [TO_BT709] if not yuv or stream.get("color_space") in OTHER_MATRICES else []
 
 
 def _cropped(crop: str, since: int) -> str:
@@ -398,20 +413,16 @@ class _Source:
     width: int          # as shown: turned the way the phone was held, with square pixels
     height: int
     last: float         # when its last frame starts
-    hdr: bool
-    convert: bool       # its colours have to be turned into bt709 ones
+    colours: Tuple[str, ...]   # the filters that make them the reel's
 
 
-def _source(src: Path) -> _Source:
+def _source(src: Path, cache: Path) -> _Source:
     stream = _probe(src, "stream=width,height,sample_aspect_ratio,color_space,color_transfer,pix_fmt:"
                          "stream_side_data=rotation")["streams"][0]
     across, down = (int(part) for part in (stream.get("sample_aspect_ratio", "0:1").split(":")))
     square = {**stream, "width": round_half_up(stream["width"] * across / down) if across else stream["width"]}
     width, height = display_size(square)
-    # RGB and palette pictures say "gbr" or nothing, and would be turned into bt601 numbers without being told
-    yuv = stream.get("pix_fmt", "").startswith(("yuv", "nv", "p0", "gray"))
-    return _Source(width, height, last_frame_time(src), stream.get("color_transfer") in reel_maker.HDR_TRANSFERS,
-                   not yuv or stream.get("color_space") in OTHER_MATRICES)
+    return _Source(width, height, last_frame_time(src), tuple(_to_bt709(stream, cache)))
 
 
 def _seeking(src: Path, options: Sequence[str], seek: float) -> List[str]:
@@ -435,7 +446,7 @@ def footage_input(src: Path, seek_at: int, fps: int, last: float, copied: bool =
     return _seeking(src, options, seek), retime
 
 
-def _video_insert(n: int, insert: Insert, source: _Source, fmt: Format, fit: str, tonemap: bool,
+def _video_insert(n: int, insert: Insert, source: _Source, fmt: Format, fit: str,
                   copied: bool) -> Tuple[List[str], str, Tuple[int, int]]:
     """
     (ffmpeg input, filters that end in [i<n>], where to lay it) for a B-roll video as input number `n`.
@@ -449,12 +460,8 @@ def _video_insert(n: int, insert: Insert, source: _Source, fmt: Format, fit: str
     if copied:
         options = options + own_clock(insert.src, seek)
     chain = [f"{retime}fps={fmt.fps}:start_time=0", "tpad=stop_mode=clone:stop=-1",
-             f"trim=start_frame={first - seek_at}:end_frame={first - seek_at + insert.frames}", "setpts=PTS-STARTPTS"]
-    if tonemap and source.hdr:
-        chain += HDR_FILTERS
-    elif source.convert:
-        chain.append(TO_BT709)
-    chain.append("scale=trunc(iw*sar/2)*2:ih")   # square pixels, as it is shown
+             f"trim=start_frame={first - seek_at}:end_frame={first - seek_at + insert.frames}", "setpts=PTS-STARTPTS",
+             *source.colours, "scale=trunc(iw*sar/2)*2:ih"]   # square pixels, as it is shown
     x, y, done = 0, 0, "setsar=1,format=yuv420p,setparams=colorspace=bt709"
     if insert.placement == "corner":
         x, y, width, height = corner_box(fmt, source.width, source.height, insert.avoid)
@@ -819,7 +826,7 @@ def _views(views: Sequence[_View], lasts: Mapping[Path, float], fmt: Format, hid
 
 
 def _encode(shot: Shot, fmt: Format, views: Sequence[_View], lasts: Mapping[Path, float], fit: str,
-            under: Sequence[Tuple[Insert, Optional[_Source], Optional[_Front]]], tracks: Sequence[Track], tonemap: bool,
+            under: Sequence[Tuple[Insert, Optional[_Source], Optional[_Front]]], tracks: Sequence[Track],
             output: Path, encoders: _Encoders) -> None:
     """
     `under` are the shot's B-roll, lowest first, each with what is known of it (None: a still picture) and who stands in
@@ -839,7 +846,7 @@ def _encode(shot: Shot, fmt: Format, views: Sequence[_View], lasts: Mapping[Path
     try:
         for insert, source, front in under:
             if source:
-                options_in, chain, (x, y) = _video_insert(n, insert, source, fmt, fit, tonemap, copied)
+                options_in, chain, (x, y) = _video_insert(n, insert, source, fmt, fit, copied)
             else:
                 still = output.with_name(f"{output.stem}.{n}.png")
                 temporary.append(still)
@@ -880,11 +887,13 @@ def _encode(shot: Shot, fmt: Format, views: Sequence[_View], lasts: Mapping[Path
             chains.append(f"[{n}:v]scale=out_color_matrix=bt709:out_range=tv,format=yuva420p[o{n}]")
             chains.append(f"[v{layer}][o{n}]overlay={track.x}:{track.y},format=yuv420p[v{layer + 1}]")
             n, layer = n + 1, layer + 1
+        # ffmpeg 9 writes into the file what the frames say, and older ones what the options say
+        chains.append(f"[v{layer}]setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709[out]")
         with replacing(output) as part:
             progress = encoders.run(["ffmpeg", "-y", "-v", "error", "-progress", "pipe:1",
                                      "-filter_complex_threads", str(FILTER_THREADS),
                                      *inputs,
-                                     "-filter_complex", ";".join(chains), "-map", f"[v{layer}]", "-an",
+                                     "-filter_complex", ";".join(chains), "-map", "[out]", "-an",
                                      # not the clip's place, date or title: the shot may be sent on with the folder
                                      "-map_metadata", "-1", "-map_chapters", "-1",
                                      "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-threads", str(ENCODE_THREADS),
@@ -915,15 +924,8 @@ def render_picture(shots: Sequence[Shot], fmt: Format, fit: str, cache: Path,
     Shots in the cache that this render does not use are deleted.
     """
     cache.mkdir(parents=True, exist_ok=True)
-    can_tonemap = reel_maker.has_filter("zscale")
-    sources = {part.src for shot in shots for part in (shot.panels or (shot,))}
-    hdr = {src for src in sources if reel_maker.probe(src).is_hdr}
-    other = {src for src in sources
-             if any(s.get("color_space") in OTHER_MATRICES for s in _probe(src, "stream=color_space")["streams"])}
-    if hdr and not can_tonemap:
-        say("warning: HDR clips found but this ffmpeg has no zscale filter; "
-            "colours may look washed out. Install a full ffmpeg build to fix.")
-
+    colours = {src: _to_bt709(_probe(src, "stream=pix_fmt,color_space,color_transfer")["streams"][0], cache)
+               for src in {part.src for shot in shots for part in (shot.panels or (shot,))}}
     inserts = sorted(inserts, key=lambda insert: PLACEMENTS.index(insert.placement))   # keeps the order within each
     files: List[Path] = []
     missing = {}
@@ -962,19 +964,19 @@ def render_picture(shots: Sequence[Shot], fmt: Format, fit: str, cache: Path,
         laid = [(i, i.src.stat().st_size, i.src.stat().st_mtime_ns, *([i.spot, POPUP_LOOK] if i.placement == "popup" else []),
                  *([i.spot, BEHIND_LOOK, cutout.made_with, stood] if stood else []))
                 for i, stood in zip(under, stands)]
-        seen = []   # (footage, first frame, box, crop, tonemap) of each thing on screen
+        seen = []   # (footage, first frame, box, crop) of each thing on screen
         for n, part in enumerate(shot.panels or (shot,)):
             key = (whole, n) if shot.panels else whole
             box = panel_box(fmt, part.rect, avoid) if shot.panels else (0, 0, fmt.width, fmt.height)
-            seen.append((part.src, part.start, box, crops.get(key, ""), can_tonemap and part.src in hdr))
+            seen.append((part.src, part.start, box, crops.get(key, "")))
         # panels with their files' size and time, so that another camera file under the same name is noticed
         panels = [(str(src), src.stat().st_size, src.stat().st_mtime_ns, *rest) for src, *rest in seen] \
             if shot.panels else []
-        crop, tonemap = ("", can_tonemap and shot.src in hdr) if shot.panels else seen[0][3:]
+        crop = "" if shot.panels else seen[0][3]
         filmed = [src for src, *_ in seen] + [i.src for i in under if i.src.suffix.lower() not in media.PICTURE_SUFFIXES]
         # MPEG-TS beside another format used to start that one in the wrong place: such a shot is made again
         mixed = len({ts_start(src) is None for src in filmed}) > 1
-        name = cache_name("shot", shot.src, VERSION, shot.start, shot.frames, fmt, fit, crop, tonemap, drawn,
+        name = cache_name("shot", shot.src, VERSION, shot.start, shot.frames, fmt, fit, crop, drawn,
                           *([laid] if laid else []), *([panels] if panels else []),
                           *([behind.made_with] if behind else []), *(["own clocks"] if mixed else []),
                           *([(since, whole.frames)] if shot.frames < whole.frames else []))
@@ -988,10 +990,10 @@ def render_picture(shots: Sequence[Shot], fmt: Format, fit: str, cache: Path,
                     under[n] = _in_full(insert)
                     fronts.append(None)
                     continue
-                src, first, _, crop, tonemap = seen[0]
+                src, first, _, crop = seen[0]
                 first += insert.start
                 seek_at = seek_frame(keyframes(src), first, fmt.fps)
-                decoded = _decoded(insert.frames, fmt, tonemap, src in other, first - seek_at)
+                decoded = trimmed(insert.frames, fmt.fps, first - seek_at) + colours[src]
                 size, _ = people[src]
                 if stood.place:
                     filters = partial(_stood, decoded=decoded, frames=insert.frames, fmt=fmt, size=size, place=stood.place,
@@ -1003,10 +1005,10 @@ def render_picture(shots: Sequence[Shot], fmt: Format, fit: str, cache: Path,
             # nothing of the footage is seen under a picture that someone stands in front of: it is not read for that
             hidden = bool(fronts and fronts[0]) and under[0].frames == shot.frames
             views = []
-            for i, (src, first, box, crop, tonemap) in enumerate([] if hidden else seen):
+            for i, (src, first, box, crop) in enumerate([] if hidden else seen):
                 seek_at = seek_frame(keyframes(src), first, fmt.fps)
                 space = Format(box[2], box[3], fmt.fps)
-                decoded = _decoded(shot.frames, fmt, tonemap, src in other, first - seek_at)
+                decoded = trimmed(shot.frames, fmt.fps, first - seek_at) + colours[src]
                 matte = behind.matte(src, first - since, whole.frames) if behind else None
                 if matte is None:
                     plain = f"{','.join(decoded)},{_shaped(space, fit, crop, since)}"
@@ -1024,7 +1026,7 @@ def render_picture(shots: Sequence[Shot], fmt: Format, fit: str, cache: Path,
             missing[path] = (shot, views, under, over, fronts)
 
     videos = {i.src for job in missing.values() for i in job[2] if i.src.suffix.lower() not in media.PICTURE_SUFFIXES}
-    sources_of = {src: _source(src) for src in videos}
+    sources_of = {src: _source(src, cache) for src in videos}
     ends = {src: last_frame_time(src) for src in {part.src for _, views, _, _, fronts in missing.values()
                                                   for part in (*views, *filter(None, fronts))}}
     encoders = _Encoders()
@@ -1032,7 +1034,7 @@ def render_picture(shots: Sequence[Shot], fmt: Format, fit: str, cache: Path,
         try:
             running = {pool.submit(_encode, shot, fmt, views, ends, fit,
                                    [(i, sources_of.get(i.src), front) for i, front in zip(under, fronts)],
-                                   over, can_tonemap, path, encoders): shot
+                                   over, path, encoders): shot
                        for path, (shot, views, under, over, fronts) in missing.items()}
             for done, future in enumerate(as_completed(running), 1):
                 future.result()
@@ -1049,8 +1051,8 @@ def render_picture(shots: Sequence[Shot], fmt: Format, fit: str, cache: Path,
         reel_maker.run(["ffmpeg", "-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", str(listing), "-c", "copy", str(part)])
     listing.unlink()   # it holds full paths, which say whose computer this is
 
-    for still in stills.values():
-        still.unlink(missing_ok=True)
+    for made in (*stills.values(), *cache.glob("hdr-*.cube")):
+        made.unlink(missing_ok=True)
     for old in set(cache.glob("shot-*.*")) - set(files):   # not a short's folder, which has no dot
         old.unlink()
     return picture

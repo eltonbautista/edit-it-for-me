@@ -368,8 +368,10 @@ def test_a_colour_profile_leaves_see_through_parts_alone(tmp_path, profile):
 
 
 def test_an_hdr_video_is_brought_down_to_the_reels_colours(tmp_path, black):
-    ff("-f", "lavfi", "-i", "color=white:s=320x180:r=30:d=1", "-vf", "format=yuv420p10le", "-c:v", "libx264",
+    ff("-f", "lavfi", "-i", "color=white:s=320x180:r=30:d=1", "-vf",
+       "format=yuv420p10le,setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc", "-c:v", "libx264",
        "-color_primaries", "bt2020", "-color_trc", "arib-std-b67", "-colorspace", "bt2020nc", str(tmp_path / "hdr.mp4"))
+    assert "lut3d" in str(render._source(tmp_path / "hdr.mp4", tmp_path).colours)
     frame = drawn(tmp_path, [Shot(black, 0, 2)], [Insert(0, 2, tmp_path / "hdr.mp4", 0, "full")])[1]
     assert frame[90, 160] > 100
 

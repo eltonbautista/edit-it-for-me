@@ -134,6 +134,17 @@ graphic to the next. Where the footage cuts through a shoulder or the chest, the
 the speaker slides to the new side in 0.3 s; otherwise it is a cut. With nobody in the shot, or several cameras on screen, the
 graphic fills the frame.
 
+### Footage from a phone
+
+It is 4K, stored on its side, and HDR unless that is switched off. Under a graphic behind the speaker nothing of the footage
+shows, so each is encoded as a stretch of its own, on which the clip is read once: for the cut-out. With one stretch for them
+all it was read again for each, and three encodes at once took 7.3 GB for a 4K clip; now it is 2.7 GB.
+
+`hdr.py` gives HDR clips the colours of an ordinary picture. ffmpeg needs zscale for that, and Homebrew's has none. The same
+sum (the light of a 1000-nit screen, Hable's curve) is worked out for a table that ffmpeg's `lut3d` reads. It was checked
+on a clip from an iPhone. A brighter curve, one that leaves everything up to an ordinary picture's white as it is, was tried
+too. It burned out the sky in that clip, as a phone films brighter than the standards assume.
+
 ### Cards (`cards.py`)
 
 Drawn with Pillow at the render's size, in fonts that come with macOS (with fallbacks): `number`, `words`, `list` (one
