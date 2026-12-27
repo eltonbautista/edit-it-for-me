@@ -380,6 +380,12 @@ describe('EditPreview: graphics', () => {
     expect(sketch(container)).toBeNull()
   })
 
+  it('can be read in a sketch whatever the highlight colour is', () => {
+    const { container } = open(graphic({ look: 'words', lines: ['Consistency', 'beats talent'] }), { captionColor: '#000080' })
+    const { style } = sketch(container)!
+    expect(['--accent', '--on-accent', '--bright'].map((name) => style.getPropertyValue(name))).toEqual(['#000080', '#FFFFFF', '#FFFFFF'])
+  })
+
   it('behind whoever talks fills the frame', () => {
     const { container } = open(graphic({ look: 'number', lines: ['3 000', 'users'] }, { placement: 'behind', spot: 'left' }))
     expect(sketch(container)).toHaveAttribute('data-on')

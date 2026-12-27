@@ -15,6 +15,7 @@ import layers  # noqa: E402
 import media  # noqa: E402
 from render import output_format  # noqa: E402
 
+CASES = json.loads((Path(__file__).parent / "layers_cases.json").read_text(encoding="utf-8"))
 YELLOW = "#FFD400"
 SHAPES = ("9:16", "1:1", "16:9")
 SAID = {
@@ -128,6 +129,12 @@ def test_a_highlight_colour_that_can_not_be_read_is_not_used_for_words():
     assert cards.Sheet(100, 100, 1, "#F6F4E0", False).bright == cards.INK
     assert cards.Sheet(100, 100, 1, YELLOW, True).bright == YELLOW
     assert cards._on(YELLOW) == cards.INK and cards._on("#202080") == cards.WHITE
+
+
+@pytest.mark.parametrize("case", CASES["inks"]["cases"], ids=lambda case: case["accent"])
+def test_shared_cases_for_what_words_are_written_in(case):
+    assert cards._on(case["accent"]) == case["on"]
+    assert cards.Sheet(100, 100, 1, case["accent"], True).bright == case["bright"]
 
 
 # ---------------------------------------------------------------- the files

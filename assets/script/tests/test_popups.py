@@ -309,6 +309,28 @@ def test_there_are_never_more_than_the_file_can_hold(folder):
     assert len(got) == layers.MAX_LAYERS and in_file(folder) == got
 
 
+def test_a_short_leaves_the_file_with_no_more_than_it_can_hold(folder):
+    """The graphics of a clip that the short has its own for stay in the file too, next to those of a new clip."""
+    first = update(folder)
+    mine = [{"id": f"m{n}", "file": "other.mp4", "start": n, "end": n + 1, "kind": "angle", "show": "split"}
+            for n in range(layers.MAX_LAYERS - len(first) - 2)]
+    write(folder, [*mine, *first])
+    update(folder, "behind", clips={**talk(), "new.mp4": talk()[CLIP]}, main=False)
+    assert len(json.loads((folder / layers.FILE).read_text())["layers"]) <= layers.MAX_LAYERS
+    assert in_file(folder)[:len(mine)] == mine
+
+
+def test_a_short_has_its_own_also_when_the_file_is_full(folder):
+    """They are written nowhere, so what is in the file takes no room from them."""
+    first = update(folder)
+    mine = [{"id": f"m{n}", "file": "other.mp4", "start": n, "end": n + 1, "kind": "angle", "show": "split"}
+            for n in range(layers.MAX_LAYERS - len(first))]
+    write(folder, [*mine, *first])
+    got = update(folder, "behind", main=False)
+    assert got[:len(mine)] == mine and len(got) > len(mine)
+    assert in_file(folder) == [*mine, *first]
+
+
 def test_it_says_what_it_did(folder):
     told = []
     got = update(folder, told=told)
@@ -348,6 +370,25 @@ def test_a_new_picture_is_used_at_the_next_render(folder):
     assert not any("card" not in layer for layer in update(folder, clips=clips))
     picture(folder, "dashboard.png")
     assert [layer["media"] for layer in update(folder, clips=clips)] == ["dashboard.png"]
+
+
+def test_a_picture_that_is_damaged_later_comes_up_no_more(folder):
+    """Nobody asked for it by name, so it is no reason to stop a render."""
+    picture(folder, "dashboard.png")
+    clips = talk("This is the dashboard we built.")
+    assert [layer["media"] for layer in update(folder, clips=clips)] == ["dashboard.png"]
+    (folder / "dashboard.png").write_bytes((folder / "dashboard.png").read_bytes()[:40])
+    told = []
+    assert "dashboard.png" not in [layer["media"] for layer in update(folder, clips=clips, told=told)]
+    assert any("dashboard.png" in message for message in told)
+
+
+def test_a_picture_that_goes_while_they_are_looked_at_stops_nothing(folder, monkeypatch):
+    monkeypatch.setattr(popups, "pictures", lambda *_: ["dashboard.png"])
+    told = []
+    got = update(folder, clips=talk("This is the dashboard we built."), told=told)
+    assert "dashboard.png" not in [layer["media"] for layer in got]
+    assert any("dashboard.png" in message for message in told)
 
 
 # ---------------------------------------------------------------- in one version of the edit

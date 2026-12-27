@@ -1,4 +1,5 @@
-import { CARD_CHARS, CARD_LINES, CARD_LOOKS, cardFile, cardLines, cardText, drawings, LINES_OF, saidLines } from './cards'
+import cases from '../../assets/script/tests/layers_cases.json'
+import { CARD_CHARS, CARD_LINES, CARD_LOOKS, cardFile, cardInks, cardLines, cardText, drawings, LINES_OF, saidLines } from './cards'
 import type { Layer, MediaLayer } from './types'
 
 const graphic = (more: Partial<MediaLayer> = {}): MediaLayer => ({
@@ -73,6 +74,12 @@ describe('the file a card is drawn into', () => {
     const picture = graphic({ id: 'p', media: 'stills/logo.png', card: null })
     const layers: Layer[] = [graphic({ media: './graphics/card-1.png' }), picture, { ...picture, id: 'q', card: undefined }]
     expect([...drawings(layers)]).toEqual(['graphics/card-1.png'])
+  })
+})
+
+describe('what the words of a card are written in', () => {
+  it.each(cases.inks.cases)('is as in the render, where the highlight colour is $accent', ({ accent, on, bright }) => {
+    expect(cardInks(accent)).toEqual({ on, bright })
   })
 })
 

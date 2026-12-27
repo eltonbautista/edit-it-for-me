@@ -223,6 +223,11 @@ def test_a_graphic_that_makes_no_sense_is_refused_and_nothing_written(folder, ch
     assert why in message and "graphic 2" in message
 
 
+@pytest.mark.parametrize("nothing", [{"card": None}, {"media": None}, {"card": None, "media": None}])
+def test_a_graphic_of_null_is_none(folder, nothing):
+    assert 'needs a "card" or "media"' in not_added(folder, {"sentence": 1, **nothing})
+
+
 @pytest.mark.parametrize("text, why", [("{", "not JSON"), ("3", "a list"), ("[3]", "graphic 1"), ("[]", "nothing"), ("[" * 9999, "not JSON")])
 def test_what_is_not_a_list_of_graphics_is_refused(folder, monkeypatch, text, why):
     monkeypatch.setattr(sys, "stdin", io.StringIO(text))

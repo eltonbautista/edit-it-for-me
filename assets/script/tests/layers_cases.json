@@ -156,5 +156,16 @@
       { "name": "a short lower third in a square reel", "aspect": "1:1", "resolution": 720, "media": [301, 201], "captions": null, "lowerThird": 200, "box": [474, 546, 216, 144] },
       { "name": "a short lower third in a 4:5 reel", "aspect": "4:5", "resolution": 2160, "media": [500, 500], "captions": null, "lowerThird": 300, "box": [1426, 1966, 648, 648] }
     ]
+  },
+  "inks": {
+    "about": "What the words of a graphic are written in, for a highlight colour: `on` it, and in it on a dark graphic, `bright`, or in white where it could hardly be read.",
+    "cases": [
+      { "accent": "#FFD400", "on": "#15171C", "bright": "#FFD400" },
+      { "accent": "#ff8800", "on": "#15171C", "bright": "#ff8800" },
+      { "accent": "#C02020", "on": "#FFFFFF", "bright": "#C02020" },
+      { "accent": "#000080", "on": "#FFFFFF", "bright": "#FFFFFF" },
+      { "accent": "#111111", "on": "#FFFFFF", "bright": "#FFFFFF" },
+      { "accent": "#FFFFFF", "on": "#15171C", "bright": "#FFFFFF" }
+    ]
   }
 }

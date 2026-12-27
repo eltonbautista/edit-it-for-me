@@ -544,13 +544,14 @@ def _faces(shots: Sequence, fmt, sizes: Dict[Path, Tuple[int, int]], avoid: Sequ
 def _over_somebody(placed: Sequence, pictured: Sequence, folder: Path, fmt, cache: Path, say: Callable[[str], None]) -> List:
     """
     What is laid over the reel, without the graphics that came by themselves to go behind whoever talks, where nobody
-    is seen: there they would hide the footage. One the user has put there fills the frame.
+    is seen: there they would hide the footage. One the user has put there fills the frame, and so does any over
+    several cameras at once.
     """
     m = _imports()
     parts = {n: m["render"].standing(pictured, m["layers"].inserts([p], fmt, folder, None)) for n, p in enumerate(placed)
-             if p.layer.get("auto") is True and p.layer["placement"] == "behind"}
+             if p.layer.get("auto") is True and p.layer.get("placement") == "behind"}
     empty = set(m["background"].empty([part for each in parts.values() for part in each], fmt.fps, cache, say)) if parts else set()
-    alone = {n for n, each in parts.items() if empty.issuperset(each)}
+    alone = {n for n, each in parts.items() if each and empty.issuperset(each)}
     if alone:
         names = sorted({placed[n].layer["file"] for n in alone})
         say(f"Note: nobody is seen in {', '.join(names)} where {len(alone)} graphic(s) would go behind them, so those are left out")

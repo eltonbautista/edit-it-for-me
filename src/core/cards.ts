@@ -40,6 +40,29 @@ export const cardFile = () => `graphics/card-${newId()}.png`
 export const drawings = (layers: Layer[]): Set<string> =>
   new Set(layers.filter(isCard).map((layer) => nameOf(layer.media)))
 
+const INK = '#15171C'
+const WHITE = '#FFFFFF'
+const NIGHT = '#111318'
+
+/** How light a colour looks, 0 to 1 (WCAG's relative luminance), and the contrast between two. */
+function light(colour: string): number {
+  const [r, g, b] = [1, 3, 5].map((at) => {
+    const part = parseInt(colour.slice(at, at + 2), 16) / 255
+    return part <= 0.04045 ? part / 12.92 : ((part + 0.055) / 1.055) ** 2.4
+  })
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b
+}
+const contrast = (one: string, other: string): number => {
+  const [low, high] = [light(one), light(other)].sort((a, b) => a - b)
+  return (high + 0.05) / (low + 0.05)
+}
+
+/** What to write in on the highlight colour, and in it on a dark card: white where it could hardly be read there. */
+export const cardInks = (accent: string) => ({
+  on: contrast(WHITE, accent) > contrast(INK, accent) ? WHITE : INK,
+  bright: contrast(accent, NIGHT) >= 3 ? accent : WHITE,
+})
+
 /** The most characters put on a line of a new card. */
 const SAID_CHARS = 28
 

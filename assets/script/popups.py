@@ -295,11 +295,23 @@ def _theirs(there: Sequence[dict], clip: str) -> List[Span]:
             and (layer["kind"] == "media" or (layer["kind"] == "title" and layer["style"] in layers.TITLE_PLACES[0]))]
 
 
-def _made_from(heard: Mapping[str, Any], names: Sequence[str], s: Mapping[str, Any], fmt: Format) -> str:
+def _told_apart(folder: Path, names: Sequence[str]) -> List[Tuple[str, int, int]]:
+    """The pictures, each told from another one put in its place. One that has just gone is left out."""
+    out = []
+    for name in names:
+        try:
+            stat = (folder / name).stat()
+        except OSError:
+            continue
+        out.append((name, stat.st_size, stat.st_mtime_ns))
+    return out
+
+
+def _made_from(heard: Mapping[str, Any], files: Sequence[Tuple[str, int, int]], s: Mapping[str, Any], fmt: Format) -> str:
     look = s["popups"]
     shape = (s["aspect"], s["fit"]) if look == "above" else is_wide(fmt)   # where the head is counts for a popup only
     words = [(word["start"], word["end"], word["text"]) for word in heard["words"]]
-    made_of = (VERSION, look, shape, heard.get("language"), list(names), words)
+    made_of = (VERSION, look, shape, heard.get("language"), files, words)
     return hashlib.sha1(repr(made_of).encode("utf-8", "surrogatepass")).hexdigest()
 
 
@@ -351,29 +363,31 @@ def update(folder: Path, found: Sequence[dict], clips: Mapping[str, Mapping[str,
         return layers.shown(found, look)
     record = _record(folder) if (folder / layers.FILE).exists() else {}
     names = pictures(folder, s)
-    sources = {clip: _made_from(heard, names, s, fmt) for clip, heard in clips.items() if heard.get("words")}
+    files = _told_apart(folder, names)
+    sources = {clip: _made_from(heard, files, s, fmt) for clip, heard in clips.items() if heard.get("words")}
     stale = [clip for clip, source in sources.items() if record.get(clip, {}).get("from") != source]
     if not stale:
         return list(found)
 
     found = layers.load(folder)   # again: transcribing takes minutes, in which the user may have changed something
     kept = [layer for layer in found if not (layer.get("auto") is True and any(layers.is_of(layer, clip) for clip in stale))]
+    writes = [clip for clip in stale if main or clip not in record]
+    others = [layer for layer in found if layer.get("auto") is True and layer not in kept
+              and not any(layers.is_of(layer, clip) for clip in writes)]   # of clips this version has its own for
     gone = {clip: _gone(record.get(clip), found) for clip in stale}
     plans = {clip: choose(_found(folder, clips[clip], names, say), look,
                           [*(tuple(span) for span in gone[clip][look]), *_theirs(found, clip)]) for clip in stale}
     plans = _weakest_out(plans, max(0, min(MOST, layers.MAX_LAYERS - len(kept))))
+    plans.update(_weakest_out({clip: plans[clip] for clip in writes}, max(0, layers.MAX_LAYERS - len(kept) - len(others))))
     taken = {layer["id"] for layer in kept}
     new = {clip: _as_layers(clip, plan, look, spots(plan, look, is_wide(fmt), room(clip) if plan and look == "above" else ""),
                             taken) for clip, plan in plans.items()}
 
-    writes = [clip for clip in stale if main or clip not in record]
     if writes and (any(new[clip] for clip in writes) or len(kept) < len(found)):
         for clip in writes:
             if new[clip]:
                 say(f"Placed {len(new[clip])} graphic(s) on what is said in {clip}")
             record[clip] = {"from": sources[clip], "look": look, "gone": gone[clip],
                             "placed": {layer["id"]: [layer["start"], layer["end"]] for layer in new[clip]}}
-        others = [layer for layer in found if layer.get("auto") is True and layer not in kept
-                  and not any(layers.is_of(layer, clip) for clip in writes)]   # of clips this version has its own for
         _write(folder, [*kept, *others, *(layer for clip in writes for layer in new[clip])], record, made)
     return [*kept, *(layer for clip in stale for layer in new[clip])]

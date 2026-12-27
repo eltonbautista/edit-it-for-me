@@ -234,8 +234,9 @@ button:disabled { cursor: not-allowed; opacity: 0.5; }
 .sketch__words { width: 88%; display: flex; flex-direction: column; justify-content: center; }
 .broll--behind > .sketch__words, .broll--full > .sketch__words { position: absolute; }
 .sketch__line { overflow-wrap: anywhere; }
-.sketch--number .sketch__line:first-child { color: var(--accent); }
-.sketch--words .sketch__line:last-child, .sketch--steps .sketch__line:last-child { align-self: center; border-radius: 1cqmin; padding: 0 0.3em; background: var(--accent); }
+.sketch--number .sketch__line:first-child { color: var(--bright); }
+.sketch--words .sketch__line:last-child, .sketch--steps .sketch__line:last-child { align-self: center; border-radius: 1cqmin; padding: 0 0.3em; background: var(--accent);
+  color: var(--on-accent); }
 .sketch--list { text-align: start; counter-reset: thing; }
 .sketch--list .sketch__line + .sketch__line { counter-increment: thing; }
 .sketch--list .sketch__line + .sketch__line::before { content: counter(thing) '  '; color: #6b7079; }

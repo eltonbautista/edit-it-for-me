@@ -1306,6 +1306,20 @@ def test_graphics_that_come_by_themselves_never_hide_footage_nobody_is_in(projec
     assert any("nobody is seen" in m for m in log) and "fills the frame" not in log[-1]
 
 
+def test_over_several_cameras_those_that_come_by_themselves_fill_the_frame(tmp_path):
+    from layers import Placed
+    from render import Format, Panel, Shot
+    one, other = tmp_path / "a.mp4", tmp_path / "b.mp4"
+    split = Shot(one, 0, 90, (Panel(one, 0, (0, 0, 1, 0.5)), Panel(other, 0, (0, 0.5, 1, 0.5))))
+    graphic = {"id": "g", "file": "a.mp4", "start": 0, "end": 2, "kind": "media", "media": "graphics/g.png", "from": 0,
+               "card": {"look": "words", "lines": ["Hi"]}, "placement": "behind", "auto": True}
+    title = {"id": "t", "file": "a.mp4", "start": 0, "end": 2, "kind": "title", "text": "Hi", "style": "headline", "auto": True}
+    placed = [Placed(graphic, 0, 60), Placed(title, 0, 60)]   # a mark someone gave a title means nothing
+    log, say = messages()
+    assert reel._over_somebody(placed, [split], tmp_path, Format(1080, 1920, 30), tmp_path, say) == placed
+    assert log == []
+
+
 def test_an_opening_title_keeps_off_the_face(project, monkeypatch):
     asked = []
 

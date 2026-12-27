@@ -209,7 +209,7 @@ def _read(folder: Path, edit: script.Edit, clips: Sequence[str], wanted: object,
     number, count = wanted.get("sentence"), len(edit.sentences)
     if not (isinstance(number, int) and not isinstance(number, bool) and 1 <= number <= count):
         raise SystemExit(f'"sentence" must be the number of one: there are {count}')
-    if ("card" in wanted) == ("media" in wanted):
+    if (wanted.get("card") is None) == (wanted.get("media") is None):
         raise SystemExit('it needs a "card" or "media", and not both')
     seconds = wanted.get("seconds")
     if seconds is not None and not (settings.is_number(seconds) and 0 < seconds <= LONGEST):
@@ -220,7 +220,8 @@ def _read(folder: Path, edit: script.Edit, clips: Sequence[str], wanted: object,
     if not all(isinstance(text, str) and _plain(text) for text in texts) or several and not texts:
         raise SystemExit('"at" must be words of the sentence')
     problem = layers.problem({"id": "new", "file": "clip", "start": 0, "end": 1, "kind": "media", "from": wanted.get("from", 0),
-                              "media": wanted.get("media", cards.name_for("new")), "card": card, "placement": placement,
+                              "media": cards.name_for("new") if card is not None else wanted["media"], "card": card,
+                              "placement": placement,
                               "spot": wanted.get("spot")})
     if problem:
         raise SystemExit(problem)

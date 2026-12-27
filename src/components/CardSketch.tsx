@@ -1,4 +1,5 @@
 import type { CSSProperties } from 'react'
+import { cardInks } from '../core/cards'
 import type { CardLayer } from '../core/cards'
 import { brollBox, cardSpace, spotOf } from '../core/layers'
 import type { Size, Strip } from '../core/layers'
@@ -21,6 +22,7 @@ const LINE = 1.25
  */
 export function CardSketch({ layer, frame, avoid }: { layer: CardLayer; frame: Size; avoid: Strip[] }) {
   const { captionColor } = useProject().state.settings
+  const inks = cardInks(captionColor)
   const { placement, card } = layer
   const { look } = card
   const space = cardSpace(frame, layer)
@@ -43,7 +45,7 @@ export function CardSketch({ layer, frame, avoid }: { layer: CardLayer; frame: S
 
   return (
     <div className={`broll broll--${placement} sketch sketch--${look}${popup ? ' broll--boxed' : ''}`} data-on="" data-spot={spotOf(layer) ?? undefined}
-      style={{ '--accent': captionColor, ...(box && boxStyle(box, frame)) } as CSSProperties}>
+      style={{ '--accent': captionColor, '--on-accent': inks.on, '--bright': inks.bright, ...(box && boxStyle(box, frame)) } as CSSProperties}>
       <div className="sketch__words" style={popup ? undefined : boxStyle(space, frame)}>
         {lines.map(({ text, size }, i) => (
           <div key={i} className="sketch__line" dir="auto" style={{ fontSize: `${size * scale}cqmin` }}>{text}</div>
