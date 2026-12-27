@@ -27,6 +27,7 @@ from typing import Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from PIL import Image, ImageDraw, ImageFont, features
 
+import english
 import models
 from settings import printable
 from render import Format, Shot, Track, cached, round_half_up, replacing
@@ -37,7 +38,9 @@ SURE_WORDS = 8           # and heard at least this many of them
 LOGPROB_MIN = -1.0       # Whisper's average confidence in its words
 COMPRESSION_MAX = 2.4    # text that repeats itself is the classic sign of a hallucination
 REPEAT_MAX = 0.34        # three or more words with this few different ones is a loop, not speech
-LANGUAGE_MIN = 0.5       # with no language given, Whisper must be at least this sure of the one it detects
+LANGUAGE_MIN = 0.5       # with no language given, and Whisper less sure than this of the one it detects, only what it is
+                         # sure of counts: the rest may be noise
+ALIKE = 0.75             # of the words of what was heard are in it when it is heard again: it is no translation
 
 
 @dataclass(frozen=True)
@@ -126,6 +129,11 @@ def repetitive(text: str) -> bool:
     return len(words) >= 3 and len(set(words)) / len(words) <= REPEAT_MAX
 
 
+def _sure(segment: dict, heard: int) -> bool:
+    """Whether Whisper was sure of the words of a segment, and heard enough of them in that half minute."""
+    return heard >= SURE_WORDS and segment.get("avg_logprob", 0.0) >= SURE_LOGPROB
+
+
 def usable(segment: dict, heard: int = 0) -> bool:
     """
     Whether a Whisper segment (a dict with text and its confidence numbers) is believable speech. heard is how many
@@ -134,8 +142,7 @@ def usable(segment: dict, heard: int = 0) -> bool:
     text = segment.get("text", "").strip()
     if not any(c.isalpha() for c in text):
         return False
-    sure = heard >= SURE_WORDS and segment.get("avg_logprob", 0.0) >= SURE_LOGPROB
-    if segment.get("no_speech_prob", 0.0) > NO_SPEECH_MAX and not sure:
+    if segment.get("no_speech_prob", 0.0) > NO_SPEECH_MAX and not _sure(segment, heard):
         return False
     if segment.get("avg_logprob", 0.0) < LOGPROB_MIN:
         return False
@@ -174,11 +181,17 @@ def _half_minute(segment: dict) -> Tuple:
     return tuple(segment.get(key) for key in ("no_speech_prob", "avg_logprob", "compression_ratio"))
 
 
-def words_of(segments: Sequence[dict]) -> List[Word]:
-    """The words of the usable segments, in order. A segment without word timings becomes one word per segment."""
+def _heard_in_each(segments: Sequence[dict]) -> Counter:
+    """How many words there are in each half minute."""
     heard: Counter = Counter()
     for seg in segments:
         heard[_half_minute(seg)] += len(seg.get("words") or seg.get("text", "").split())
+    return heard
+
+
+def words_of(segments: Sequence[dict]) -> List[Word]:
+    """The words of the usable segments, in order. A segment without word timings becomes one word per segment."""
+    heard = _heard_in_each(segments)
     out: List[Word] = []
     for seg in segments:
         if not usable(seg, heard[_half_minute(seg)]):
@@ -316,15 +329,38 @@ def whisper_segments(path: Path, model_name: str, language: Optional[str], promp
         model = models.whisper(model_name)
     except ImportError:
         sys.exit("captions need faster-whisper: pip install -r assets/script/requirements.txt")
-    # hotwords, not initial_prompt: without conditioning on earlier text, initial_prompt only reaches the first 30 s
-    segments, info = model.transcribe(str(path), language=language, word_timestamps=True, vad_filter=True,
-                                      condition_on_previous_text=False, hotwords=prompt)
-    if language is None and info.language_probability < LANGUAGE_MIN:
-        return []   # Whisper could not even tell what language it is: there is no speech to caption
-    return [{"start": s.start, "end": s.end, "text": s.text, "language": info.language, "no_speech_prob": s.no_speech_prob,
-             "avg_logprob": s.avg_logprob, "compression_ratio": s.compression_ratio,
-             "words": [{"start": w.start, "end": w.end, "word": w.word} for w in (s.words or [])]}
-            for s in segments]
+
+    def hear(language: Optional[str]) -> List[dict]:
+        # hotwords, not initial_prompt: without conditioning on earlier text, initial_prompt only reaches the first 30 s
+        segments, info = model.transcribe(str(path), language=language, word_timestamps=True, vad_filter=True,
+                                          condition_on_previous_text=False, hotwords=prompt)
+        heard = [{"start": s.start, "end": s.end, "text": s.text, "language": info.language,
+                  "no_speech_prob": s.no_speech_prob, "avg_logprob": s.avg_logprob,
+                  "compression_ratio": s.compression_ratio,
+                  "words": [{"start": w.start, "end": w.end, "word": w.word} for w in (s.words or [])]}
+                 for s in segments]
+        if language is None and info.language_probability < LANGUAGE_MIN:   # noise, or someone with an accent
+            count = _heard_in_each(heard)
+            heard = [seg for seg in heard if _sure(seg, count[_half_minute(seg)])]
+        return heard
+
+    heard = hear(language)
+    if language is None and heard and heard[0]["language"] != "en":
+        said = [word.text for word in words_of(heard)]
+        if english.spoken(said):   # it goes by the sound, and takes English with an accent for something else
+            again = hear("en")
+            if _alike(said, [word.text for word in words_of(again)]):
+                return again
+    return heard
+
+
+def _alike(said: Sequence[str], again: Sequence[str]) -> bool:
+    """
+    Whether the same was heard again, but for a few words. Asked for English, Whisper translates what is in another
+    language, and is just as sure of it.
+    """
+    one, other = Counter(map(english.plain, said)), Counter(map(english.plain, again))
+    return sum((one & other).values()) >= ALIKE * sum(one.values())
 
 
 NO_MODEL = 3   # the child's exit status when there is no model to hear with
