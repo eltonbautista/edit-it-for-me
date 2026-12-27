@@ -1273,19 +1273,24 @@ def _squashed(text: str) -> str:
     return "".join(ch for ch in unicodedata.normalize("NFKC", text).casefold() if ch.isalnum())
 
 
-def _name_of(picture: str) -> str:
-    """What a picture is called, without what says nothing about what it is of: "IMG", a date, "final"."""
+def names_of(picture: str) -> List[str]:
+    """
+    What a picture may be called when someone speaks: with the numbers in its name ("gpt4"), and without, as they often
+    only count. Without what says nothing about what it is of: "IMG_2231", a date, "final2". [] when nothing is left.
+    """
     stem = unicodedata.normalize("NFC", PurePosixPath(picture).stem)
-    words = re.findall(r"[^\W\d_]+", re.sub(r"(?<=[^\W\d_A-Z])(?=[A-Z])", " ", stem))
-    return _squashed("".join(word for word in words if word.lower() not in NAMELESS))
+    parts = re.findall(r"[^\W_]+", re.sub(r"(?<=[^\W\d_A-Z])(?=[A-Z])", " ", stem))
+    letters = [re.sub(r"\d", "", part) for part in parts]
+    kept = [n for n, word in enumerate(letters) if word.lower() not in NAMELESS]
+    names = [_squashed("".join(which[n] for n in kept)) for which in (parts, letters)]
+    return [name for name in dict.fromkeys(names) if len(name) > 1 and name not in STOPPERS and not name.isdigit()]
 
 
 def _pictures(tokens: Sequence[Token], pictures: Sequence[str]) -> List[Idea]:
     """Each time the name of a picture is said. Of several with one name, the next one each time."""
     called: Dict[str, List[str]] = {}
     for picture in pictures:
-        name = _name_of(picture)
-        if len(name) > 1 and name not in STOPPERS:
+        for name in names_of(picture):
             called.setdefault(name, []).append(picture)
     forms = {form: name for name in called for form in (name, name + "s", name + "es")}
     forms.update({name[:-1]: name for name in called if name.endswith("s") and len(name) > 3 and name[:-1] not in forms})

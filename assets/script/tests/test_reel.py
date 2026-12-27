@@ -1273,11 +1273,27 @@ def test_the_watch_does_not_render_again_for_the_graphics_it_placed_itself(proje
     assert {"reel.mp4", "same.mp4"} <= set(count[-1])
 
 
-def test_a_new_picture_is_noticed_when_the_look_is_only_on_the_command(project):
-    before = reel.snapshot(project, {"look": "above"})
+def test_a_look_on_the_command_is_kept_as_the_apps_button_keeps_it(project, monkeypatch, capsys):
+    """Or the app would show the project without it, and while --watch runs it could not be changed there."""
+    path, seen = project / "reel.settings.json", []
+    path.write_text('{"fit": "blur", "later": 1}')
+    monkeypatch.setenv("REEL_NO_REEXEC", "1")
+    monkeypatch.setattr(reel.signal, "signal", lambda *_: None)
+    monkeypatch.setattr(reel, "render_all", lambda folder, overrides: seen.append((overrides, json.loads(path.read_text()))))
+    reel.main([str(project), "--look", "behind", "--no-captions"])
+    (overrides, kept), = seen
+    assert (kept["popups"], kept["captionLength"], kept["fit"], kept["later"]) == ("behind", "short", "blur", 1)
+    assert "look" not in overrides and overrides["captions"] is False   # this one is for the one run, as it was
+    assert "reel.settings.json" in capsys.readouterr().out
+    before = path.stat().st_mtime_ns
+    reel.main([str(project), "--look", "behind"])
+    assert path.stat().st_mtime_ns == before and not capsys.readouterr().out
+
+
+def test_a_picture_that_is_not_to_come_up_is_no_change(project):
+    before = reel.snapshot(project)
     Image.new("RGB", (40, 40), "red").save(project / "users.png")
-    assert reel.snapshot(project, {"look": "above"}) != before
-    assert reel.snapshot(project) == {name: when for name, when in reel.snapshot(project).items() if name != "users.png"}
+    assert reel.snapshot(project) == before
 
 
 def test_graphics_that_come_by_themselves_never_hide_footage_nobody_is_in(project, cut_out, monkeypatch):

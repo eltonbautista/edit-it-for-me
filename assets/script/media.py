@@ -12,7 +12,7 @@ import subprocess
 from dataclasses import replace
 from functools import lru_cache
 from pathlib import Path
-from typing import Callable, Iterable, List, Optional, Sequence, Tuple
+from typing import IO, Callable, Iterable, List, Optional, Sequence, Tuple, Union
 
 from PIL import Image, ImageCms, ImageOps
 
@@ -28,7 +28,7 @@ MAX_PIXELS = 50_000_000   # a 48 megapixel phone photo fits; decoding takes 4 by
 RENDERS = re.compile(r"reel(_before\d*|_narrated(\.part)?|_captioned)?\.mp4")
 
 
-def picture(path: Path) -> Image.Image:
+def picture(path: Union[Path, IO[bytes]]) -> Image.Image:
     """
     A still picture as it is meant to be seen: the way up its camera held it, in sRGB, with any see-through parts.
     Raises ValueError saying what is wrong with it.

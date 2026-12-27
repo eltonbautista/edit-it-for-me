@@ -1,4 +1,4 @@
-/** The creator looks: several options at once. A copy of LOOK and with_look in assets/script/settings.py: change them together. */
+/** The creator looks: several options at once. A copy of LOOK and look_text in assets/script/settings.py: change them together. */
 import type { ReelSettings } from './types'
 
 /** Where the pictures and graphics of a look come up. */

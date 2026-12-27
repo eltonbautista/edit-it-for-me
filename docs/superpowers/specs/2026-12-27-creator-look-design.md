@@ -65,10 +65,10 @@ artwork, and picking stock photos automatically (see Approaches).
 **Where pictures come from**
 
 1. **The user's folder, and an explicit command to fetch one (chosen).** `pictures.py` takes a screenshot of a page whose
-   link it is given, or finds a free-licence photo for words it is given.
-2. **Search the web for every noun said.** It would send the user's words to someone else. The one good free source,
-   Openverse, allows 10 searches a day without an account, and pictures picked by one word are often wrong. A wrong
-   picture is worse than none.
+   link it is given, or finds a free-licence photo for words it is given. Photos come from Wikimedia Commons, which needs no
+   account (Openverse allows 10 searches a day without one). Only those that ask for nothing, or for the maker's name, are used.
+2. **Search the web for every noun said.** It would send the user's words to someone else, and pictures picked by one word are
+   often wrong. A wrong picture is worse than none.
 
 **How the speaker is cut out**
 
@@ -96,7 +96,8 @@ artwork, and picking stock photos automatically (see Approaches).
 `exports/` keeps full-line subtitles whatever `captionLength` says: players show those better.
 
 The app's **Creator look** buttons set these together with captions on and pauses out. `reel.py --look above|behind`
-does the same for one run.
+does the same, and keeps it in `reel.settings.json` as the buttons do. For one run only, the app and the other commands would
+show the project without the look, and with `--watch` it would go against what is picked in the app.
 
 ### Layers
 
@@ -133,7 +134,7 @@ graphic fills the frame.
 
 Drawn with Pillow at the render's size, in fonts that come with macOS (with fallbacks): `number`, `words`, `list` (one
 more line each time), `versus`, `steps`, `quote`, `chat`, `search`, `emoji`. Two colour schemes, paper and night, and the
-project's highlight colour.
+project's highlight colour. What no layer names any more is deleted by the next render of the main video.
 
 ### The planner (`popups.py`)
 
@@ -147,14 +148,18 @@ It is worked out again when what it is made from changes (the words, the look, t
 
 ### Claude
 
-`popups.py FOLDER` lists the sentences with what is on each. `popups.py FOLDER --add -` reads what to show and on which words, as
-JSON, and works out the rest. `pictures.py` fetches a page or a photo. The skill says when to use which.
+`graphics.py FOLDER` lists the sentences with what is on each. `graphics.py FOLDER --add -` reads what to show and on which
+words, as JSON, and works out the rest; `--remove` takes some away. It is a file of its own because it goes by the sentences
+of `script.py`, which needs `reel.py`, which needs `popups.py`. An automatic graphic makes way for one added; one that someone
+placed never does. `pictures.py` fetches a page or a photo into `pictures/` and notes whose it is in `pictures/credits.txt`.
+The skill says when to use which.
 
 ### The app
 
 Creator look buttons and the new options; the B-roll box gets the new placements and spots and, for a card, its words. The
 preview shows popups where the render puts them. For "behind" it shows the graphic with the video in a box at the speaker's
-side, since cutting out happens only in the render.
+side, since cutting out happens only in the render. A new graphic starts at the spot of the nearest one of its kind on that
+clip, so that it doesn't land on the face in a close-up.
 
 ## Risks
 

@@ -324,7 +324,7 @@ class Edit:
     lengths: List[float]
 
 
-def _render_command(folder: Path) -> str:
+def render_command(folder: Path) -> str:
     """The end of a message that sends the reader to the render, with the folder quoted for a terminal."""
     if any(unicodedata.category(c) == "Cc" for c in str(folder)):
         return ("no command can be given for this folder: its path has characters that can't be typed, so rename "
@@ -340,7 +340,7 @@ def read(folder: Path, short: Optional[str]) -> Edit:
     version = shorts.version(short)
     path = settings.own_file(folder, version.cuts)
     if not path.is_file():
-        raise SystemExit(f"There is no {version.cuts}: rendering makes one: {_render_command(folder)}")
+        raise SystemExit(f"There is no {version.cuts}: rendering makes one: {render_command(folder)}")
     raw = path.read_bytes()
     try:
         cuts, trailing = parse_cuts(raw.decode("utf-8"), version.cuts)
@@ -371,7 +371,7 @@ def read(folder: Path, short: Optional[str]) -> Edit:
         clips[cut.file] = transcribe.clip_name(folder, folder / cut.file)
     if silent:
         raise SystemExit(f"No transcript for {', '.join(silent)} (or the clip has changed since). Rendering makes it: "
-                         f"{_render_command(folder)}")
+                         f"{render_command(folder)}")
     lengths = []
     for cut in cuts:
         end = seconds[cut.file]   # as the render does: an end past the clip's stops there
@@ -386,17 +386,31 @@ def _stamp(seconds: float) -> str:
     return f"{tenths // 600}:{tenths % 600 / 10:04.1f}"
 
 
+def told(edit: Edit, n: int) -> str:
+    """The sentence of this number as it is listed."""
+    sentence = edit.sentences[n - 1]
+    if sentence.words:
+        speaker = sentence.words[0].word.get("speaker")
+        who = f"{captions.printable(speaker)}: " if isinstance(speaker, str) else ""
+        said = who + words_of(sentence)
+    else:
+        file = captions.printable(edit.cuts[sentence.cut].file)
+        said = f"(no speech, {sentence.seconds:.1f} s of {file})"
+    return f"[{n}] {_stamp(sentence.at)} {said}"
+
+
+def words_of(sentence: Sentence) -> str:
+    return " ".join(filter(None, (captions.printable(said.word["text"]) for said in sentence.words)))
+
+
+def ending(edit: Edit) -> str:
+    return f"The edit ends at {_stamp(sum(edit.lengths))}."
+
+
 def show(edit: Edit) -> None:
-    for n, sentence in enumerate(edit.sentences, 1):
-        if sentence.words:
-            speaker = sentence.words[0].word.get("speaker")
-            who = f"{captions.printable(speaker)}: " if isinstance(speaker, str) else ""
-            said = who + " ".join(filter(None, (captions.printable(s.word["text"]) for s in sentence.words)))
-        else:
-            file = captions.printable(edit.cuts[sentence.cut].file)
-            said = f"(no speech, {sentence.seconds:.1f} s of {file})"
-        print(f"[{n}] {_stamp(sentence.at)} {said}")
-    print(f"The edit ends at {_stamp(sum(edit.lengths))}.")
+    for n in range(1, len(edit.sentences) + 1):
+        print(told(edit, n))
+    print(ending(edit))
 
 
 def where(edit: Edit, chosen: Sequence[int]) -> None:

@@ -335,6 +335,24 @@ def test_a_picture_comes_up_when_its_name_is_said(name, text):
     assert idea.strength > max((other.strength for other in found(text)), default=0)
 
 
+@pytest.mark.parametrize("name, text", [
+    ("gpt4.png", "So I gave it to GPT-4 today."),
+    ("3d-printer.jpg", "I bought a 3D printer."),
+    ("5g.png", "Turn off 5G."),
+    ("figma2.png", "We built it in Figma."),            # a second one of Figma
+    ("figma (1).png", "We built it in Figma."),
+])
+def test_a_number_in_a_pictures_name_may_be_part_of_it_or_not(name, text):
+    idea, = found(text, "picture", pictures=[name])
+    assert idea.shows[0][1] == {"media": name}
+
+
+def test_the_picture_of_the_number_that_is_said_is_the_one_that_comes_up():
+    names = ["gpt4.png", "gpt5.png"]
+    ideas_found = found("GPT-5 is out. I liked GPT 4 more.", "picture", pictures=names)
+    assert [idea.shows[0][1]["media"] for idea in ideas_found] == ["gpt5.png", "gpt4.png"]
+
+
 def test_a_picture_with_a_name_that_says_nothing_never_comes_up():
     names = ["IMG_2231.jpg", "screenshot.png", "photo of the.jpg", "logo.png", "2.png", "final v2.png"]
     assert found("I took a photo of the logo, a screenshot, 2 of them, final version.", "picture", pictures=names) == []

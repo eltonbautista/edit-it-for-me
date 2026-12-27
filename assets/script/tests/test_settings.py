@@ -54,15 +54,17 @@ def test_overrides_win_but_none_means_not_given(tmp_path):
 
 @pytest.mark.parametrize("case", json.loads((Path(__file__).parent / "look_cases.json").read_text(encoding="utf-8")),
                          ids=lambda case: case["name"])
-def test_a_creator_look_sets_several_options_at_once(tmp_path, case):
-    (tmp_path / "reel.settings.json").write_text(json.dumps(case["settings"]))
-    got = settings.load(tmp_path, {"look": case["look"]})
-    assert got == {**settings.DEFAULTS, **case["settings"], **case["set"]}
+def test_a_creator_look_sets_several_options_at_once(case):
+    text = settings.look_text(json.dumps(case["settings"]), case["look"])
+    assert settings.parse(text) == {**settings.DEFAULTS, **case["settings"], **case["set"]}
+    assert settings.look_text(text, case["look"]) is None   # it is there already
 
 
-def test_an_option_given_with_a_look_wins_over_it(tmp_path):
-    got = settings.load(tmp_path, {"look": "above", "captions": False, "popups": None})
-    assert got["captions"] is False and got["popups"] == "above" and "look" not in got
+def test_a_look_changes_nothing_else_in_the_file():
+    assert json.loads(settings.look_text('{"later": [1], "fit": "blur"}', "above")) == {
+        "later": [1], "fit": "blur", **settings.LOOK, "popups": "above", "hook": ""}
+    with pytest.raises(SystemExit, match="fit"):   # nor is one that can't be used written over
+        settings.look_text('{"fit": 3}', "above")
 
 
 def test_defaults_match_the_apps_defaults():

@@ -21,11 +21,12 @@ import cards
 import ideas
 import layers
 import media
+import reframe
 import settings
 import shorts
 from ideas import Idea
 from layers import Placed
-from places import Format, is_wide
+from places import Format, is_wide, on_frame
 from render import replacing
 
 RECORD = f"{cards.FOLDER}/made.json"
@@ -74,7 +75,8 @@ class Graphic:
 # ---------------------------------------------------------------- which, and for how long
 
 @dataclass(frozen=True)
-class _Taken:
+class Timed:
+    """An idea, and when what it shows is up."""
     shows: Tuple[Tuple[float, dict], ...]
     least: float      # when it may end at the earliest
     wish: float       # and when it had better
@@ -85,7 +87,7 @@ class _Taken:
         return self.shows[0][0]
 
 
-def _timed(idea: Idea, pace: Pace) -> _Taken:
+def timed(idea: Idea, pace: Pace) -> Timed:
     shows: List[Tuple[float, dict]] = []
     for at, what in idea.shows:
         at = max(0.0, at - EARLY)
@@ -95,10 +97,10 @@ def _timed(idea: Idea, pace: Pace) -> _Taken:
             shows.append((at, what))
     last = shows[-1][0]
     wish = min(max(last + pace.usual, idea.until + pace.linger), last + pace.longest)
-    return _Taken(tuple(shows), last + pace.shortest, wish, idea)
+    return Timed(tuple(shows), last + pace.shortest, wish, idea)
 
 
-def _repeats(one: _Taken, other: _Taken) -> bool:
+def _repeats(one: Timed, other: Timed) -> bool:
     apart, mine, theirs = abs(one.start - other.start), one.idea.about, other.idea.about
     if apart < AGAIN and mine and theirs and 2 * len(mine & theirs) >= min(len(mine), len(theirs)):
         return True
@@ -111,10 +113,10 @@ def choose(found: Sequence[Idea], look: str, busy: Sequence[Span] = ()) -> List[
     thing in a row, and stay clear of the moments in `busy`.
     """
     pace = PACES[look]
-    taken: List[_Taken] = []   # by when they start
+    taken: List[Timed] = []   # by when they start
     starts: List[float] = []
     for idea in sorted(found, key=lambda idea: (-idea.strength, idea.shows[0][0], idea.kind, repr(idea.shows))):
-        one = _timed(idea, pace)
+        one = timed(idea, pace)
         apart = pace.apart if idea.strength >= pace.strong else pace.rare
         at = bisect.bisect(starts, one.start)
         if (any(begin < one.least and end > one.start for begin, end in busy)
@@ -153,7 +155,12 @@ def spots(chosen: Sequence[Graphic], look: str, wide: bool, spot: str) -> List[s
     if look == "above":
         return [spot] * len(chosen)
     order = {of: n for n, of in enumerate(dict.fromkeys(graphic.of for graphic in chosen))}
-    return [SIDES[wide][order[graphic.of] // TURN % len(SIDES[wide])] for graphic in chosen]
+    return [side(order[graphic.of], wide) for graphic in chosen]
+
+
+def side(n: int, wide: bool) -> str:
+    """Where whoever talks stands in front of the graphic number `n`."""
+    return SIDES[wide][n // TURN % len(SIDES[wide])]
 
 
 def spot_for(head: Optional[Tuple[float, float, float, float]], fmt: Format) -> str:
@@ -166,6 +173,13 @@ def spot_for(head: Optional[Tuple[float, float, float, float]], fmt: Format) -> 
     if head is None or head[1] >= 0.3 or head[3] > 0.55:
         return "top"
     return "low"
+
+
+def room(path: Path, info: Mapping[str, Any], fit: str, fmt: Format) -> str:
+    """Where popups go in a clip, so that they are not over the head of whoever talks. `info` is what probe_clip says."""
+    size = info["width"], info["height"]
+    head = reframe.head(path, info["duration"], size)
+    return spot_for(head and on_frame(fmt, size, head, fit), fmt)
 
 
 def settled(placed: Sequence[Placed], fps: int) -> List[Placed]:
@@ -256,10 +270,6 @@ def _record(folder: Path) -> Dict[str, dict]:
     return out
 
 
-def _of(layer: Mapping, clip: str) -> bool:
-    return os.path.normpath(layer["file"]) == os.path.normpath(clip)
-
-
 def _gone(entry: Optional[Mapping], there: Sequence[dict]) -> Dict[str, List[List[float]]]:
     """The moments, for each look, where the user took a graphic away or made it their own."""
     out: Dict[str, List[List[float]]] = {look: list(entry["gone"][look]) if entry else [] for look in PACES}
@@ -272,7 +282,7 @@ def _gone(entry: Optional[Mapping], there: Sequence[dict]) -> Dict[str, List[Lis
 def _theirs(there: Sequence[dict], clip: str) -> List[Span]:
     """The moments of a clip where the user has put a picture or a headline."""
     return [(layer["start"], layer["end"]) for layer in there
-            if layer.get("auto") is not True and _of(layer, clip)
+            if layer.get("auto") is not True and layers.is_of(layer, clip)
             and (layer["kind"] == "media" or (layer["kind"] == "title" and layer["style"] in layers.TITLE_PLACES[0]))]
 
 
@@ -313,12 +323,7 @@ def _as_layers(clip: str, plan: Sequence[Graphic], look: str, places: Sequence[s
 
 
 def _write(folder: Path, found: Sequence[dict], record: Mapping[str, dict], made: Dict[str, int]) -> None:
-    path = settings.own_file(folder, layers.FILE)
-    rest = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}   # what a later version keeps in it
-    with replacing(path) as part:
-        part.write_text(json.dumps({**rest, "version": 1, "layers": found}, ensure_ascii=False, indent=2) + "\n",
-                        encoding="utf-8")
-        made[layers.FILE] = part.stat().st_mtime_ns
+    made[layers.FILE] = layers.save(folder, found)
     settings.own_folder(folder, cards.FOLDER).mkdir(exist_ok=True)
     with replacing(settings.own_file(folder, RECORD)) as part:
         part.write_text(json.dumps({"version": 1, "clips": record}, ensure_ascii=False), encoding="utf-8")
@@ -343,7 +348,7 @@ def update(folder: Path, found: Sequence[dict], clips: Mapping[str, Mapping[str,
         return list(found)
 
     found = layers.load(folder)   # again: transcribing takes minutes, in which the user may have changed something
-    kept = [layer for layer in found if not (layer.get("auto") is True and any(_of(layer, clip) for clip in stale))]
+    kept = [layer for layer in found if not (layer.get("auto") is True and any(layers.is_of(layer, clip) for clip in stale))]
     gone = {clip: _gone(record.get(clip), found) for clip in stale}
     plans = {clip: choose(_found(folder, clips[clip], names, say), look,
                           [*(tuple(span) for span in gone[clip][look]), *_theirs(found, clip)]) for clip in stale}
@@ -360,6 +365,6 @@ def update(folder: Path, found: Sequence[dict], clips: Mapping[str, Mapping[str,
             record[clip] = {"from": sources[clip], "look": look, "gone": gone[clip],
                             "placed": {layer["id"]: [layer["start"], layer["end"]] for layer in new[clip]}}
         others = [layer for layer in found if layer.get("auto") is True and layer not in kept
-                  and not any(_of(layer, clip) for clip in writes)]   # of clips this version has its own for
+                  and not any(layers.is_of(layer, clip) for clip in writes)]   # of clips this version has its own for
         _write(folder, [*kept, *others, *(layer for clip in writes for layer in new[clip])], record, made)
     return [*kept, *(layer for clip in stale for layer in new[clip])]

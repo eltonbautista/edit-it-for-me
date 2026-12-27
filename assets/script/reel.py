@@ -9,6 +9,7 @@ reel.py - one command from a folder of clips to a finished reel.
   python3 reel.py FOLDER --look above     the look of a talking video by a creator: captions of a few words, pauses out,
                                     and graphics that come up by themselves on what is said, above whoever talks
   python3 reel.py FOLDER --look behind    the same with the graphics behind them: they are cut out of the footage
+                                    (the look is kept in reel.settings.json, as its button in the app does)
 
 It reads everything from the folder, so there is nothing to type:
   reel.settings.json   the options set in the app (fit, music, captions, beat sync, reframe, ...)
@@ -78,7 +79,7 @@ def _imports():
     """The heavy modules, imported only when a reel is made (so the re-exec above can happen first)."""
     sys.path.insert(0, str(SCRIPT_DIR))
     try:
-        import angles, audiomix, background, beats, captions, cards, exports, layers, media, models, narrate, places, popups, reframe, render, settings, shorts, soundtrack, style, suggest, transcribe, zoom  # noqa: F401
+        import angles, audiomix, background, beats, captions, cards, exports, layers, media, models, narrate, popups, reframe, render, settings, shorts, soundtrack, style, suggest, transcribe, zoom  # noqa: F401
         import reel_maker, summarize  # noqa: F401
     except ImportError as err:
         sys.exit(f"{err}. One-time setup: python3 -m venv .venv && .venv/bin/pip install -r assets/script/requirements.txt")
@@ -619,7 +620,7 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
     style, render, soundtrack, transcribe, exports = m["style"], m["render"], m["soundtrack"], m["transcribe"], m["exports"]
     settings, suggest, reel_maker, summarize = m["settings"], m["suggest"], m["reel_maker"], m["summarize"]
     layers, cards, angles, background = m["layers"], m["cards"], m["angles"], m["background"]
-    shorts, popups, places, zoom = m["shorts"], m["popups"], m["places"], m["zoom"]
+    shorts, popups, zoom = m["shorts"], m["popups"], m["zoom"]
     started = time.time()
     mine = shorts.version(short)
     for name in (mine.cache, shorts.FOLDER, WORK, transcribe.FOLDER, exports.FOLDER, cards.FOLDER):
@@ -815,11 +816,7 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
     shorts.write(folder, short, {**record, **tags})
 
     def room(clip: str) -> str:
-        """Where popups go in a clip, so that they are not over the head of whoever talks."""
-        info = summarize.probe_clip(folder / clip)
-        size = info["width"], info["height"]
-        head = reframe.head(folder / clip, info["duration"], size)
-        return popups.spot_for(head and places.on_frame(fmt, size, head, s["fit"]), fmt)
+        return popups.room(folder / clip, summarize.probe_clip(folder / clip), s["fit"], fmt)
 
     work = folder / WORK
     shutil.rmtree(work, ignore_errors=True)
@@ -1043,6 +1040,14 @@ def watch(folder: Path, render: Callable[[], Any], interval: float = 1.0, settle
         say("Change seen: rendering again")
 
 
+def _keep_look(folder: Path, look: str) -> None:
+    path = project.own_file(folder, project.SETTINGS_FILE)
+    text = project.look_text(path.read_text(encoding="utf-8") if path.exists() else "{}", look)
+    if text is not None:
+        _replace_text(path, text)
+        print(f"Kept the look in {project.SETTINGS_FILE}: change it in the app, under Look")
+
+
 def main(argv: Optional[Sequence[str]] = None) -> None:
     use_project_python()
     sys.stdout.reconfigure(line_buffering=True)   # progress shows live even when piped to a file or another program
@@ -1051,7 +1056,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     p.add_argument("--watch", action="store_true", help="keep running and re-render whenever something changes")
     p.add_argument("--look", choices=("above", "behind"),
                    help="captions of a few words, pauses out, and graphics that come up by themselves on what is said: "
-                        "above whoever talks, or behind them")
+                        "above whoever talks, or behind them; kept in reel.settings.json")
     p.add_argument("--captions", action=argparse.BooleanOptionalAction, default=None, help="burn captions in")
     p.add_argument("--beat-sync", dest="beatSync", action=argparse.BooleanOptionalAction, default=None,
                    help="snap cuts to the music's beat")
@@ -1063,12 +1068,14 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     p.add_argument("--reference", help="a link or a video file in the folder whose edit yours should resemble")
     p.add_argument("--voiceover", help="an audio file in the folder (your own voice, another tool's voice) laid over the reel")
     args = p.parse_args(argv)
-    overrides = {k: getattr(args, k) for k in ("look", "captions", "beatSync", "reframe", "music", "musicStart", "voice", "voiceover", "reference")}
+    overrides = {k: getattr(args, k) for k in ("captions", "beatSync", "reframe", "music", "musicStart", "voice", "voiceover", "reference")}
     for name in ("SIGTERM", "SIGHUP"):   # kill, or a closed terminal: stop as Ctrl+C does, so that status.json says so
         number = getattr(signal, name, None)
         if number is not None and signal.getsignal(number) != signal.SIG_IGN:   # ignored: started with nohup
             signal.signal(number, _stop)
 
+    if args.look and args.folder.is_dir():
+        _keep_look(args.folder, args.look)
     if args.watch:
         made: Dict[str, int] = {}
         tried: Dict = {}

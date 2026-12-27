@@ -75,7 +75,7 @@ def _in_folder(name: object) -> bool:
     return not (plain in (".", "..") or plain.startswith(("/", "../")))
 
 
-def _problem(layer: object) -> Optional[str]:
+def problem(layer: object) -> Optional[str]:
     """What is wrong with a layer, or None. parseLayers in src/store/parse.ts refuses the same ones."""
     if not isinstance(layer, dict):
         return "it is not an object"
@@ -131,15 +131,34 @@ def load(folder: Path) -> List[dict]:
         raise SystemExit(f'{FILE} must hold "version": 1 and a list of at most {MAX_LAYERS} "layers"')
     ids = set()
     for n, layer in enumerate(found, 1):
-        problem = _problem(layer)
-        if problem is None and layer["id"] in ids:
-            problem = '"id" is used twice'
-        if problem:
-            raise SystemExit(f"{FILE}: layer {n}: {problem}")
+        wrong = problem(layer)
+        if wrong is None and layer["id"] in ids:
+            wrong = '"id" is used twice'
+        if wrong:
+            raise SystemExit(f"{FILE}: layer {n}: {wrong}")
         ids.add(layer["id"])
         for key in ("file", "media") if layer["kind"] == "media" else ("file",):
             settings.inside(folder, layer[key], f"{FILE}, layer {n}")
     return found
+
+
+def save(folder: Path, found: Sequence[dict]) -> int:
+    """Writes the layers, with what else a later version keeps in the file, and returns the time it has then."""
+    path = settings.own_file(folder, FILE)
+    rest = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    with replacing(path) as part:
+        part.write_text(json.dumps({**rest, "version": 1, "layers": found}, ensure_ascii=False, indent=2) + "\n",
+                        encoding="utf-8")
+        return part.stat().st_mtime_ns
+
+
+def is_of(layer: Mapping, clip: str) -> bool:
+    """Whether it sits on this clip, however either is written."""
+    return os.path.normpath(layer["file"]) == os.path.normpath(clip)
+
+
+def same_clip(one: Mapping, other: Mapping) -> bool:
+    return is_of(one, other["file"])
 
 
 def shown(found: Sequence[dict], popups: str) -> List[dict]:
@@ -178,20 +197,23 @@ def check_media(folder: Path, found: Sequence[dict]) -> None:
         if (layer["kind"] != "media" or layer["media"] in seen or layer.get("card")   # the render draws a card
                 or layer.get("auto") is True):
             continue
-        name = layer["media"]
-        seen.add(name)
-        where = f"{FILE}, layer {n}"
-        path = settings.inside(folder, name, where)
-        if not path.is_file():
-            raise SystemExit(f"{where}: {name} is not there")
-        if path.suffix.lower() in media.PICTURE_SUFFIXES:
-            try:
-                media.picture(path)
-            except ValueError as err:
-                raise SystemExit(f"{where}: {name} {err}")
-        elif "video" not in (media.streams(path) or []):
-            raise SystemExit(f"{where}: {name} is not a video that can be used. It may be damaged, a playlist, or "
-                             "sound only.")
+        seen.add(layer["media"])
+        check_file(folder, layer["media"], f"{FILE}, layer {n}")
+
+
+def check_file(folder: Path, name: str, where: str) -> None:
+    """Stops, saying `where` it is named, if this is not a picture or video in the folder that can be used."""
+    path = settings.inside(folder, name, where)
+    if not path.is_file():
+        raise SystemExit(f"{where}: {name} is not there")
+    if path.suffix.lower() in media.PICTURE_SUFFIXES:
+        try:
+            media.picture(path)
+        except ValueError as err:
+            raise SystemExit(f"{where}: {name} {err}")
+    elif "video" not in (media.streams(path) or []):
+        raise SystemExit(f"{where}: {name} is not a video that can be used. It may be damaged, a playlist, or "
+                         "sound only.")
 
 
 # ---------------------------------------------------------------- where they land

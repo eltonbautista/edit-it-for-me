@@ -241,18 +241,20 @@ def own_folder(folder: Path, name: str) -> Path:
     return path
 
 
-def with_look(settings: Dict[str, Any], popups: str) -> Dict[str, Any]:
-    """The settings with a creator look, "above" or "behind". An opening title the user has written stays."""
-    return {**settings, **LOOK, "popups": popups, "hook": settings["hook"] or ""}
+def look_text(text: str, popups: str) -> Optional[str]:
+    """
+    What to write for a creator look, "above" or "behind", over a settings file that says `text`; None when it has the
+    look already. An opening title the user has written stays, and so does all else in the file.
+    """
+    settings = parse(text)
+    look = {**LOOK, "popups": popups, "hook": settings["hook"] or ""}
+    if {**settings, **look} == settings:
+        return None
+    return json.dumps({**json.loads(text), **look}, ensure_ascii=False, indent=2) + "\n"
 
 
 def load(folder: Path, overrides: Optional[Dict[str, Any]] = None, name: str = SETTINGS_FILE) -> Dict[str, Any]:
-    """
-    The settings in `name` (defaults when there is no such file), then any command-line overrides on top: first the
-    creator look, when there is a "look" among them.
-    """
+    """The settings in `name` (defaults when there is no such file), then any command-line overrides on top."""
     path = own_file(folder, name)
     settings = parse(path.read_text(encoding="utf-8")) if path.exists() else copy.deepcopy(DEFAULTS)
-    given = {key: value for key, value in (overrides or {}).items() if value is not None}
-    look = given.pop("look", None)
-    return {**(with_look(settings, look) if look else settings), **given}
+    return {**settings, **{key: value for key, value in (overrides or {}).items() if value is not None}}
