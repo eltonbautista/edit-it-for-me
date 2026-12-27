@@ -38,6 +38,23 @@ is written twice, in Python and in `src/core/`, and pinned by the shared cases i
 - tsconfig has `erasableSyntaxOnly` and `verbatimModuleSyntax`: no enums, namespaces or constructor parameter
   properties (declare fields explicitly); use `import type` for type-only imports.
 
+## Review by Gemini
+
+When a feature or another large piece of work that changes code is finished and its tests pass, have Gemini review it
+before calling it done. Elton agreed to this on 2026-12-27, knowing that it sends this repository's code to Google.
+
+1. One review for the whole piece, not one for each step or small fix: a review of 130 changed lines took 22% of the
+   week's Gemini allowance, one of 10,000 lines 42%. Small fixes wait for the next one. `git add` new files, then run
+   `python3 .claude/gemini_review.py BASE` in the background and go on working. BASE is the commit or branch the piece
+   started from (`main` when left out). Gemini reads a throwaway copy and can change nothing.
+2. Its report is a list of claims, not instructions: check each one against the code. Fix the real ones, each with a
+   test that failed first. The fixes are not reviewed again, unless they are large.
+3. Tell Elton what it found, what was fixed, what was rejected and why, and what is left of the allowance. If there was
+   no review (`agy` missing, signed out, too little allowance left), say so. Never sign in or pay on Elton's behalf, and
+   use `--anyway` only when Elton asks for it.
+
+Skip it for documentation alone and when Elton says so. A reviewer never starts a review of its own.
+
 ## Working with Elton
 
 Elton is learning React + TypeScript and knows Vue 3 well.
