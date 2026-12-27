@@ -90,4 +90,4 @@ Short captions: grouping, trailing stops left out, held until the next one when 
 
 ### Task 10: Proof and papers
 
-- [ ] both looks on a real talk, frames looked at; README, CLAUDE.md; full suites, build, lint, e2e; scratch cleaned up
+- [x] both looks on real talks and on a 4K HDR clip as from a phone, frames looked at; README, CLAUDE.md; full suites, build, lint, e2e; scratch cleaned up
