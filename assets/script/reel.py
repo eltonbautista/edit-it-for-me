@@ -6,13 +6,16 @@ reel.py - one command from a folder of clips to a finished reel.
   python3 reel.py FOLDER --watch    leave it running: it re-renders whenever cuts.txt, reel.settings.json,
                                     narration.txt, layers.json, a transcript, a short or the clips change (the app
                                     shows each new reel.mp4)
+  python3 reel.py FOLDER --look above     the look of a talking video by a creator: captions of a few words, pauses out,
+                                    and graphics that come up by themselves on what is said, above whoever talks
+  python3 reel.py FOLDER --look behind    the same with the graphics behind them: they are cut out of the footage
 
 It reads everything from the folder, so there is nothing to type:
   reel.settings.json   the options set in the app (fit, music, captions, beat sync, reframe, ...)
   cuts.txt             which parts of which clips (made for you from the footage if it is missing)
   narration.txt        optional voiceover, one line per cut, spoken with macOS `say`
   layers.json          titles, lower thirds, B-roll and changes of camera, each on a moment of a clip (layers.py;
-                       added in the app)
+                       added in the app), and the graphics that are placed by themselves (popups.py)
   shorts/              other versions from the same footage (shorts.py): each is rendered after reel.mp4, when
                        something it is made from has changed
 
@@ -21,7 +24,8 @@ with it by their sound and the picture changes between them (angles.py).
 
 Steps: make a first cut if there is none (every clip whole, or suggested highlights) -> snap cuts to the music's
 beat -> take out pauses -> transcribe the clips and tell the speakers apart (transcribe.py and speakers.py, once
-each) -> pick the camera for each moment -> follow faces in landscape clips -> draw captions from the transcripts and the titles -> render (render.py, soundtrack.py,
+each) -> place graphics on what is said (popups.py) -> pick the camera for each moment -> follow faces in landscape clips
+-> draw captions from the transcripts, the titles and the graphics (cards.py) -> render (render.py, soundtrack.py,
 and studiosound.py when Studio Sound is on)
 -> mix music and narration -> reel.mp4, and in exports/ the words as subtitle files and the edit as a timeline for
 Premiere and DaVinci Resolve. Your cuts.txt is never changed by the beat snapping: the snapped
@@ -74,7 +78,7 @@ def _imports():
     """The heavy modules, imported only when a reel is made (so the re-exec above can happen first)."""
     sys.path.insert(0, str(SCRIPT_DIR))
     try:
-        import angles, audiomix, background, beats, captions, cards, exports, layers, media, models, narrate, reframe, render, settings, shorts, soundtrack, style, suggest, transcribe  # noqa: F401
+        import angles, audiomix, background, beats, captions, cards, exports, layers, media, models, narrate, places, popups, reframe, render, settings, shorts, soundtrack, style, suggest, transcribe, zoom  # noqa: F401
         import reel_maker, summarize  # noqa: F401
     except ImportError as err:
         sys.exit(f"{err}. One-time setup: python3 -m venv .venv && .venv/bin/pip install -r assets/script/requirements.txt")
@@ -365,8 +369,9 @@ def _named(folder: Path, s: Dict[str, Any], main: bool) -> List[str]:
     m = _imports()
     names = [s[key] for key in ("music", "voiceover", "background") if s.get(key)]
     names += [angle["file"] for angle in s.get("angles", [])]
+    names += m["popups"].pictures(folder, s)   # any of them may come up when its name is said
     try:
-        names += m["layers"].media_names(m["layers"].load(folder))
+        names += m["layers"].media_names(m["layers"].shown(m["layers"].load(folder), s.get("popups", "off")))
     except (SystemExit, OSError):
         pass   # being written right now, or not valid: the render says so
     if not main:
@@ -383,9 +388,9 @@ def _named(folder: Path, s: Dict[str, Any], main: bool) -> List[str]:
     return names
 
 
-def _settings(folder: Path, file: str) -> Dict[str, Any]:
+def _settings(folder: Path, file: str, overrides: Optional[Dict[str, Any]]) -> Dict[str, Any]:
     try:
-        return _imports()["settings"].load(folder, name=file)
+        return _imports()["settings"].load(folder, overrides, file)
     except (SystemExit, OSError, ValueError):
         return {}   # a settings file being edited right now may be half-written: the next look will see it whole
 
@@ -440,7 +445,7 @@ def _inputs(folder: Path, short: Optional[str], overrides: Optional[Dict[str, An
     """
     m = _imports()
     mine = m["shorts"].version(short)
-    s = _settings(folder, mine.settings)
+    s = _settings(folder, mine.settings, overrides)
     if short is not None:
         s.pop("reference", None)
     try:
@@ -535,6 +540,22 @@ def _faces(shots: Sequence, fmt, sizes: Dict[Path, Tuple[int, int]], avoid: Sequ
     return crops
 
 
+def _over_somebody(placed: Sequence, pictured: Sequence, folder: Path, fmt, cache: Path, say: Callable[[str], None]) -> List:
+    """
+    What is laid over the reel, without the graphics that came by themselves to go behind whoever talks, where nobody
+    is seen: there they would hide the footage. One the user has put there fills the frame.
+    """
+    m = _imports()
+    parts = {n: m["render"].standing(pictured, m["layers"].inserts([p], fmt, folder, None)) for n, p in enumerate(placed)
+             if p.layer.get("auto") is True and p.layer["placement"] == "behind"}
+    empty = set(m["background"].empty([part for each in parts.values() for part in each], fmt.fps, cache, say)) if parts else set()
+    alone = {n for n, each in parts.items() if empty.issuperset(each)}
+    if alone:
+        names = sorted({placed[n].layer["file"] for n in alone})
+        say(f"Note: nobody is seen in {', '.join(names)} where {len(alone)} graphic(s) would go behind them, so those are left out")
+    return [p for n, p in enumerate(placed) if n not in alone]
+
+
 def _every_clip(folder: Path, clips: Sequence[Path], say: Callable[[str], None]) -> str:
     """A cuts.txt that plays each clip whole, for editing down by hand."""
     usable = _imports()["media"].playable(clips, say)
@@ -598,7 +619,7 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
     style, render, soundtrack, transcribe, exports = m["style"], m["render"], m["soundtrack"], m["transcribe"], m["exports"]
     settings, suggest, reel_maker, summarize = m["settings"], m["suggest"], m["reel_maker"], m["summarize"]
     layers, cards, angles, background = m["layers"], m["cards"], m["angles"], m["background"]
-    shorts = m["shorts"]
+    shorts, popups, places, zoom = m["shorts"], m["popups"], m["places"], m["zoom"]
     started = time.time()
     mine = shorts.version(short)
     for name in (mine.cache, shorts.FOLDER, WORK, transcribe.FOLDER, exports.FOLDER, cards.FOLDER):
@@ -620,7 +641,8 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
     _check_names(folder, s, clips, cuts_file, narration_file, overlays)
     layers.check_media(folder, overlays)
     look = background.check(folder, s["background"])
-    in_front = any(layer["kind"] == "media" and layer["placement"] == "behind" for layer in overlays)
+    in_front = s["popups"] == "behind" or any(layer["kind"] == "media" and layer["placement"] == "behind"
+                                              for layer in layers.shown(overlays, s["popups"]))
     if look or in_front:
         try:
             background.prepare()
@@ -792,6 +814,13 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
     tags = {} if unmarked else {"tags": True}
     shorts.write(folder, short, {**record, **tags})
 
+    def room(clip: str) -> str:
+        """Where popups go in a clip, so that they are not over the head of whoever talks."""
+        info = summarize.probe_clip(folder / clip)
+        size = info["width"], info["height"]
+        head = reframe.head(folder / clip, info["duration"], size)
+        return popups.spot_for(head and places.on_frame(fmt, size, head, s["fit"]), fmt)
+
     work = folder / WORK
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir()
@@ -807,14 +836,20 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
         try:
             # 6. pick the camera for each moment, follow faces, then render the picture and the clips' own sound
             named = [replace(shot, src=Path(transcribe.clip_name(folder, shot.src))) for shot in shots]
+            overlays = popups.update(folder, overlays, transcripts, s, fmt, short is None, say, {} if made is None else made, room)
             overlays = cards.drawn(overlays, folder, own, fmt, s["captionColor"], short is None)
-            placed = [*layers.opening(s["hook"], words, fmt.fps, sum(shot.frames for shot in shots)),
-                      *layers.place(overlays, named, fmt.fps)]
+            placed = popups.settled([*layers.opening(s["hook"], words, fmt.fps, sum(shot.frames for shot in shots)),
+                                     *layers.place(overlays, named, fmt.fps)], fmt.fps)
             pictured = shots   # what is on screen; the sound, the captions and the layers go by `shots`
             if cameras:
                 words_said = by_clip.get(str(cameras[0].src), {}).get("words", [])
                 pictured = angles.direct(shots, words_said, cameras, s["angleLayout"], fmt.fps, fmt.width >= fmt.height,
                                          layers.camera_changes(placed, picks))
+            as_cut = pictured   # for the timeline
+            closer = set()
+            if s["zoomCuts"]:
+                pictured, closer = zoom.split(pictured, words, fmt.fps)
+            placed = _over_somebody(placed, pictured, folder, fmt, cache, say)
             probed = {src: summarize.probe_clip(src) for src in
                       {part.src for shot in pictured for part in (shot, *shot.panels)}}
             sizes = {src: (info["width"], info["height"]) for src, info in probed.items()}   # as displayed
@@ -831,6 +866,7 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
             tracks = titles + ([track] if track else [])
             avoid = layers.keep_off(placed, fmt, captions_at, few)
             crops = _faces(pictured, fmt, sizes, avoid, cache, say) if s["reframe"] else {}
+            crops = zoom.closer_crops(crops, closer)
             # everything on screen that comes from the footage: its whole shot, or each panel of it
             parts = [(part.src, part.start, shot.frames) for shot in pictured for part in (shot.panels or (shot,))]
             behind, unfound = background.backdrop(look, parts, fmt.fps, cache, say) if look else (None, [])
@@ -913,7 +949,7 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
                 (f"{stem}.srt, .vtt and .txt", exports.SUFFIXES,
                  lambda: exports.write_exports(folder, cues, words, mine.exports)),
                 (f"{stem}.xml", (".xml",),
-                 lambda: exports.write_timeline(folder, pictured, fmt, [p for p in placed if p.layer["kind"] == "title"],
+                 lambda: exports.write_timeline(folder, as_cut, fmt, [p for p in placed if p.layer["kind"] == "title"],
                                                 inserts, mine.exports))):
             try:
                 write()
@@ -939,18 +975,18 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
 
 # ---------------------------------------------------------------- watching
 
-def snapshot(folder: Path) -> Dict[str, Optional[int]]:
+def snapshot(folder: Path, overrides: Optional[Dict[str, Any]] = None) -> Dict[str, Optional[int]]:
     """
     When each file that affects the reel or a short was last changed (None = missing): the clips, cuts, settings,
-    narration, music and transcripts.
+    narration, music and transcripts. `overrides` are the options of the command.
     """
     shorts = _imports()["shorts"]
-    names = [*WATCHED, *_named(folder, _settings(folder, _imports()["settings"].SETTINGS_FILE), True)]
+    names = [*WATCHED, *_named(folder, _settings(folder, _imports()["settings"].SETTINGS_FILE, overrides), True)]
     cut_lists = ["cuts.txt"]
     try:
         for name in shorts.listed(folder, lambda _: None):
             mine = shorts.version(name)
-            names += [mine.cuts, mine.settings, *_named(folder, _settings(folder, mine.settings), False)]
+            names += [mine.cuts, mine.settings, *_named(folder, _settings(folder, mine.settings, overrides), False)]
             cut_lists.append(mine.cuts)
     except SystemExit:
         pass   # shorts/ is a link: the render says so
@@ -967,14 +1003,15 @@ def snapshot(folder: Path) -> Dict[str, Optional[int]]:
 
 def watch(folder: Path, render: Callable[[], Any], interval: float = 1.0, settle: float = 2.0,
           sleep: Callable[[float], None] = time.sleep, max_renders: Optional[int] = None,
-          say: Callable[[str], None] = print, made: Optional[Dict[str, int]] = None) -> None:
+          say: Callable[[str], None] = print, made: Optional[Dict[str, int]] = None,
+          overrides: Optional[Dict[str, Any]] = None) -> None:
     """
     Renders now, then again each time something that affects the reel changes (once it has stopped changing).
     `made` is where `render` notes the watched files it writes itself, which are not changes to render again for.
     """
     made = {} if made is None else made
     renders = 0
-    seen = snapshot(folder)
+    seen = snapshot(folder, overrides)
     while True:
         made.clear()
         try:
@@ -986,17 +1023,17 @@ def watch(folder: Path, render: Callable[[], Any], interval: float = 1.0, settle
         renders += 1
         if max_renders is not None and renders >= max_renders:
             return
-        now = snapshot(folder)
+        now = snapshot(folder, overrides)
         seen.update(made)
         if now == seen:   # nothing changed while it rendered: wait for something to
             say("Waiting for changes to cuts.txt, the settings, narration.txt, the titles and B-roll, the music, the "
                 "transcripts, the shorts or the clips (Ctrl+C to stop)")
             while now == seen:
                 sleep(interval)
-                now = snapshot(folder)
+                now = snapshot(folder, overrides)
         while True:   # wait until it has stopped changing (an editor saving, Claude writing a file)
             sleep(settle)
-            again = snapshot(folder)
+            again = snapshot(folder, overrides)
             if again == now:
                 break
             now = again
@@ -1010,6 +1047,9 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     p = argparse.ArgumentParser(description="One command from a folder of clips to a finished reel.")
     p.add_argument("folder", type=Path, help="the project folder")
     p.add_argument("--watch", action="store_true", help="keep running and re-render whenever something changes")
+    p.add_argument("--look", choices=("above", "behind"),
+                   help="captions of a few words, pauses out, and graphics that come up by themselves on what is said: "
+                        "above whoever talks, or behind them")
     p.add_argument("--captions", action=argparse.BooleanOptionalAction, default=None, help="burn captions in")
     p.add_argument("--beat-sync", dest="beatSync", action=argparse.BooleanOptionalAction, default=None,
                    help="snap cuts to the music's beat")
@@ -1021,7 +1061,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     p.add_argument("--reference", help="a link or a video file in the folder whose edit yours should resemble")
     p.add_argument("--voiceover", help="an audio file in the folder (your own voice, another tool's voice) laid over the reel")
     args = p.parse_args(argv)
-    overrides = {k: getattr(args, k) for k in ("captions", "beatSync", "reframe", "music", "musicStart", "voice", "voiceover", "reference")}
+    overrides = {k: getattr(args, k) for k in ("look", "captions", "beatSync", "reframe", "music", "musicStart", "voice", "voiceover", "reference")}
     for name in ("SIGTERM", "SIGHUP"):   # kill, or a closed terminal: stop as Ctrl+C does, so that status.json says so
         number = getattr(signal, name, None)
         if number is not None and signal.getsignal(number) != signal.SIG_IGN:   # ignored: started with nohup
@@ -1031,7 +1071,8 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         made: Dict[str, int] = {}
         tried: Dict = {}
         try:
-            watch(args.folder, lambda: render_all(args.folder, overrides, made=made, tried=tried), made=made)
+            watch(args.folder, lambda: render_all(args.folder, overrides, made=made, tried=tried), made=made,
+                  overrides=overrides)
         except KeyboardInterrupt:
             print("\nStopped.")
     else:

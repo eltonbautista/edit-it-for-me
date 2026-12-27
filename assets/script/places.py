@@ -16,7 +16,7 @@ CORNER_MARGIN = 0.04  # from the right and the bottom: a share of the width
 CORNER_GAP = 0.01     # between it and the text it keeps above: a share of the short side
 WIDE = 1.2            # a frame this much wider than it is high has room beside whoever talks
 # where a popup goes, by its spot: left, top, right and bottom in hundredths of a tall or square frame, then of a wide one
-POPUPS = {"top": ((8, 9, 92, 43), (25, 6, 75, 48)), "low": ((10, 47, 90, 68), (25, 48, 75, 80)),
+POPUPS = {"top": ((8, 9, 92, 43), (25, 6, 75, 48)), "low": ((8, 50, 92, 72), (25, 48, 75, 80)),
           "left": ((5, 10, 55, 44), (4, 12, 42, 78)), "right": ((45, 10, 95, 44), (58, 12, 96, 78))}
 POPUP_GROWS = 3       # times its own size at most: more is a blur
 POPUP_LEAST = 0.1     # of the frame's height: where the text beside it would leave less than this, it goes over the text
@@ -62,6 +62,19 @@ def is_wide(fmt: Format) -> bool:
 def round_half_up(x: float) -> int:
     """Halves go up, including ones that floating point puts a hair under the half."""
     return math.floor(x + 0.5 + 1e-6)
+
+
+def on_frame(fmt: Format, footage: Tuple[int, int], box: Tuple[float, float, float, float],
+             fit: str) -> Tuple[float, float, float, float]:
+    """
+    Where something that is here in footage of this size (left, top, right, bottom, 0 to 1) is in the frame: the footage
+    fills it ("crop") or is all in it ("blur").
+    """
+    across, down = footage[0] / fmt.width, footage[1] / fmt.height
+    scale = 1 / (min if fit == "crop" else max)(across, down)
+    sizes = across * scale, down * scale
+    left, top, right, bottom = (min(1.0, max(0.0, 0.5 + (side - 0.5) * sizes[n % 2])) for n, side in enumerate(box))
+    return left, top, right, bottom
 
 
 def corner_box(fmt: Format, width: float, height: float, avoid: Sequence[Tuple[int, int, int]] = ()) -> Box:

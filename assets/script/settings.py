@@ -51,6 +51,9 @@ DEFAULTS: Dict[str, Any] = {
     "zoomCuts": False,
 }
 
+# What a creator look sets, in the app's options (src/core/look.ts) and with reel.py --look; with where the graphics go
+LOOK: Dict[str, Any] = {"captions": True, "captionLength": "short", "zoomCuts": True, "removeSilence": True, "minSilence": 0.4}
+
 MAX_ANGLES = 4   # cameras on one conversation
 NAME_CHARS = 60  # of a short's name
 TITLE_CHARS = 100   # in a title, and in its second line
@@ -238,11 +241,18 @@ def own_folder(folder: Path, name: str) -> Path:
     return path
 
 
+def with_look(settings: Dict[str, Any], popups: str) -> Dict[str, Any]:
+    """The settings with a creator look, "above" or "behind". An opening title the user has written stays."""
+    return {**settings, **LOOK, "popups": popups, "hook": settings["hook"] or ""}
+
+
 def load(folder: Path, overrides: Optional[Dict[str, Any]] = None, name: str = SETTINGS_FILE) -> Dict[str, Any]:
-    """The settings in `name` (defaults when there is no such file), then any command-line overrides on top."""
+    """
+    The settings in `name` (defaults when there is no such file), then any command-line overrides on top: first the
+    creator look, when there is a "look" among them.
+    """
     path = own_file(folder, name)
     settings = parse(path.read_text(encoding="utf-8")) if path.exists() else copy.deepcopy(DEFAULTS)
-    for key, value in (overrides or {}).items():
-        if value is not None:
-            settings[key] = value
-    return settings
+    given = {key: value for key, value in (overrides or {}).items() if value is not None}
+    look = given.pop("look", None)
+    return {**(with_look(settings, look) if look else settings), **given}

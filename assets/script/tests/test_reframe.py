@@ -153,6 +153,20 @@ def test_reframing_keeps_a_walking_face_in_the_vertical_crop(tmp_path, walker):
 
 
 @needs_ffmpeg
+def test_where_the_head_of_whoever_talks_is(walker):
+    left, top, right, bottom = reframe.head(walker, 6.0, (1280, 720))
+    assert 0.3 < (left + right) / 2 < 0.7                       # the middle of where they walk
+    assert 0.22 <= top < 0.32 and 0.37 < bottom < 0.45          # the photo is from 22% to 78%, and the chin at 41%
+
+
+@needs_ffmpeg
+def test_one_face_alone_may_be_a_mistake(walker):
+    found = iter([(0.4, 0.4, 0.5, 0.5)])
+    assert reframe.head(walker, 6.0, (1280, 720), detect=lambda gray: next(found, None)) is None
+    assert reframe.head(walker, 0.0, (1280, 720), detect=lambda gray: None) is None
+
+
+@needs_ffmpeg
 def test_a_cut_without_a_face_or_already_vertical_is_not_touched(walker):
     assert reframe.crop_filter(walker, 0.0, 2.0, (1280, 720), 9 / 16, detect=lambda g: None) is None
     assert reframe.crop_filter(walker, 0.0, 2.0, (1080, 1920), 9 / 16) is None

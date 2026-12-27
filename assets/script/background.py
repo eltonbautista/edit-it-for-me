@@ -306,10 +306,10 @@ def kept(parts: Sequence[Part], fps: int, cache: Path) -> Set[Path]:
 
 
 def _seen(parts: Sequence[Part], fps: int, cache: Path, say: Callable[[str], None], doing: str,
-          instead: str) -> Tuple[List[Part], List[str]]:
+          instead: str = "") -> Tuple[List[Part], List[str]]:
     """
     Shows the model the footage it has not seen, saying how far it is ("`doing`: 3 of 40 s ..."). Returns the stretches
-    with no person in them, and their names, having said that `instead` is what is done there.
+    with no person in them, and their names, having said what is done there `instead`, if that is given.
     """
     parts = list(dict.fromkeys(parts))
     ahead = sum(stop - at for part in parts for at, stop, _, path in _plan(*part, fps, cache) if path is None)
@@ -325,9 +325,14 @@ def _seen(parts: Sequence[Part], fps: int, cache: Path, say: Callable[[str], Non
             done += stop - at
     nobody = [part for part in parts if not has_person(*part, fps, cache)]
     unfound = [f"{src.name} ({start / fps:.1f}-{(start + frames) / fps:.1f} s)" for src, start, frames in nobody]
-    if unfound:
+    if unfound and instead:
         say(f"Note: no person found in {', '.join(unfound)}: {instead}")
     return nobody, unfound
+
+
+def empty(parts: Sequence[Part], fps: int, cache: Path, say: Callable[[str], None]) -> List[Part]:
+    """The stretches of footage with no person in them."""
+    return _seen(parts, fps, cache, say, "Cutting out who is talking")[0]
 
 
 def backdrop(look: str, parts: Sequence[Part], fps: int, cache: Path,

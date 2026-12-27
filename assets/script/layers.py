@@ -154,8 +154,9 @@ def spot_of(layer: dict) -> str:
 
 
 def media_names(found: Sequence[dict]) -> List[str]:
-    """The B-roll files the layers show, as paths from the project folder."""
-    return list(dict.fromkeys(posixpath.normpath(layer["media"]) for layer in found if layer["kind"] == "media"))
+    """The B-roll files the layers show, as paths from the project folder: not the cards, which the render draws."""
+    return list(dict.fromkeys(posixpath.normpath(layer["media"]) for layer in found
+                              if layer["kind"] == "media" and not layer.get("card")))
 
 
 def not_footage(s: Mapping, found: Sequence[dict]) -> List[str]:
@@ -170,11 +171,12 @@ def not_footage(s: Mapping, found: Sequence[dict]) -> List[str]:
 def check_media(folder: Path, found: Sequence[dict]) -> None:
     """
     Stops, naming the file, if B-roll is missing or can't be used: before anything slow, and before ffmpeg or Pillow
-    is given a file a shared project chose.
+    is given a file a shared project chose. A picture that was placed by itself is looked at by popups.py.
     """
     seen = set()
     for n, layer in enumerate(found, 1):
-        if layer["kind"] != "media" or layer["media"] in seen or layer.get("card"):   # the render draws a card
+        if (layer["kind"] != "media" or layer["media"] in seen or layer.get("card")   # the render draws a card
+                or layer.get("auto") is True):
             continue
         name = layer["media"]
         seen.add(name)

@@ -254,7 +254,7 @@ export function beside(
 /** POPUPS in render.py: left, top, right and bottom in hundredths of a tall or square frame, then of a wide one. */
 const POPUPS: Record<PopupSpot, [number, number, number, number][]> = {
   top: [[8, 9, 92, 43], [25, 6, 75, 48]],
-  low: [[10, 47, 90, 68], [25, 48, 75, 80]],
+  low: [[8, 50, 92, 72], [25, 48, 75, 80]],
   left: [[5, 10, 55, 44], [4, 12, 42, 78]],
   right: [[45, 10, 95, 44], [58, 12, 96, 78]],
 }

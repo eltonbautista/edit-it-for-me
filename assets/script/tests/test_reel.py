@@ -1186,6 +1186,114 @@ def test_a_card_is_drawn_from_its_words_and_again_when_they_change(project, cut_
     assert 0.005 < yellow() < 0.8 * eight
 
 
+TALK = "We reached 3,000 daily active users. And now we go on to something else for a while."
+
+
+def talking(text=TALK):
+    """A stand-in for Whisper: every clip says this, a word every 0.3 s."""
+    words = [{"start": n * 0.3, "end": n * 0.3 + 0.25, "word": f" {word}"} for n, word in enumerate(text.split())]
+    return lambda wav: [{"start": 0, "end": words[-1]["end"], "text": text, "no_speech_prob": 0, "avg_logprob": -0.1,
+                         "compression_ratio": 1, "words": words}]
+
+
+def in_colour(path: Path, colour, when: float, part="720:540:0:0") -> float:
+    """How much of a part of the reel is of a colour."""
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(when), "-i", str(path), "-frames:v", "1", "-vf",
+                          f"scale=in_color_matrix=bt709,format=rgb24,crop={part}", "-f", "rawvideo", "-"],
+                         capture_output=True, check=True).stdout
+    return (np.abs(np.frombuffer(raw, np.uint8).reshape(-1, 3).astype(int) - colour).max(axis=1) < 24).mean()
+
+
+NIGHT = (17, 19, 24)   # what the card of a number is on
+
+
+@pytest.mark.parametrize("look", ["above", "behind"])
+def test_graphics_come_up_by_themselves_on_what_is_said(project, cut_out, look):
+    (project / "cuts.txt").write_text("a.mp4 0 6\n")
+    log, say = messages()
+    reel.run(project, {**QUICK, "popups": look}, say=say, transcriber=talking())
+    layer, = json.loads((project / "layers.json").read_text())["layers"]
+    assert layer["auto"] is True and layer["card"]["lines"] == ["3,000", "daily active users"]
+    assert (project / layer["media"]).is_file()
+    assert layer["start"] == pytest.approx(0.55)
+    assert in_colour(project / "reel.mp4", NIGHT, 0.4) < 0.01 < 0.2 < in_colour(project / "reel.mp4", NIGHT, 1.2)
+    assert in_colour(project / "reel.mp4", NIGHT, 5) < 0.01
+    assert any("Placed 1 graphic(s)" in m for m in log), log
+
+    reel.run(project, QUICK, say=say, transcriber=talking())   # off again: it stays in the file, unseen
+    assert in_colour(project / "reel.mp4", NIGHT, 1.2) < 0.01
+    assert json.loads((project / "layers.json").read_text())["layers"] == [layer]
+
+
+def test_the_watch_does_not_render_again_for_the_graphics_it_placed_itself(project, monkeypatch):
+    monkeypatch.setattr(transcribe, "whisper", lambda language: talking())
+    options = {**QUICK, "music": None, "popups": "above"}
+    (project / "reel.settings.json").write_text(json.dumps(options))
+    (project / "shorts").mkdir()
+    for name, look in (("same", "above"), ("other", "off")):
+        (project / "shorts" / f"{name}.txt").write_text("b.mp4 0 3\n")
+        (project / "shorts" / f"{name}.settings.json").write_text(json.dumps({**options, "popups": look}))
+    made, tried, count = {}, {}, []
+
+    def render():
+        count.append([path.name for path in reel.render_all(project, say=lambda _: None, made=made, tried=tried)])
+
+    render()
+    now = reel.snapshot(project)
+    assert json.loads((project / "layers.json").read_text())["layers"] and made["layers.json"] == now["layers.json"]
+    render()
+    assert count == [["reel.mp4", "other.mp4", "same.mp4"], []]
+    assert reel.render_all(project, say=lambda _: None)[1:] == []   # nor does the next command make the shorts again
+
+    before = reel.snapshot(project)
+    Image.new("RGB", (40, 40), "red").save(project / "users.png")   # said, so it is shown from now on
+    assert reel.snapshot(project) != before
+    render()
+    assert count[-1] == ["reel.mp4", "same.mp4"]
+    assert "users.png" in {layer["media"] for layer in json.loads((project / "layers.json").read_text())["layers"]}
+
+    (project / "users.png").unlink()   # and it is no reason to stop when it has gone
+    render()
+    assert {"reel.mp4", "same.mp4"} <= set(count[-1])
+
+
+def test_a_new_picture_is_noticed_when_the_look_is_only_on_the_command(project):
+    before = reel.snapshot(project, {"look": "above"})
+    Image.new("RGB", (40, 40), "red").save(project / "users.png")
+    assert reel.snapshot(project, {"look": "above"}) != before
+    assert reel.snapshot(project) == {name: when for name, when in reel.snapshot(project).items() if name != "users.png"}
+
+
+def test_graphics_that_come_by_themselves_never_hide_footage_nobody_is_in(project, cut_out, monkeypatch):
+    monkeypatch.setattr(background, "_predict", lambda rgb: np.zeros((192, 192), np.float32))
+    (project / "cuts.txt").write_text("a.mp4 0 6\n")
+    log, say = messages()
+    reel.run(project, {**QUICK, "popups": "behind"}, say=say, transcriber=talking())
+    assert in_colour(project / "reel.mp4", NIGHT, 1.2) < 0.01
+    assert any("nobody is seen" in m for m in log) and "fills the frame" not in log[-1]
+
+
+def test_they_wait_for_the_opening_title(project):
+    (project / "cuts.txt").write_text("a.mp4 0 7\n")
+    words = talking("Hello there my friends and hello. " + "So then we go on. " + "We reached 3,000 daily active users.")
+    reel.run(project, {**QUICK, "popups": "above", "hook": "Watch"}, say=lambda _: None, transcriber=words)
+    layer, = json.loads((project / "layers.json").read_text())["layers"]
+    assert layer["start"] < 4 < layer["end"] - 1
+    top = "720:200:0:200"
+    assert in_colour(project / "reel.mp4", NIGHT, 3.8, top) < 0.01 < in_colour(project / "reel.mp4", NIGHT, 4.2, top)
+
+
+def test_every_other_sentence_is_closer_and_the_timeline_has_the_cuts_as_they_are(project):
+    (project / "cuts.txt").write_text("a.mp4 0 7\n")
+    words = talking("This is what I do here. Then I say something else. And then comes the third one.")
+    reel.run(project, QUICK, say=lambda _: None, transcriber=words)
+    before, clips = shots_of(project), len(list(ET.parse(project / "exports" / "reel.xml").iter("clipitem")))
+    reel.run(project, {**QUICK, "zoomCuts": True}, say=lambda _: None, transcriber=words)
+    assert len(before) == 1 and len(shots_of(project)) == 3
+    assert duration(project / "reel.mp4") == pytest.approx(7, abs=0.05)
+    assert len(list(ET.parse(project / "exports" / "reel.xml").iter("clipitem"))) == clips
+
+
 def test_a_picture_with_nobody_to_put_it_behind_fills_the_frame(project, cut_out, monkeypatch):
     monkeypatch.setattr(background, "_predict", lambda rgb: np.zeros((192, 192), np.float32))
     behind(project)

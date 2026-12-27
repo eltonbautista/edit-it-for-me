@@ -72,6 +72,38 @@ def test_a_popup_is_no_larger_than_its_spot_and_shown_at_its_own_size(look, aspe
             assert image.width == width and image.height <= height + 1
 
 
+THINGS = ["Learn", "Contribute", "Photography", "Lively atmosphere", "Storytelling", "Customers", "Discover the stories"]
+
+
+@pytest.mark.parametrize("spot", ["top", "low"])
+@pytest.mark.parametrize("card", [
+    *(of("list", ["It's a great way to", *THINGS[:count]]) for count in (3, 4, 5, 6)), of("list", ["", *THINGS]),
+    *(of(look, lines) for look, lines in SAID.items()),
+], ids=lambda card: f"{card['look']}-{len(card['lines'])}")
+def test_what_is_on_a_popup_can_be_read_on_a_phone(card, spot, monkeypatch):
+    fmt = output_format("9:16", 1080, 30)
+    sizes = {}
+    write = cards.Sheet.write
+
+    def noted(sheet, block, *args, **options):
+        if any(ch.isalpha() for line in block.lines for ch in line):
+            sizes[" ".join(block.lines)] = block.size
+        write(sheet, block, *args, **options)
+
+    monkeypatch.setattr(cards.Sheet, "write", noted)
+    cards.picture(card, "popup", spot, fmt, YELLOW)
+    assert min(sizes.values(), default=99) >= 34, sizes
+
+
+def test_two_steps_are_one_above_the_other_when_that_leaves_more_room_for_a_long_word():
+    fmt = output_format("9:16", 360, 30)
+    short, long = (cards.picture(of("steps", ["Quant", word]), "popup", "top", fmt, YELLOW) for word in ("Boss", "Entrepreneurship"))
+    row = np.asarray(short.convert("RGB")).astype(int)[short.height // 2]
+    assert (row[: short.width // 2] > 250).all(axis=1).any() and (abs(row - (255, 212, 0)).max(axis=1) < 3).any()   # beside
+    column = np.asarray(long.convert("RGB")).astype(int)[:, round(long.width * 0.15)]
+    assert (column > 250).all(axis=1).any() and (abs(column - (255, 212, 0)).max(axis=1) < 3).any()                 # above
+
+
 @pytest.mark.parametrize("look", cards.LOOKS)
 def test_nothing_that_can_be_drawn_is_an_empty_card(look):
     card = of(look, ["\u0000", "\u0007\u0007"])

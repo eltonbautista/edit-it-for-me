@@ -52,6 +52,19 @@ def test_overrides_win_but_none_means_not_given(tmp_path):
     assert settings.load(tmp_path, {"captions": None})["captions"] is False
 
 
+@pytest.mark.parametrize("case", json.loads((Path(__file__).parent / "look_cases.json").read_text(encoding="utf-8")),
+                         ids=lambda case: case["name"])
+def test_a_creator_look_sets_several_options_at_once(tmp_path, case):
+    (tmp_path / "reel.settings.json").write_text(json.dumps(case["settings"]))
+    got = settings.load(tmp_path, {"look": case["look"]})
+    assert got == {**settings.DEFAULTS, **case["settings"], **case["set"]}
+
+
+def test_an_option_given_with_a_look_wins_over_it(tmp_path):
+    got = settings.load(tmp_path, {"look": "above", "captions": False, "popups": None})
+    assert got["captions"] is False and got["popups"] == "above" and "look" not in got
+
+
 def test_defaults_match_the_apps_defaults():
     """src/core/types.ts is the other copy of these defaults: they must not drift apart."""
     ts = (SCRIPT_DIR.parents[1] / "src" / "core" / "types.ts").read_text()

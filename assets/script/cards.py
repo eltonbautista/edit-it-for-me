@@ -43,6 +43,7 @@ PALE, SLATE = "#A9AFBA", "#262A33"   # grey words and a box, at night
 AT_NIGHT = ("number", "quote", "chat")
 EDGE = 0.06       # round the words of a popup: a share of its width
 ROWS = 7          # of a list, or steps: more would be too small to read
+LOW = 45          # units: a sheet that is not as high as this has little room, as under the chin of whoever talks
 ALONE = ((8, 24, 92, 64), (18, 14, 82, 80))   # where the words are on a card with nobody in front, as in places.POPUPS
 
 
@@ -183,39 +184,42 @@ def _words(s: Sheet, lines: Sequence[str]) -> float:
 def _list(s: Sheet, lines: Sequence[str]) -> float:
     u, w = s.unit, s.width
     title, items = lines[0], list(lines[1:1 + ROWS])
+    low = s.height < LOW * u     # with little height there is a smaller title, and the things are in two columns
+    across = 2 if len(items) > (3 if low else 5) else 1
     x, y = w * 0.02, 0.0
     if title:
-        head = s.fit(title, "heavy", w * 0.96, s.height * 0.3, 10, 2)
+        head = s.fit(title, "heavy", w * 0.96, s.height * 0.3, 7 if low else 10, 1 if low else 2)
         s.write(head, x, 0, s.ink)
-        y = head.height + 6 * u
-    row = min(13 * u, (s.height - y) / max(1, len(items)))
+        y = head.height + (4 if low else 6) * u
+    down = -(-len(items) // across)
+    row, column = min(13 * u, (s.height - y) / max(1, down)), (w * 0.98 - x + 3 * u) / across
     said = [n for n, item in enumerate(items) if item]
     badge = min(8.6 * u, row * 0.76)
     for n, item in enumerate(items):
         newest = bool(said) and n == said[-1]
-        middle = y + row / 2
+        left, middle = x + n % across * column, y + (n // across + 0.5) * row
         fill, ink = (s.accent, _on(s.accent)) if newest else (INK, WHITE) if item else (FAINT, GREY)
-        s.box(x, middle - badge / 2, badge, badge, badge, fill)
-        s.within(s.fit(str(n + 1), "heavy", badge, badge, badge / u * 0.55), x, middle - badge / 2, badge, badge, ink)
-        begin = x + badge + 3 * u
+        s.box(left, middle - badge / 2, badge, badge, badge, fill)
+        s.within(s.fit(str(n + 1), "heavy", badge, badge, badge / u * 0.55), left, middle - badge / 2, badge, badge, ink)
+        begin, room = left + badge + 3 * u, column - badge - 6 * u
         if item:
-            text = s.fit(item, "bold", w * 0.98 - begin, row * 0.8, row / u * 0.52, 2)
+            text = s.fit(item, "bold", room, row * 0.84, row / u * 0.52, 2)
             s.write(text, begin, middle - text.height / 2, s.ink)
         else:   # still to come
-            s.box(begin, middle - 0.9 * u, w * (0.34 + 0.09 * (n % 3)), 1.8 * u, u, FAINT)
-        y += row
-    return y
+            s.box(begin, middle - 0.9 * u, room * (0.4 + 0.1 * (n % 3)), 1.8 * u, u, FAINT)
+    return y + down * row
 
 
 def _versus(s: Sheet, lines: Sequence[str]) -> float:
     u, w = s.unit, s.width
     gap, high, r = 2.4 * u, min(44 * u, s.height), 6.6 * u
     each = (w - gap) / 2
-    both, space = [*lines, ""][:2], (each - 2 * r, high - 8 * u)   # clear of the sign in the middle
+    free = each - (r - gap / 2)   # of the sign in the middle
+    both, space = [*lines, ""][:2], (free - 6 * u, high - 8 * u)
     size = min(s.fit(line, "heavy", *space, 10.5, 3).size for line in both)
     for n, (line, fill) in enumerate(zip(both, (INK, s.accent))):
         s.box(n * (each + gap), 0, each, high, 3 * u, fill, lifted=True)
-        s.within(lettering.fit(line, "heavy", *space, size, 3), n * (each + gap), 0, each, high, _on(fill))
+        s.within(lettering.fit(line, "heavy", *space, size, 3), n * (w - free), 0, free, high, _on(fill))
     s.box(w / 2 - r, high / 2 - r, 2 * r, 2 * r, r, PAPER)
     s.box(w / 2 - r + u, high / 2 - r + u, 2 * (r - u), 2 * (r - u), r, WHITE)
     s.within(s.fit("VS", "heavy", 2 * r, 2 * r, 5.4), w / 2 - r, high / 2 - r, 2 * r, 2 * r, INK)
@@ -232,29 +236,39 @@ def _arrow(s: Sheet, x: float, y: float, across: float, down: float) -> None:
 
 
 def _steps(s: Sheet, lines: Sequence[str]) -> float:
+    """One above the other, or two beside each other when their words can be as large there."""
     u, w = s.unit, s.width
     said = _said(lines)[:ROWS]
-    beside = len(said) == 2
-    gap = 15 * u if beside else min(8.5 * u, 0.16 * s.height)
-    if beside:
-        width, high = (w - gap) / 2, min(34 * u, s.height)
-        most, rows = 9.0, 3
-    else:
-        width, high = w * 0.88, min(17 * u, (s.height - gap * (len(said) - 1)) / len(said))
-        most, rows = min(7.5, high / u * 0.5), 2
-    space = (width - 6 * u, high * 0.8)
-    size = min(s.fit(line, "heavy", *space, most, rows).size for line in said)
+    gap = min(8.5 * u, 0.16 * s.height)
+    high = min(17 * u, (s.height - gap * (len(said) - 1)) / len(said))
+
+    def largest(width: float, height: float, most: float, rows: int) -> int:
+        return min(s.fit(line, "heavy", width - 6 * u, height * 0.8, most, rows).size for line in said)
+
+    size, rows = largest(w * 0.88, high, min(7.5, high / u * 0.5), 2), 2
+    if len(said) == 2:
+        across, tall = (w - 15 * u) / 2, min(34 * u, s.height)
+        other = largest(across, tall, 9.0, 3)
+        if other >= size:
+            return _two_steps(s, said, across, tall, other)
     for n, line in enumerate(said):
-        x, y = (n * (width + gap), 0) if beside else (w * 0.06, n * (high + gap))
+        y = n * (high + gap)
         fill = s.accent if n and n == len(said) - 1 else WHITE
-        s.box(x, y, width, high, 3 * u, fill, lifted=True)
-        s.within(lettering.fit(line, "heavy", *space, size, rows), x, y, width, high, _on(fill))
+        s.box(w * 0.06, y, w * 0.88, high, 3 * u, fill, lifted=True)
+        s.within(lettering.fit(line, "heavy", w * 0.88 - 6 * u, high * 0.8, size, rows), w * 0.06, y, w * 0.88, high, _on(fill))
         if n:   # from the one before
-            if beside:
-                _arrow(s, x - gap + 3.4 * u, high / 2, gap - 6.8 * u, 0)
-            else:
-                _arrow(s, w / 2, y - gap + 1.6 * u, 0, gap - 3.2 * u)
-    return high if beside else len(said) * (high + gap) - gap
+            _arrow(s, w / 2, y - gap + 1.6 * u, 0, gap - 3.2 * u)
+    return len(said) * (high + gap) - gap
+
+
+def _two_steps(s: Sheet, said: Sequence[str], width: float, high: float, size: int) -> float:
+    u = s.unit
+    for n, (line, fill) in enumerate(zip(said, (WHITE, s.accent))):
+        x = n * (s.width - width)
+        s.box(x, 0, width, high, 3 * u, fill, lifted=True)
+        s.within(lettering.fit(line, "heavy", width - 6 * u, high * 0.8, size, 3), x, 0, width, high, _on(fill))
+    _arrow(s, width + 3.4 * u, high / 2, s.width - 2 * width - 6.8 * u, 0)
+    return high
 
 
 def _quote(s: Sheet, lines: Sequence[str]) -> float:
@@ -377,8 +391,8 @@ def picture(card: dict, placement: str, spot: str, fmt: Format, accent: str) -> 
     """
     look, lines = card["look"], [settings.printable(line) for line in card["lines"]]
     x, y, width, height = _space(placement, spot, fmt)
-    unit = min(width / 100, height / 72)
     popup, night = placement in ("popup", "corner"), look in AT_NIGHT
+    unit = min(width / 100, height / (52 if popup else 72))   # a popup is no higher than it has to be, so may be drawn larger
     edge = round(EDGE * width) if popup else 0
     sheet = Sheet(width - 2 * edge, height - 2 * edge, unit, accent, night)
     tall = min(sheet.height, max(1, round(DRAWN[look](sheet, lines)))) if any(lines) else 1   # none that can be drawn
@@ -406,6 +420,14 @@ def _made_from(path: Path) -> Optional[str]:
 def name_for(ident: str) -> str:
     """The file, from the project folder, that the main video's drawing for a layer of this id goes into."""
     return f"{FOLDER}/card-{hashlib.sha1(ident.encode('utf-8', 'surrogatepass')).hexdigest()[:12]}.png"
+
+
+def sweep(folder: Path, found: Sequence[dict]) -> None:
+    """Deletes the main video's drawings that none of these layers shows. A picture that is not one of ours stays."""
+    shown = {posixpath.normpath(layer["media"]) for layer in found if layer["kind"] == "media"}
+    for path in settings.own_folder(folder, FOLDER).glob("card-*.png"):
+        if f"{FOLDER}/{path.name}" not in shown and not path.is_symlink() and _made_from(path) is not None:
+            path.unlink()
 
 
 def _may_write(folder: Path, name: str) -> Optional[Path]:

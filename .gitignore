@@ -68,6 +68,7 @@ transcripts/
 .reference-*/
 shorts/
 exports/
+graphics/
 status.json
 summary.txt
 summary.json
