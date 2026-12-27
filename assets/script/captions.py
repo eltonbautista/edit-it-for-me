@@ -35,10 +35,28 @@ COMPRESSION_MAX = 2.4    # text that repeats itself is the classic sign of a hal
 REPEAT_MAX = 0.34        # three or more words with this few different ones is a loop, not speech
 LANGUAGE_MIN = 0.5       # with no language given, Whisper must be at least this sure of the one it detects
 
-MAX_CHARS = 22           # per caption line
-MAX_LINES = 2
-MAX_SECONDS = 2.8
-MAX_GAP = 0.6            # silence that ends a caption
+
+@dataclass(frozen=True)
+class Length:
+    """How much one caption holds. src/core/captions.ts has the same numbers."""
+    chars: int       # on a line
+    lines: int
+    words: int
+    seconds: float
+    gap: float       # silence that ends a caption
+    hold: float      # it stays until the next one when that comes this soon after it
+    clauses: bool    # it ends at a comma too, and at a full stop after a single word
+    size: float      # of the letters: a share of the frame's short side
+
+
+FULL = Length(chars=22, lines=2, words=44, seconds=2.8, gap=0.6, hold=0, clauses=False, size=0.062)
+SHORT = Length(chars=18, lines=1, words=4, seconds=1.6, gap=0.35, hold=0.5, clauses=True, size=0.085)
+
+SENTENCE_ENDS = tuple(".?!。？！")
+CLAUSE_ENDS = tuple(",;:、，；：")
+OPENING_CHARS = 60       # of the opening title, when it is made from what is said
+OPENING_WORDS = 3        # fewer are a greeting
+OPENING_PAUSE = 1.0      # seconds of silence that end the first thing said
 
 FONTS = [
     "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
@@ -172,7 +190,7 @@ def join_words(words: Sequence[str]) -> str:
     return out
 
 
-def wrap_words(words: Sequence[str], max_chars: int = MAX_CHARS,
+def wrap_words(words: Sequence[str], max_chars: int = FULL.chars,
                between: Callable[[str, str], str] = separator) -> List[List[str]]:
     """Breaks words into lines of about max_chars, balanced so two lines have similar lengths."""
     words = list(words)
@@ -191,15 +209,14 @@ def wrap_words(words: Sequence[str], max_chars: int = MAX_CHARS,
     return [words] if split is None else [words[:split], words[split:]]
 
 
-def wrap(text: str, max_chars: int = MAX_CHARS) -> List[str]:
+def wrap(text: str, max_chars: int = FULL.chars) -> List[str]:
     """wrap_words for text as it was typed (a title): it breaks at its spaces, which stay."""
     if len(text) <= max_chars or len(text.split()) < 2:
         return [text]
     return [" ".join(line) for line in wrap_words(text.split(), max_chars, lambda a, b: " ")]
 
 
-def group_words(words: Sequence[Word], max_chars: int = MAX_CHARS, max_lines: int = MAX_LINES,
-                max_seconds: float = MAX_SECONDS, max_gap: float = MAX_GAP) -> List[Caption]:
+def group_words(words: Sequence[Word], length: Length = FULL) -> List[Caption]:
     """Words into captions: a caption ends at a pause, at the end of a sentence, at another speaker, or when full."""
     captions: List[Caption] = []
     current: List[Word] = []
@@ -213,16 +230,63 @@ def group_words(words: Sequence[Word], max_chars: int = MAX_CHARS, max_lines: in
     for w in words:
         if current:
             joined = join_words([x.text for x in current] + [w.text])
-            too_long = len(joined) > max_chars * max_lines
-            too_slow = w.end - current[0].start > max_seconds
-            paused = w.start - current[-1].end > max_gap
+            too_long = len(joined) > length.chars * length.lines or len(current) == length.words
+            too_slow = w.end - current[0].start > length.seconds
+            paused = w.start - current[-1].end > length.gap
             sentence_over = current[-1].text.endswith((".", "?", "!")) and len(current) >= 2
+            if length.clauses:
+                sentence_over = (current[-1].text.endswith(SENTENCE_ENDS)
+                                 or current[-1].text.endswith(CLAUSE_ENDS) and len(current) >= 2)
             another = current[-1].speaker and w.speaker and w.speaker != current[-1].speaker
             if too_long or too_slow or paused or sentence_over or another:
                 flush()
         current.append(w)
     flush()
+    for caption, following in zip(captions, captions[1:]):
+        if 0 < following.start - caption.end <= length.hold:
+            caption.end = following.start
     return captions
+
+
+def without_stop(text: str) -> str:
+    """
+    Without the full stop or comma it ends with, as a caption of a few words and the opening title are shown. A question
+    keeps its mark, and "U.S." its stops.
+    """
+    if re.search(r"(?:^|\s)(?:[^\W\d_]\.){2,}$", text):
+        return text
+    return text.rstrip(".…" + "。" + "".join(CLAUSE_ENDS)) or text
+
+
+def opening(words: Sequence[Word]) -> str:
+    """
+    The first thing said, for the opening title: the first sentence that is more than a greeting, up to its last comma
+    or word that fits when it is long. openingText in src/core/captions.ts gives the same.
+    """
+    first: List[str] = []   # the first sentence of all, for when none is longer
+    said: List[str] = []
+    before: Optional[Word] = None
+    for w in words:
+        if before and (before.text.endswith(SENTENCE_ENDS) or w.start - before.end > OPENING_PAUSE
+                       or before.speaker and w.speaker and w.speaker != before.speaker):
+            if len(said) >= OPENING_WORDS:
+                break
+            first, said = first or said, []
+        said.append(w.text)
+        before = w
+    if len(said) < OPENING_WORDS:
+        said = first or said
+    fit = 0
+    for n in range(1, len(said) + 1):
+        if len(join_words(said[:n])) > OPENING_CHARS:
+            break
+        fit = n
+    if fit == len(said):
+        return without_stop(join_words(said))
+    for n in range(fit, OPENING_WORDS - 1, -1):
+        if said[n - 1].endswith(CLAUSE_ENDS):
+            return without_stop(join_words(said[:n]))
+    return join_words(said[:max(1, fit)])[:OPENING_CHARS] + "…"
 
 
 # ---------------------------------------------------------------- Whisper
@@ -357,7 +421,7 @@ def _draw(pieces: Sequence[Tuple[str, int]], lit: Optional[int], style: str, col
     joined = [join_words([piece for piece, _ in line]) for line in lines]
     wide = needs_wide(text)
 
-    size = max(24, round(short_side * 0.062))
+    size = max(24, round(short_side * FULL.size))
     pad = height // 10   # room for the outline or the box round the text
     font = find_font(size, wide)
     widest = max(font.getlength(line) for line in joined)
@@ -398,11 +462,12 @@ def edges(fmt: Format) -> Tuple[float, float]:
     return (0.12, 0.2) if fmt.height > fmt.width else (0.08, 0.08)
 
 
-def band(fmt: Format, position: str) -> Tuple[int, int, int, int]:
+def band(fmt: Format, position: str, length: Length = FULL) -> Tuple[int, int, int, int]:
     """(width, height, x, y) of the strip of the frame that captions are drawn in."""
     margin = round(fmt.width * 0.05 / 2) * 2
     short_side = min(fmt.width, fmt.height)
-    height = round(max(24, short_side * 0.062) * 1.6) * 2   # two lines and their padding, whatever the caption says
+    # the most lines a caption has and their padding, whatever this one says
+    height = round(max(24, short_side * length.size) * (0.8 * length.lines)) * 2
     edge_top, edge_bottom = edges(fmt)
     y = {"top": fmt.height * edge_top, "middle": (fmt.height - height) / 2,
          "bottom": fmt.height * (1 - edge_bottom) - height}[position]

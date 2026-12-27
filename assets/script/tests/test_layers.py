@@ -16,7 +16,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 import captions  # noqa: E402
 import layers  # noqa: E402
 import media  # noqa: E402
-from render import Insert, Shot, corner_box, output_format, render_picture  # noqa: E402
+from render import Insert, Shot, corner_box, output_format, popup_box, render_picture  # noqa: E402
 
 # shared with src/core/layers.test.ts, so the app's preview places titles as the render does
 CASES = json.loads((Path(__file__).parent / "layers_cases.json").read_text(encoding="utf-8"))
@@ -43,8 +43,8 @@ def test_shared_placement_cases(case):
 def test_shared_cases_for_which_title_is_on_screen():
     case = CASES["onScreen"]
     placed = [layers.Placed(layer(id, style=style), start, frames) for id, style, start, frames in case["placed"]]
-    found = [(start, start + length, p.layer["id"]) for style in layers.STYLES
-             for start, length, p in layers.in_turn([p for p in placed if p.layer["style"] == style])]
+    found = [(start, start + length, p.layer["id"]) for styles in layers.TITLE_PLACES
+             for start, length, p in layers.in_turn([p for p in placed if p.layer["style"] in styles])]
     for frame, ids in case["at"]:
         assert [id for start, end, id in found if start <= frame < end] == ids, frame
 
@@ -76,6 +76,49 @@ def test_shared_cases_for_the_corner_picture(tmp_path, monkeypatch, case):
     assert 0 <= x < x + width <= fmt.width and 0 <= y < y + height <= fmt.height
     for top, bottom, right in avoid:
         assert y + height <= top or y >= bottom or x >= right
+
+
+@pytest.mark.parametrize("case", CASES["popup"]["cases"], ids=lambda case: case["name"])
+def test_shared_cases_for_a_popup(tmp_path, monkeypatch, case):
+    fmt = output_format(case["aspect"], case["resolution"], 30)
+    placed = [layers.Placed(broll(name="b.png", placement="popup") | {"spot": case["spot"]}, 40, 30)]
+    placed += [layers.Placed(layer(f"t{n}", text=text, subtitle=under, style=style), 0, 60)
+               for n, (style, text, under) in enumerate(case["titles"])]
+    if "lowerThird" in case:
+        placed.append(layers.Placed(layer(), 0, 60))
+        font = SimpleNamespace(getlength=lambda line: case["lowerThird"])
+        monkeypatch.setattr(captions, "find_font", lambda size, wide=False: font)
+    placed.append(layers.Placed(layer("gone", text=LONG, style="headline"), 0, 40))   # over by then
+    popup, = layers.inserts(placed, fmt, tmp_path, case["captions"], case["short"])
+    assert popup.spot == case["spot"]
+    assert list(popup_box(fmt, *case["media"], popup.spot, popup.avoid)) == case["box"]
+
+
+@pytest.mark.parametrize("aspect", SHAPES)
+@pytest.mark.parametrize("spot", layers.SPOTS["popup"])
+def test_a_popup_of_any_shape_stays_in_the_frame_and_off_the_text(tmp_path, aspect, spot):
+    fmt = output_format(aspect, 720, 30)
+    for position in ("bottom", "middle", "top", None):
+        for title in ("headline", "hook", None):
+            for short in (False, True):
+                placed = [layers.Placed(broll(name="b.png", placement="popup") | {"spot": spot}, 0, 30)]
+                placed += [layers.Placed(layer(text="My day", style=title), 0, 30)] if title else []
+                avoid = layers.inserts(placed, fmt, tmp_path, position, short)[0].avoid
+                _, first, _, height, *_ = popup_box(fmt, 1, 10_000, spot)   # all the height the spot has
+                free = longest = 0
+                for row in range(first, first + height):
+                    free = 0 if any(top <= row < bottom for top, bottom, _ in avoid) else free + 1
+                    longest = max(longest, free)
+                for media_size in ((1920, 1080), (1080, 1920), (64, 64), (4000, 100)):
+                    x, y, width, height = popup_box(fmt, *media_size, spot, avoid)
+                    assert 0 <= x < x + width <= fmt.width and 0 <= y < y + height <= fmt.height
+                    if longest > 0.12 * fmt.height:
+                        assert all(y + height <= top or y >= bottom for top, bottom, _ in avoid), (position, title, avoid)
+
+
+def test_a_popup_with_no_spot_goes_above_the_head(tmp_path):
+    popup, = layers.inserts([layers.Placed(broll(placement="popup"), 0, 30)], output_format("9:16", 720, 30), tmp_path, None)
+    assert popup.spot == "top"
 
 
 @pytest.mark.parametrize("case", CASES["wrap"], ids=lambda case: case["text"][:20])
@@ -218,6 +261,12 @@ def test_a_title_is_visible_on_exactly_its_frames(tmp_path):
                           "-pix_fmt", "gray", "-"], check=True, capture_output=True).stdout
     frames = np.frombuffer(raw, np.uint8).reshape(-1, 720, 1280)
     assert [n for n, frame in enumerate(frames) if frame.max() > 100] == list(range(7, 18))
+
+
+def test_automatic_layers_are_left_out_when_popups_are_off():
+    theirs, automatic = broll("mine"), broll("auto") | {"auto": True}
+    assert layers.shown([theirs, automatic], "off") == [theirs]
+    assert layers.shown([theirs, automatic], "above") == [theirs, automatic]
 
 
 def test_camera_changes_are_never_two_at_once_and_those_that_name_no_camera_are_left_out():

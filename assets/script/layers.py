@@ -18,25 +18,30 @@ from typing import List, Mapping, Optional, Sequence, Tuple
 from PIL import Image, ImageDraw
 
 import captions
+import cards
 import media
 import reel_maker
 import settings
-from render import cached, Format, Insert, Shot, Track, replacing, round_half_up
+from render import POPUPS, cached, Format, Insert, Shot, Track, replacing, round_half_up
 
 FILE = "layers.json"
 MAX_BYTES = 1_000_000
 MAX_LAYERS = 500
-MAX_TEXT = 100        # characters in a title, and in its second line
+MAX_TEXT = settings.TITLE_CHARS   # in a title, and in its second line
 MIN_SECONDS = 0.1     # less than this left of a layer at the edge of a cut is not shown
-STYLES = ("headline", "lower-third")
-PLACEMENTS = ("full", "corner")   # of B-roll, lowest first
+STYLES = ("headline", "lower-third", "hook")
+TITLE_PLACES = (("headline", "hook"), ("lower-third",))   # the styles that share a place, so only one of them shows
+PLACEMENTS = ("behind", "full", "popup", "corner")   # of B-roll, lowest first
+# where a popup goes, and where whoever talks stands in front of a picture put behind them; the first when none is said
+SPOTS = {"popup": tuple(POPUPS), "behind": ("right", "left", "middle", "large")}
 MEDIA_SUFFIXES = (*media.PICTURE_SUFFIXES, *reel_maker.VIDEO_EXTS)
 RENDERED = "reel.mp4"             # never B-roll: each render would change what the next one is made from
 
 # For each style, the size of each line as a share of the frame's short side and how many characters one holds.
-LOOKS = {"headline": ((0.07, 20), (0.04, 32)), "lower-third": ((0.052, 26), (0.036, 36))}
+LOOKS = {"headline": ((0.07, 20), (0.04, 32)), "lower-third": ((0.052, 26), (0.036, 36)),
+         "hook": ((0.058, 24), (0.04, 32))}
 PAD_X = 0.025         # beside the text, and above and below it in the lower third's box: shares of the short side
-PAD_Y = {"headline": 0.008, "lower-third": 0.015}
+PAD_Y = {"headline": 0.008, "lower-third": 0.015, "hook": 0.022}
 RULE = 0.012          # the accent: how wide the lower third's bar is, how tall the headline's rule
 RULE_WIDTH = 0.2      # how long the headline's rule is
 GAP = 0.01            # between a title and the captions it moves out of the way of
@@ -93,8 +98,13 @@ def _problem(layer: object) -> Optional[str]:
             return '"media" must name a video or a .png, .jpg or .webp picture in the project folder'
         if not (settings.is_number(offset) and offset >= 0):
             return '"from" must be seconds into the B-roll, 0 or more'
-        if layer.get("placement") not in PLACEMENTS:
+        placement, spot = layer.get("placement"), layer.get("spot")
+        if placement not in PLACEMENTS:
             return f'"placement" must be one of {", ".join(PLACEMENTS)}'
+        if placement in SPOTS and spot is not None and spot not in SPOTS[placement]:
+            return f'"spot" of a "{placement}" must be one of {", ".join(SPOTS[placement])}, or null'
+        if layer.get("card") is not None:
+            return cards.problem(layer["card"])
     if layer["kind"] == "angle" and not _in_folder(layer.get("show")):
         return '"show" must be a camera\'s file, "split" or "corner"'
     return None
@@ -125,6 +135,17 @@ def load(folder: Path) -> List[dict]:
         for key in ("file", "media") if layer["kind"] == "media" else ("file",):
             settings.inside(folder, layer[key], f"{FILE}, layer {n}")
     return found
+
+
+def shown(found: Sequence[dict], popups: str) -> List[dict]:
+    """The layers to draw: without those placed automatically (popups.py) when that is off. They stay in the file."""
+    return [layer for layer in found if popups != "off" or layer.get("auto") is not True]
+
+
+def spot_of(layer: dict) -> str:
+    """Where a popup goes, or whoever talks in front of the picture; "" for B-roll that has no such choice."""
+    spots = SPOTS.get(layer["placement"])
+    return (layer.get("spot") or spots[0]) if spots else ""
 
 
 def media_names(found: Sequence[dict]) -> List[str]:
@@ -224,40 +245,63 @@ def camera_changes(placed: Sequence[Placed], picks: Mapping[str, int]) -> List[T
     return [(start, frames, picks[posixpath.normpath(p.layer["show"])]) for start, frames, p in in_turn(mine)]
 
 
-def keep_off(placed: Sequence[Placed], fmt: Format, captions_at: Optional[str]) -> List[Tuple[int, int, int]]:
+def _length(short: bool) -> captions.Length:
+    return captions.SHORT if short else captions.FULL
+
+
+def keep_off(placed: Sequence[Placed], fmt: Format, captions_at: Optional[str],
+             short: bool = False) -> List[Tuple[int, int, int]]:
     """
     (top, bottom, right) of the text that is drawn low enough for a picture in the corner to meet it: the captions,
-    as wide as they can be, and the widest of the lower thirds.
+    as wide as they can be, and the widest of the lower thirds. `short` is for captions of a few words at a time.
     """
     strips = []
     if captions_at:
-        width, height, x, y = captions.band(fmt, captions_at)
+        width, height, x, y = captions.band(fmt, captions_at, _length(short))
         strips.append((y, y + height, x + width))
     third = [_lines(p.layer) for p in placed
              if p.layer["kind"] == "title" and p.layer["style"] == "lower-third" and _lines(p.layer)]
     if third:
         short_side = min(fmt.width, fmt.height)
         width, _, x, _ = captions.band(fmt, captions_at or "bottom")
-        y = _title_top("lower-third", fmt, captions_at)
+        y = _title_top("lower-third", fmt, captions_at, short)
         widest = max(_measured(lines, "lower-third", short_side)[2] for lines in third)
         box = round(short_side * RULE) + 2 * round(short_side * PAD_X) + round(widest)   # as _draw draws it
         strips.append((y, y + _height("lower-third", short_side), x + min(width, box)))
     return strips
 
 
-def inserts(placed: Sequence[Placed], fmt: Format, folder: Path, captions_at: Optional[str]) -> List[Insert]:
+def _beside(popup: Placed, placed: Sequence[Placed], fmt: Format, captions_at: Optional[str],
+            short: bool) -> List[Tuple[int, int, int]]:
+    """What a popup keeps off, as in keep_off: the captions, and every title there is while it shows."""
+    meanwhile = [p for p in placed if p.start < popup.start + popup.frames and popup.start < p.start + p.frames]
+    strips = keep_off(meanwhile, fmt, captions_at, short)
+    short_side = min(fmt.width, fmt.height)
+    depths = [_depth([level for _, level in _lines(p.layer)], p.layer["style"], short_side) for p in meanwhile
+              if p.layer["kind"] == "title" and p.layer["style"] != "lower-third" and _lines(p.layer)]
+    if depths:
+        width, _, x, _ = captions.band(fmt, "top")
+        y = _title_top("headline", fmt, captions_at, short)
+        strips.append((y, y + max(depths), x + width))
+    return strips
+
+
+def inserts(placed: Sequence[Placed], fmt: Format, folder: Path, captions_at: Optional[str],
+            short: bool = False) -> List[Insert]:
     """
-    The B-roll for render.py, full ones first. Of two in the same place at once the latest to start is shown, and the
-    one before it comes back, having played on meanwhile.
+    The B-roll for render.py, lowest first. Of two in the same place at once the latest to start is shown, and the
+    one before it comes back, having played on meanwhile. The captions are at `captions_at`; `short` is for those of a
+    few words at a time.
     """
-    strips = tuple(keep_off(placed, fmt, captions_at))
+    strips = tuple(keep_off(placed, fmt, captions_at, short))
     out: List[Insert] = []
     for placement in PLACEMENTS:
         mine = [p for p in placed if p.layer["kind"] == "media" and p.layer["placement"] == placement]
         for start, frames, p in in_turn(mine):
             into = round_half_up(p.layer["from"] * fmt.fps) + start - p.start
-            out.append(Insert(start, frames, folder / p.layer["media"], into, placement,
-                              strips if placement == "corner" else ()))
+            avoid = {"corner": strips, "popup": _beside(p, placed, fmt, captions_at, short)}.get(placement, ())
+            out.append(Insert(start, frames, folder / p.layer["media"], into, placement, tuple(avoid),
+                              spot_of(p.layer)))
     return out
 
 
@@ -321,24 +365,29 @@ def _draw(lines: Sequence[Tuple[str, int]], style: str, color: str, short_side: 
     return img
 
 
-def _height(style: str, short_side: int) -> int:
-    """Room for the tallest title of a style: two lines of each size. The images of a track must all be one size."""
-    text = sum(2 * round(round(short_side * size) * LINE) for size, _ in LOOKS[style])
+def _depth(levels: Sequence[int], style: str, short_side: int) -> int:
+    """How high a title is, with a line for each of `levels`: 0 for the title's own size, 1 for the second line's."""
+    text = sum(round(round(short_side * LOOKS[style][level][0]) * LINE) for level in levels)
     pad = round(short_side * PAD_Y[style])
     rule = 2 * round(short_side * RULE) if style == "headline" else 0
     return text + 2 * pad + rule
 
 
-def _title_top(style: str, fmt: Format, captions_at: Optional[str]) -> int:
+def _height(style: str, short_side: int) -> int:
+    """Room for the tallest title of a style: two lines of each size. The images of a track must all be one size."""
+    return _depth((0, 0, 1, 1), style, short_side)
+
+
+def _title_top(style: str, fmt: Format, captions_at: Optional[str], short: bool = False) -> int:
     """
-    Where the titles of a style are drawn: a headline near the top, a lower third near the bottom. Where the captions
-    are (`captions_at`, their position), the title that wants the same place moves next to them.
+    Where the titles of a style are drawn: a headline or hook near the top, a lower third near the bottom. Where the
+    captions are (`captions_at`, their position), the title that wants the same place moves next to them.
     """
     short_side = min(fmt.width, fmt.height)
     top_edge, bottom_edge = captions.edges(fmt)
-    _, caption_height, _, caption_y = captions.band(fmt, captions_at or "bottom")
+    _, caption_height, _, caption_y = captions.band(fmt, captions_at or "bottom", _length(short))
     gap = round(short_side * GAP)
-    if style == "headline":
+    if style != "lower-third":
         y = fmt.height * top_edge
         if captions_at == "top":
             y = caption_y + caption_height + gap

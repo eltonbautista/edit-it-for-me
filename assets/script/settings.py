@@ -27,6 +27,7 @@ DEFAULTS: Dict[str, Any] = {
     "captionStyle": "outline",
     "captionPosition": "bottom",
     "captionColor": "#FFD400",
+    "captionLength": "full",
     "beatSync": True,
     "reframe": True,
     "musicStart": 0,
@@ -45,10 +46,14 @@ DEFAULTS: Dict[str, Any] = {
     "angles": [],
     "angleLayout": "auto",
     "background": None,
+    "hook": None,
+    "popups": "off",
+    "zoomCuts": False,
 }
 
 MAX_ANGLES = 4   # cameras on one conversation
 NAME_CHARS = 60  # of a short's name
+TITLE_CHARS = 100   # in a title, and in its second line
 
 
 def printable(text: str) -> str:
@@ -137,6 +142,7 @@ VALID = {
     "captionStyle": lambda v: v in ("outline", "box", "highlight"),
     "captionPosition": lambda v: v in ("bottom", "middle", "top"),
     "captionColor": lambda v: isinstance(v, str) and re.fullmatch("#[0-9A-Fa-f]{6}", v) is not None,
+    "captionLength": lambda v: v in ("full", "short"),
     "beatSync": lambda v: isinstance(v, bool),
     "reframe": lambda v: isinstance(v, bool),
     "musicStart": is_number,
@@ -155,6 +161,9 @@ VALID = {
     "angles": _angles,
     "angleLayout": lambda v: v in ("auto", "speaker", "split", "corner"),
     "background": _background,
+    "hook": lambda v: v is None or isinstance(v, str) and len(v) <= TITLE_CHARS,
+    "popups": lambda v: v in ("off", "above", "behind"),
+    "zoomCuts": lambda v: isinstance(v, bool),
 }
 
 HINTS = {"background": ': write "blur", a colour such as "#20C040", a picture in the folder, or null',

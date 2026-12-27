@@ -132,6 +132,11 @@ def test_a_bad_caption_look_is_refused(tmp_path, bad):
         settings.load(tmp_path)
 
 
+def test_nothing_of_the_creator_look_is_on_by_default():
+    keys = ("captionLength", "hook", "popups", "zoomCuts")
+    assert [settings.DEFAULTS[key] for key in keys] == ["full", None, "off", False]
+
+
 def test_inside_gives_the_path_of_a_file_in_the_folder(tmp_path):
     assert settings.inside(tmp_path, "sub/a b.mp4", "cuts.txt line 1") == tmp_path / "sub" / "a b.mp4"
 

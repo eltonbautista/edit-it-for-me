@@ -34,6 +34,12 @@ TO_BT709 = "scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_ch
 CORNER = 0.3          # a corner picture is at most this share of the frame's width, and of its height
 CORNER_MARGIN = 0.04  # from the right and the bottom: a share of the width
 CORNER_GAP = 0.01     # between it and the text it keeps above: a share of the short side
+WIDE = 1.2            # a frame this much wider than it is high has room beside whoever talks
+# where a popup goes, by its spot: left, top, right and bottom in hundredths of a tall or square frame, then of a wide one
+POPUPS = {"top": ((8, 9, 92, 43), (25, 6, 75, 48)), "low": ((10, 47, 90, 68), (25, 48, 75, 80)),
+          "left": ((5, 10, 55, 44), (4, 12, 42, 78)), "right": ((45, 10, 95, 44), (58, 12, 96, 78))}
+POPUP_GROWS = 3       # times its own size at most: more is a blur
+POPUP_LEAST = 0.1     # of the frame's height: where the text beside it would leave less than this, it goes over the text
 # the most B-roll spans one encode is given: ffmpeg holds frames of each, about 150 MB a span at 1080p
 BROLL_AT_ONCE = 2
 # Each encode holds about 1 GB at 1080p with every thread ffmpeg would take. So few run at once, each on a few threads:
@@ -90,8 +96,9 @@ class Insert:
     frames: int
     src: Path
     src_start: int    # the frame of the B-roll, at the reel's frame rate, that is shown at `start`
-    placement: str    # "full" or "corner"
-    avoid: Tuple[Tuple[int, int, int], ...] = ()   # (top, bottom, right) of the text a corner picture keeps off
+    placement: str    # one of layers.PLACEMENTS
+    avoid: Tuple[Tuple[int, int, int], ...] = ()   # (top, bottom, right) of the text a corner picture or popup keeps off
+    spot: str = ""    # where a popup goes, or whoever talks in front of it
 
 
 def display_size(stream: dict) -> Tuple[int, int]:
@@ -137,6 +144,31 @@ def corner_box(fmt: Format, width: float, height: float,
         if right + gap > left and bottom > top and bottom - h < end:
             bottom = top - gap
     return left, max(margin, bottom - h) // 2 * 2, w, h
+
+
+def popup_box(fmt: Format, width: float, height: float, spot: str,
+              avoid: Sequence[Tuple[int, int, int]] = ()) -> Tuple[int, int, int, int]:
+    """
+    (x, y, width, height) of a popup of this shape: fitted into the part of the frame its spot has, less the text that
+    is drawn there. src/core/layers.ts does the same.
+    """
+    left, top, right, bottom = POPUPS[spot][fmt.width >= WIDE * fmt.height]
+    x, end_x = fmt.width * left / 100, fmt.width * right / 100
+    y, end_y = fmt.height * top / 100, fmt.height * bottom / 100
+    gap = min(fmt.width, fmt.height) * CORNER_GAP
+    space = (y, end_y)
+    for begin, end, reach in avoid:
+        if reach <= x or end + gap <= y or begin - gap >= end_y:
+            continue
+        if begin + end < y + end_y:
+            y = end + gap
+        else:
+            end_y = begin - gap
+    if end_y - y < POPUP_LEAST * fmt.height:
+        y, end_y = space
+    scale = min((end_x - x) / width, (end_y - y) / height, POPUP_GROWS)
+    w, h = (max(2, round_half_up(side * scale / 2) * 2) for side in (width, height))
+    return (round_half_up((x + (end_x - x - w) / 2) / 2) * 2, round_half_up((y + (end_y - y - h) / 2) / 2) * 2, w, h)
 
 
 def panel_box(fmt: Format, rect: Tuple[float, float, float, float],

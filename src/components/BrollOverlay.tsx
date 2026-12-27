@@ -107,7 +107,7 @@ interface BrollOverlayProps {
 /** The B-roll at the player's position, placed and timed as the render does it. */
 export function BrollOverlay({ onTick, playing, broken, onBroken }: BrollOverlayProps) {
   const { doc, durations, settings, layers } = useProject().state
-  const { fps, aspect, resolution, captions, captionPosition } = settings
+  const { fps, aspect, resolution, captions, captionPosition, captionLength } = settings
   const shots = useMemo(() => shotsOf(doc.cuts, durations, fps), [doc.cuts, durations, fps])
   const placed = useMemo(
     () => place(layers.filter(isMedia).filter((layer) => !broken.includes(nameOf(layer.media))), shots, fps),
@@ -118,7 +118,7 @@ export function BrollOverlay({ onTick, playing, broken, onBroken }: BrollOverlay
     () => widestLowerThird(place(layers.filter(isTitle), shots, fps).map((p) => p.layer), frame, measured),
     [layers, shots, fps, frame],
   )
-  const strips = useMemo(() => keepOff(frame, captions ? captionPosition : null, lowerThird), [frame, captions, captionPosition, lowerThird])
+  const strips = useMemo(() => keepOff(frame, captions ? { position: captionPosition, length: captionLength } : null, lowerThird), [frame, captions, captionPosition, captionLength, lowerThird])
   const frameOf = useCallback((at: number) => frameAt(doc.cuts, durations, shots, fps, at), [doc.cuts, durations, shots, fps])
   // which are wanted and which of those show, as one string: it only redraws when that changes
   const [wanted, setWanted] = useState('[]')

@@ -119,6 +119,22 @@ def test_shared_grouping_cases(case):
     assert [[c.text, c.start, c.end] for c in found] == case["captions"]
 
 
+@pytest.mark.parametrize("case", CASES["short"], ids=lambda case: case["name"])
+def test_shared_cases_for_a_few_words_at_a_time(case):
+    found = captions.group_words([Word(start, end, text) for text, start, end in case["words"]], captions.SHORT)
+    assert [[c.text, c.start, c.end] for c in found] == case["captions"]
+
+
+@pytest.mark.parametrize("text, shown", CASES["stops"])
+def test_shared_cases_for_the_stop_a_short_caption_is_shown_without(text, shown):
+    assert captions.without_stop(text) == shown
+
+
+@pytest.mark.parametrize("case", CASES["opening"], ids=lambda case: case["name"])
+def test_shared_cases_for_the_opening_title(case):
+    assert captions.opening([Word(start, end, text, *who) for text, start, end, *who in case["words"]]) == case["text"]
+
+
 @pytest.mark.parametrize("case", CASES["wrap"], ids=lambda case: case["text"][:20])
 def test_shared_wrapping_cases(case):
     assert captions.wrap(case["text"]) == case["lines"]
@@ -143,8 +159,8 @@ def test_a_caption_ends_at_the_end_of_a_sentence():
 def test_a_caption_is_never_longer_than_a_few_seconds_or_two_lines():
     words = [w(f"word{i}", i * 0.5, i * 0.5 + 0.45) for i in range(20)]
     for c in captions.group_words(words):
-        assert c.end - c.start <= captions.MAX_SECONDS + 0.01
-        assert len(c.text) <= captions.MAX_CHARS * captions.MAX_LINES
+        assert c.end - c.start <= captions.FULL.seconds + 0.01
+        assert len(c.text) <= captions.FULL.chars * captions.FULL.lines
 
 
 def test_nothing_in_nothing_out():

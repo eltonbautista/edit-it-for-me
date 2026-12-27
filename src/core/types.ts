@@ -52,6 +52,8 @@ export interface ReelSettings {
   captionPosition: 'bottom' | 'middle' | 'top'
   /** The highlight colour, like "#FFD400". */
   captionColor: string
+  /** A line or two at a time, or two to four words in larger letters. */
+  captionLength: 'full' | 'short'
   /** Snap each cut to the music's beat (only with music). */
   beatSync: boolean
   /** Follow faces when a landscape clip is cropped to vertical. */
@@ -93,6 +95,15 @@ export interface ReelSettings {
    * Only the render shows it.
    */
   background: string | null
+  /** Words in a box at the top for the first seconds of the reel: "" is the first thing said, null no box. */
+  hook: string | null
+  /**
+   * Pictures and graphics placed on what is said when the reel is rendered: above the speaker's head, or behind them,
+   * cut out of the footage. "off" also hides those already placed.
+   */
+  popups: 'off' | 'above' | 'behind'
+  /** Every other sentence is shown a little closer. */
+  zoomCuts: boolean
 }
 
 export interface CameraAngle {
@@ -118,6 +129,7 @@ export const DEFAULT_SETTINGS: ReelSettings = {
   captionStyle: 'outline',
   captionPosition: 'bottom',
   captionColor: '#FFD400',
+  captionLength: 'full',
   beatSync: true,
   reframe: true,
   musicStart: 0,
@@ -136,6 +148,9 @@ export const DEFAULT_SETTINGS: ReelSettings = {
   angles: [],
   angleLayout: 'auto',
   background: null,
+  hook: null,
+  popups: 'off',
+  zoomCuts: false,
 }
 
 /** status.json, written by reel.py: what the render is doing now. */
@@ -189,15 +204,28 @@ export interface LayerBase {
   start: number
   end: number
   kind: string
+  /** Placed by popups.py, which may move or drop it; one the user has changed is theirs, and has no mark. */
+  auto?: boolean
 }
 
-/** A title or lower third. */
+/** A title, lower third, or words in a box as the reel opens. */
 export interface TitleLayer extends LayerBase {
   kind: 'title'
   text: string
   /** The second line; a file may leave it out. */
   subtitle: string | null
-  style: 'lower-third' | 'headline'
+  style: 'lower-third' | 'headline' | 'hook'
+}
+
+/** Where a popup goes: above the head, over the chest, or beside the speaker. */
+export type PopupSpot = 'top' | 'low' | 'left' | 'right'
+/** Where the speaker stands in front of a picture put behind them; "large" is as big as without one. */
+export type SpeakerSpot = 'right' | 'left' | 'middle' | 'large'
+
+/** A graphic made of a few words; cards.py draws it. */
+export interface Card {
+  look: 'number' | 'words' | 'list' | 'versus' | 'steps' | 'quote' | 'chat' | 'search' | 'emoji'
+  lines: string[]
 }
 
 /** B-roll: a video or a still picture shown over the moment, while the voice carries on. */
@@ -207,7 +235,12 @@ export interface MediaLayer extends LayerBase {
   media: string
   /** Where in the B-roll it starts, in seconds; a picture has no use for it. */
   from: number
-  placement: 'full' | 'corner'
+  /** All of the frame, a small one in the corner, a popup, or behind whoever talks. */
+  placement: 'full' | 'corner' | 'popup' | 'behind'
+  /** For a popup a PopupSpot, for a picture behind a SpeakerSpot; none is the first of them (SPOTS in layers.ts). */
+  spot?: PopupSpot | SpeakerSpot | null
+  /** What the picture was drawn from, when it was: the render draws it again when this changes. */
+  card?: Card | null
 }
 
 /** A camera the user asked for over the moment, when there are several (settings.angles). */
