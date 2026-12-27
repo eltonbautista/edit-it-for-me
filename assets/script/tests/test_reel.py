@@ -18,6 +18,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 import applevision  # noqa: E402
 import audiomix  # noqa: E402
 import background  # noqa: E402
+import cards  # noqa: E402
 import exports  # noqa: E402
 import media  # noqa: E402
 import models  # noqa: E402
@@ -1160,6 +1161,29 @@ def test_a_picture_goes_behind_whoever_talks(project, cut_out):
     reel.run(project, QUICK, say=say)
     assert len(cut_out) == asked and len(shots - {p.name for p in (project / ".reel-cache").glob("shot-*")}) == 1
     assert np.abs(pixel(shown, 100, 850, 1.5) - VIOLET).max() > 60
+
+
+def test_a_card_is_drawn_from_its_words_and_again_when_they_change(project, cut_out):
+    def card(*lines):
+        layer = {"id": "1", "kind": "media", "file": "a.mp4", "start": 1, "end": 2, "media": cards.name_for("1"), "from": 0,
+                 "placement": "behind", "card": {"look": "number", "lines": list(lines)}}
+        (project / "layers.json").write_text(json.dumps({"version": 1, "layers": [layer]}))
+
+    def yellow():
+        """How much of the upper part of the reel at 1.5 s is in the highlight colour."""
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", "1.5", "-i", str(project / "reel.mp4"), "-frames:v", "1", "-vf",
+                              "scale=in_color_matrix=bt709,format=rgb24,crop=720:540:0:0", "-f", "rawvideo", "-"],
+                             capture_output=True, check=True).stdout
+        frame = np.frombuffer(raw, np.uint8).reshape(-1, 3).astype(int)
+        return (np.abs(frame - (255, 212, 0)).max(axis=1) < 40).mean()
+
+    card("8", "things")
+    reel.run(project, QUICK, say=lambda m: None)
+    eight = yellow()
+    assert eight > 0.02 and (project / cards.name_for("1")).is_file()
+    card("1", "things")
+    reel.run(project, QUICK, say=lambda m: None)
+    assert 0.005 < yellow() < 0.8 * eight
 
 
 def test_a_picture_with_nobody_to_put_it_behind_fills_the_frame(project, cut_out, monkeypatch):

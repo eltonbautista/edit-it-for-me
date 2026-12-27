@@ -12,6 +12,7 @@ import json
 import os
 import posixpath
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import List, Mapping, Optional, Sequence, Tuple
 
@@ -19,6 +20,7 @@ from PIL import Image, ImageDraw
 
 import captions
 import cards
+import lettering
 import media
 import reel_maker
 import settings
@@ -172,7 +174,7 @@ def check_media(folder: Path, found: Sequence[dict]) -> None:
     """
     seen = set()
     for n, layer in enumerate(found, 1):
-        if layer["kind"] != "media" or layer["media"] in seen:
+        if layer["kind"] != "media" or layer["media"] in seen or layer.get("card"):   # the render draws a card
             continue
         name = layer["media"]
         seen.add(name)
@@ -331,15 +333,15 @@ def _lines(layer: dict) -> List[Tuple[str, int]]:
 
 
 def _measured(lines: Sequence[Tuple[str, int]], style: str, short_side: int,
-              sizes: Optional[Sequence[int]] = None) -> Tuple[list, List[int], float]:
-    """(fonts, sizes, width of the widest line) of a title's lines, at its style's own sizes unless others are given."""
+              sizes: Optional[Sequence[int]] = None) -> Tuple[lettering.Face, List[int], float]:
+    """(font, sizes, width of the widest line) of a title's lines, at its style's own sizes unless others are given."""
     text = "".join(line for line, _ in lines)
     sizes = list(sizes or (round(short_side * size) for size, _ in LOOKS[style]))
     if style == "hook":
-        fonts = [captions.find_face(text, captions.TITLE_FONT)(size) for size in sizes]
+        face = lettering.face(text)
     else:
-        fonts = [captions.find_font(size, captions.needs_wide(text)) for size in sizes]
-    return fonts, sizes, max(fonts[level].getlength(line) for line, level in lines)
+        face = lettering.Face(partial(captions.find_font, wide=captions.needs_wide(text)))
+    return face, sizes, max(face.length(line, sizes[level]) for line, level in lines)
 
 
 def _draw(lines: Sequence[Tuple[str, int]], style: str, color: str, short_side: int, width: int,
@@ -348,11 +350,11 @@ def _draw(lines: Sequence[Tuple[str, int]], style: str, color: str, short_side: 
     third, hook = style == "lower-third", style == "hook"
     pad_x, pad_y, rule = (round(short_side * share) for share in (PAD_X[style], PAD_Y[style], RULE))
     room = width - 2 * pad_x - (rule if third else 0)
-    fonts, sizes, widest = _measured(lines, style, short_side)
+    face, sizes, widest = _measured(lines, style, short_side)
     while widest > room and max(sizes) > 1:
         factor = room / widest
-        fonts, sizes, widest = _measured(lines, style, short_side,
-                                         [max(1, min(size - 1, int(size * factor))) for size in sizes])
+        face, sizes, widest = _measured(lines, style, short_side,
+                                        [max(1, min(size - 1, int(size * factor))) for size in sizes])
 
     img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
@@ -367,15 +369,15 @@ def _draw(lines: Sequence[Tuple[str, int]], style: str, color: str, short_side: 
         img.paste("white", ((width - across) // 2, 0), rounded(across, down, short_side * HOOK_RADIUS))
         y += round(sizes[0] * 0.05)   # letters sit high in their line
     for line, level in lines:
-        font = fonts[level]
+        size = sizes[level]
+        middle, base = (width - face.length(line, size)) / 2, y + face.font(size).getmetrics()[0]
         if third:
-            draw.text((rule + pad_x, y), line, font=font, fill="white")
+            face.write(img, rule + pad_x, base, line, size, "white")
         elif hook:
-            draw.text(((width - font.getlength(line)) / 2, y), line, font=font, fill=("black", "#555555")[level])
+            face.write(img, middle, base, line, size, ("black", "#555555")[level])
         else:
-            draw.text(((width - font.getlength(line)) / 2, y), line, font=font, fill="white",
-                      stroke_width=max(2, sizes[level] // 9), stroke_fill=(0, 0, 0, 255))
-        y += round(sizes[level] * LINE)
+            face.write(img, middle, base, line, size, "white", max(2, size // 9), (0, 0, 0, 255))
+        y += round(size * LINE)
     if style == "headline":
         half = round(short_side * RULE_WIDTH) // 2
         draw.rectangle([width // 2 - half, y + rule, width // 2 + half, y + 2 * rule - 1], fill=color)
@@ -445,7 +447,8 @@ def title_tracks(placed: Sequence[Placed], fmt: Format, color: str, folder: Path
         items = []
         for start, frames, p in mine:
             lines = _lines(p.layer)
-            made_of = (LOOK, lines, style, color, short_side, width, height)
+            emoji = ["emoji"] if any(lettering.has_emoji(line) for line, _ in lines) else []   # they were empty boxes
+            made_of = (LOOK, lines, style, color, short_side, width, height, *emoji)
             png = folder / f"title-{hashlib.sha1(repr(made_of).encode('utf-8')).hexdigest()}.png"
             if not cached(png):
                 with replacing(png) as part:

@@ -392,14 +392,20 @@ def _probe(path: str, index: int) -> Optional[Tuple[ImageFont.FreeTypeFont, byte
     return font, bytes(font.getmask("\U0010ffff"))
 
 
+def has_letters(text: str, face: Tuple[str, int]) -> bool:
+    """Whether a font is on this machine and has everything in the text."""
+    probe = _probe(*face)
+    return bool(probe) and all(c.isspace() or bytes(probe[0].getmask(c)) != probe[1] for c in set(text))
+
+
 def find_face(text: str, face: Tuple[str, int]) -> Callable[[int], ImageFont.FreeTypeFont]:
     """
     What gives the font for a text at any size: `face` when it is here and has every letter (one it lacks would be an
-    empty box), else the usual bold.
+    empty box), else the first of the usual ones that has, else the usual bold.
     """
-    probe = _probe(*face)
-    if probe and all(c.isspace() or bytes(probe[0].getmask(c)) != probe[1] for c in set(text)):
-        return lambda size: ImageFont.truetype(face[0], size, index=face[1])
+    for path, index in [face, *((path, 0) for path in [*FONTS, WIDE_FONT])]:
+        if has_letters(text, (path, index)):
+            return lambda size: ImageFont.truetype(path, size, index=index)
     return lambda size: find_font(size, needs_wide(text))
 
 

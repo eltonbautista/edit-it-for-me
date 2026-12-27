@@ -15,6 +15,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 
 import captions  # noqa: E402
 import layers  # noqa: E402
+import lettering  # noqa: E402
 import media  # noqa: E402
 from render import Insert, Shot, corner_box, output_format, popup_box, render_picture  # noqa: E402
 
@@ -327,3 +328,17 @@ def test_camera_changes_are_never_two_at_once_and_those_that_name_no_camera_are_
         {"b.mp4": 1, "split": -1})
 
     assert found == [(0, 20, 1), (20, 30, -1), (50, 50, 1)]
+
+
+@pytest.mark.skipif(not Path(lettering.EMOJI).exists(), reason="there is no font with emoji here")
+@pytest.mark.parametrize("style", layers.STYLES)
+def test_an_emoji_in_a_title_is_drawn_in_colour(tmp_path, style):
+    fmt = output_format("9:16", 720, 30)
+
+    def colours(text):
+        layer = {"id": "a", "kind": "title", "text": text, "subtitle": None, "style": style}
+        track, = layers.title_tracks([layers.Placed(layer, 0, 30)], fmt, "#0000FF", tmp_path, None)
+        image = np.asarray(Image.open(track.items[0][2]).convert("RGBA")).astype(int)
+        return ((image[:, :, 0] > 200) & (image[:, :, 1] < 170) & (image[:, :, 2] < 90) & (image[:, :, 3] > 200)).sum()
+
+    assert colours("So 🔥 today") > 200 and colours("So hot today") == 0

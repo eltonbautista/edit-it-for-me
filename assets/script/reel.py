@@ -74,7 +74,7 @@ def _imports():
     """The heavy modules, imported only when a reel is made (so the re-exec above can happen first)."""
     sys.path.insert(0, str(SCRIPT_DIR))
     try:
-        import angles, audiomix, background, beats, captions, exports, layers, media, models, narrate, reframe, render, settings, shorts, soundtrack, style, suggest, transcribe  # noqa: F401
+        import angles, audiomix, background, beats, captions, cards, exports, layers, media, models, narrate, reframe, render, settings, shorts, soundtrack, style, suggest, transcribe  # noqa: F401
         import reel_maker, summarize  # noqa: F401
     except ImportError as err:
         sys.exit(f"{err}. One-time setup: python3 -m venv .venv && .venv/bin/pip install -r assets/script/requirements.txt")
@@ -597,11 +597,11 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
     audiomix, beats, captions, narrate, reframe = m["audiomix"], m["beats"], m["captions"], m["narrate"], m["reframe"]
     style, render, soundtrack, transcribe, exports = m["style"], m["render"], m["soundtrack"], m["transcribe"], m["exports"]
     settings, suggest, reel_maker, summarize = m["settings"], m["suggest"], m["reel_maker"], m["summarize"]
-    layers, angles, background = m["layers"], m["angles"], m["background"]
+    layers, cards, angles, background = m["layers"], m["cards"], m["angles"], m["background"]
     shorts = m["shorts"]
     started = time.time()
     mine = shorts.version(short)
-    for name in (mine.cache, shorts.FOLDER, WORK, transcribe.FOLDER, exports.FOLDER):
+    for name in (mine.cache, shorts.FOLDER, WORK, transcribe.FOLDER, exports.FOLDER, cards.FOLDER):
         settings.own_folder(folder, name)
     for name in (mine.cuts, "narration.txt"):   # the settings, layers.json and transcripts are checked where read
         settings.own_file(folder, name)
@@ -807,6 +807,7 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
         try:
             # 6. pick the camera for each moment, follow faces, then render the picture and the clips' own sound
             named = [replace(shot, src=Path(transcribe.clip_name(folder, shot.src))) for shot in shots]
+            overlays = cards.drawn(overlays, folder, own, fmt, s["captionColor"], short is None)
             placed = [*layers.opening(s["hook"], words, fmt.fps, sum(shot.frames for shot in shots)),
                       *layers.place(overlays, named, fmt.fps)]
             pictured = shots   # what is on screen; the sound, the captions and the layers go by `shots`
@@ -848,7 +849,8 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
             # with the background off too, so turning it on costs less
             used |= background.kept([*parts, *standing], fmt.fps, cache)
             drawn = {png for each in tracks for _, _, png in each.items}
-            for unused in {*own.glob("caption-*.png"), *own.glob("title-*.png")} - drawn:
+            drawn |= {insert.src for insert in inserts}
+            for unused in {*own.glob("caption-*.png"), *own.glob("title-*.png"), *own.glob("card-*.png")} - drawn:
                 unused.unlink()
             uses = sorted(path.name for path in used)
             needed = shorts.needed(folder, short, uses)

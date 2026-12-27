@@ -82,7 +82,7 @@ def corner_box(fmt: Format, width: float, height: float, avoid: Sequence[Tuple[i
     return left, max(margin, bottom - h) // 2 * 2, w, h
 
 
-def _part(fmt: Format, hundredths: Tuple[int, int, int, int]) -> Tuple[float, float, float, float]:
+def part(fmt: Format, hundredths: Tuple[int, int, int, int]) -> Tuple[float, float, float, float]:
     """Left, top, right and bottom of a part of the frame."""
     left, top, right, bottom = hundredths
     return fmt.width * left / 100, fmt.height * top / 100, fmt.width * right / 100, fmt.height * bottom / 100
@@ -101,7 +101,7 @@ def popup_box(fmt: Format, width: float, height: float, spot: str,
     (x, y, width, height) of a popup of this shape: fitted into the part of the frame its spot has, less the text that
     is drawn there. src/core/layers.ts does the same.
     """
-    x, y, end_x, end_y = _part(fmt, POPUPS[spot][is_wide(fmt)])
+    x, y, end_x, end_y = part(fmt, POPUPS[spot][is_wide(fmt)])
     gap = min(fmt.width, fmt.height) * CORNER_GAP
     space = (y, end_y)
     for begin, end, reach in avoid:
@@ -122,7 +122,7 @@ def behind_box(fmt: Format, width: float, height: float, spot: str) -> Optional[
     alike = (width * fmt.height) / (height * fmt.width)
     if own is None or 1 / SAME_SHAPE <= alike <= SAME_SHAPE:
         return None
-    return _middle_of(*_part(fmt, own), width, height)
+    return _middle_of(*part(fmt, own), width, height)
 
 
 def stand(fmt: Format, footage: Tuple[int, int], person: Tuple[float, float, float, float], spot: str) -> Place:
