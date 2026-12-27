@@ -149,6 +149,21 @@ def test_an_ffmpeg_that_reports_no_frame_is_said_plainly(tmp_path, source, monke
         render_picture([Shot(source, 0, 15)], SMALL, "crop", tmp_path / "cache", say=lambda _: None)
 
 
+def test_every_clip_is_read_on_a_few_threads(tmp_path, source, monkeypatch):
+    """ffmpeg would take one for each core, and hold a picture for each: more than a gigabyte for one 4K clip."""
+    commands = []
+    run = render._Encoders.run
+    monkeypatch.setattr(render._Encoders, "run", lambda self, cmd: commands.append(cmd) or run(self, cmd))
+    video = clip(tmp_path / "b.mp4", 1)
+    render_picture([Shot(source, 0, 15)], SMALL, "crop", tmp_path / "cache", say=lambda _: None,
+                   inserts=[Insert(3, 6, video, 0, "full")])
+    [cmd] = commands
+    for path in (source, video):
+        before = cmd[:cmd.index(str(path)) - 1]
+        options = before[len(before) - before[::-1].index("-i"):] if "-i" in before else before
+        assert options[options.index("-threads") + 1] == str(render.DECODE_THREADS)
+
+
 def test_blur_keeps_the_whole_picture_and_a_crop_chooses_part_of_it(tmp_path):
     source = tmp_path / "halves.mp4"   # left half black, right half white
     ff("-f", "lavfi", "-i", "color=black:s=640x360:r=30:d=1", "-vf", "drawbox=x=320:w=320:h=360:color=white:t=fill",

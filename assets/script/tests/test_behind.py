@@ -150,6 +150,29 @@ def test_a_shot_encoded_in_pieces_stays_in_step(tmp_path, blue):
         near(got[n][inner(where)], BRIGHT, STEP)
 
 
+def test_a_clip_is_read_once_however_many_pictures_are_put_behind_someone_in_a_shot(tmp_path, blue, monkeypatch):
+    """What a picture hides is not read: a 4K clip that is open takes half a gigabyte, and three shots are made at once."""
+    frames, masks = zip(*(square(60 + 2 * n) for n in range(40)))
+    src = write(tmp_path / "a.mp4", frames)
+    shots = [Shot(src, 0, 40)]
+    plain = drawn(tmp_path, shots, [])
+    opened = []
+    run = render._Encoders.run
+    monkeypatch.setattr(render._Encoders, "run", lambda self, cmd: opened.append(cmd.count(str(src))) or run(self, cmd))
+
+    got = drawn(tmp_path, shots, [behind(blue, 5, 10, "left"), behind(blue, 15, 12, "right")], cut_out(tmp_path, masks))
+
+    assert opened == [1] * 4      # before them, for each, and after them
+    assert len(got) == 40
+    for n in range(40):
+        if 5 <= n < 27:
+            where = mask_at(stand(FMT, (320, 240), BOX, "left" if n < 15 else "right"), 60 + 2 * n)
+            near(got[n][inner(where)], BRIGHT, STEP)
+            near(got[n][outer(where)], BLUE, STEP)
+        else:
+            near(got[n], plain[n], STEP)
+
+
 def test_from_one_spot_to_the_next_they_slide(tmp_path, blue):
     frame, mask = square(100)
     src = write(tmp_path / "a.mp4", [frame] * 60)
@@ -247,7 +270,7 @@ def test_a_logo_has_a_plain_colour_behind_it_that_it_stands_out_from(tmp_path, d
     near(got[300, 20], ImageColor.getrgb(ground), 8)      # and not the room, which would show whoever talks twice
 
 
-def test_only_the_shots_with_a_picture_behind_are_encoded_again_and_moving_someone_does(tmp_path, blue):
+def test_only_the_shots_with_a_picture_behind_are_encoded_again_and_moving_someone_only_that_part(tmp_path, blue):
     frame, mask = square(100)
     src = write(tmp_path / "a.mp4", [frame] * 30)
     shots = [Shot(src, 0, 10), Shot(src, 15, 10)]
@@ -256,9 +279,9 @@ def test_only_the_shots_with_a_picture_behind_are_encoded_again_and_moving_someo
     plain = names()
     drawn(tmp_path, shots, [behind(blue, 12, 5)], cut_out(tmp_path, [mask] * 30))
     first = names()
-    assert len(plain & first) == 1 and len(first) == 2
+    assert len(plain & first) == 1 and len(first) == 4      # a shot, and one in three: before, with and after the picture
     drawn(tmp_path, shots, [behind(blue, 12, 5)], cut_out(tmp_path, [mask] * 30, (0.2, 0.2, 0.6, 1.0)))
-    assert len(first & names()) == 1
+    assert len(first & names()) == 3
     drawn(tmp_path, shots, [])
     assert names() == plain
 

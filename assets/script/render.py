@@ -47,6 +47,9 @@ BROLL_AT_ONCE = 2
 CORES_PER_ENCODE = 4
 ENCODE_THREADS = 4    # for libx264
 FILTER_THREADS = 2
+# For each clip that is read. ffmpeg would take one a core, and hold a picture for each: 1.3 GB for one 4K clip from a
+# phone, and 0.8 GB with this.
+DECODE_THREADS = 4
 
 
 @dataclass(frozen=True)
@@ -416,7 +419,7 @@ def _seeking(src: Path, options: Sequence[str], seek: float) -> List[str]:
     ffmpeg's input for a video from `seek` seconds. -noaccurate_seek keeps the frames before that, timed as negative,
     so the fps filter knows which frame is showing at the seek point even when that frame started long before.
     """
-    return [*options, "-noaccurate_seek", "-ss", f"{seek:.6f}", "-i", str(src)]
+    return [*options, "-threads", str(DECODE_THREADS), "-noaccurate_seek", "-ss", f"{seek:.6f}", "-i", str(src)]
 
 
 def footage_input(src: Path, seek_at: int, fps: int, last: float, copied: bool = False) -> Tuple[List[str], str]:
@@ -637,16 +640,19 @@ def standing(shots: Sequence[Shot], inserts: Sequence[Insert]) -> List[Tuple[Pat
     return out
 
 
-def _stretches(frames: int, under: Sequence[Insert]) -> List[Tuple[int, int]]:
+def _stretches(frames: int, under: Sequence[Insert], cut_out: bool) -> List[Tuple[int, int]]:
     """
     (first, end) of the stretches a shot is encoded in, each with no more than BROLL_AT_ONCE spans of B-roll, parting
-    where one more starts. One stretch, the whole shot, unless there are many.
+    where one more starts. One stretch, the whole shot, unless there are many, or whoever talks is `cut_out` to stand in
+    front of pictures: each of those is a stretch, as the footage it hides then does not have to be read.
     """
+    edges = {edge for insert in under if cut_out and insert.placement == "behind"
+             for edge in (insert.start, insert.start + insert.frames)}
     out = []
     at = 0
     while at < frames:
         ahead = sorted(max(insert.start, at) for insert in under if insert.start + insert.frames > at)
-        end = next((start for start in ahead[BROLL_AT_ONCE:] if start > at), frames)
+        end = min(at_most for at_most in (*ahead[BROLL_AT_ONCE:], *edges, frames) if at_most > at)
         out.append((at, end))
         at = end
     return out
@@ -817,15 +823,18 @@ def _encode(shot: Shot, fmt: Format, views: Sequence[_View], lasts: Mapping[Path
             output: Path, encoders: _Encoders) -> None:
     """
     `under` are the shot's B-roll, lowest first, each with what is known of it (None: a still picture) and who stands in
-    front of it.
+    front of it. Without `views` the lowest is the picture that the rest is laid on.
     """
     fps = fmt.fps
     # one MPEG-TS video puts -copyts on the whole command
     copied = any(ts_start(src) is not None
-                 for src in [view.src for view in views] + [insert.src for insert, source, _ in under if source])
+                 for src in [part.src for part in (*views, *(front for *_, front in under if front))] +
+                 [insert.src for insert, source, _ in under if source])
     # n counts the inputs, and layer what has been laid over the first picture
-    inputs, n, graph = _views(views, lasts, fmt, [insert for insert, *_ in under if insert.placement == "corner"], copied)
-    layer = 0
+    inputs, n, chains, layer = [], 0, [], 0
+    if views:
+        inputs, n, graph = _views(views, lasts, fmt, [insert for insert, *_ in under if insert.placement == "corner"], copied)
+        chains.append(graph)
     temporary: List[Path] = []
     try:
         for insert, source, front in under:
@@ -839,16 +848,21 @@ def _encode(shot: Shot, fmt: Format, views: Sequence[_View], lasts: Mapping[Path
                     image.save(part, compress_level=1)
                 options_in = ["-f", "image2", "-pattern_type", "none", "-loop", "1", "-framerate", str(fps),
                               "-i", str(still)]
-                chain = (f"[{n}:v]trim=end_frame={insert.frames},scale=out_color_matrix=bt709:out_range=tv,"
+                # ffmpeg places a picture's colour samples as the footage under it has them. The lowest has none under it:
+                # it gets them where nearly all footage does, to the left
+                left = "" if n else ":out_h_chr_pos=0:out_v_chr_pos=128"
+                chain = (f"[{n}:v]trim=end_frame={insert.frames},scale=out_color_matrix=bt709:out_range=tv{left},"
                          f"format=yuva420p,setpts=PTS+{insert.start}[i{n}]")
             inputs += options_in
-            graph += f";{chain};[v{layer}][i{n}]overlay={x}:{y}:eof_action=pass,format=yuv420p[v{layer + 1}]"
+            chains.append(chain)
+            chains.append(f"[v{layer}][i{n}]overlay={x}:{y}:eof_action=pass,format=yuv420p[v{layer + 1}]" if n else
+                          f"[i{n}]format=yuv420p,setparams=colorspace=bt709[v{layer + 1}]")
             n, layer = n + 1, layer + 1
             if front:
                 options_in, retime = footage_input(front.src, front.seek_at, fps, lasts[front.src], copied)
                 inputs += options_in + _matte_input(front.matte, front.matte_from, fps)
-                graph += (f";[{n}:v:0]{retime}{front.filters(n, n + 1)},setpts=PTS+{insert.start}[p{n}];"
-                          f"[v{layer}][p{n}]overlay={front.where}:eof_action=pass,format=yuv420p[v{layer + 1}]")
+                chains.append(f"[{n}:v:0]{retime}{front.filters(n, n + 1)},setpts=PTS+{insert.start}[p{n}]")
+                chains.append(f"[v{layer}][p{n}]overlay={front.where}:eof_action=pass,format=yuv420p[v{layer + 1}]")
                 n, layer = n + 2, layer + 1
         for track in tracks:
             listing, blank = (output.with_name(f"{output.stem}.{n}.{kind}") for kind in ("txt", "png"))
@@ -863,14 +877,14 @@ def _encode(shot: Shot, fmt: Format, views: Sequence[_View], lasts: Mapping[Path
                 Image.new("RGBA", size).save(part)
             _image_list(track, shot.frames, fps, blank, listing)
             inputs += ["-f", "concat", "-safe", "0", "-i", str(listing)]
-            graph += (f";[{n}:v]scale=out_color_matrix=bt709:out_range=tv,format=yuva420p[o{n}];"
-                      f"[v{layer}][o{n}]overlay={track.x}:{track.y},format=yuv420p[v{layer + 1}]")
+            chains.append(f"[{n}:v]scale=out_color_matrix=bt709:out_range=tv,format=yuva420p[o{n}]")
+            chains.append(f"[v{layer}][o{n}]overlay={track.x}:{track.y},format=yuv420p[v{layer + 1}]")
             n, layer = n + 1, layer + 1
         with replacing(output) as part:
             progress = encoders.run(["ffmpeg", "-y", "-v", "error", "-progress", "pipe:1",
                                      "-filter_complex_threads", str(FILTER_THREADS),
                                      *inputs,
-                                     "-filter_complex", graph, "-map", f"[v{layer}]", "-an",
+                                     "-filter_complex", ";".join(chains), "-map", f"[v{layer}]", "-an",
                                      # not the clip's place, date or title: the shot may be sent on with the folder
                                      "-map_metadata", "-1", "-map_chapters", "-1",
                                      "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-threads", str(ENCODE_THREADS),
@@ -925,7 +939,8 @@ def render_picture(shots: Sequence[Shot], fmt: Format, fit: str, cache: Path,
     jobs = []
     at = 0   # where the shot starts in the reel, in frames
     for shot in shots:
-        for since, end in _stretches(shot.frames, _part(inserts, at, shot.frames)):
+        on = _alone(shot)
+        for since, end in _stretches(shot.frames, _part(inserts, at, shot.frames), on is not None and on.src in people):
             panels = tuple(replace(panel, start=panel.start + since) for panel in shot.panels)
             jobs.append((shot, since, replace(shot, start=shot.start + since, frames=end - since, panels=panels),
                          at + since))
@@ -966,25 +981,6 @@ def render_picture(shots: Sequence[Shot], fmt: Format, fit: str, cache: Path,
         path = cache / f"{name}.mp4"
         files.append(path)
         if not cached(path):
-            views = []
-            for i, (src, first, box, crop, tonemap) in enumerate(seen):
-                seek_at = seek_frame(keyframes(src), first, fmt.fps)
-                space = Format(box[2], box[3], fmt.fps)
-                decoded = _decoded(shot.frames, fmt, tonemap, src in other, first - seek_at)
-                matte = behind.matte(src, first - since, whole.frames) if behind else None
-                if matte is None:
-                    plain = f"{','.join(decoded)},{_shaped(space, fit, crop, since)}"
-                    views.append(_View(src, seek_at, lambda *_, plain=plain: plain, box))
-                    continue
-                still = None
-                if behind.look != "blur":
-                    still = stills.get(box[2:])
-                    if still is None:
-                        still = stills[box[2:]] = cache / f"behind-{box[2]}x{box[3]}.png"
-                        with replacing(still) as part:
-                            _behind_still(behind.look, box[2:]).save(part, compress_level=1)
-                replaced = partial(_replaced, i, decoded, shot.frames, space, fit, crop, since, behind.look, footage_size(src))
-                views.append(_View(src, seek_at, replaced, box, matte, still, since))
             fronts: List[Optional[_Front]] = []
             for n, (insert, stood) in enumerate(zip(under, stands)):
                 matte = cutout.matte(stood.src, stood.first, stood.frames) if stood else None
@@ -1004,11 +1000,33 @@ def render_picture(shots: Sequence[Shot], fmt: Format, fit: str, cache: Path,
                     filters = partial(_lifted_out, decoded=decoded, frames=insert.frames, fmt=fmt, fit=fit, crop=crop,
                                       since=since + insert.start, size=size)
                 fronts.append(_Front(src, seek_at, filters, stood.where(insert.start, size, fmt), matte, first - stood.first))
+            # nothing of the footage is seen under a picture that someone stands in front of: it is not read for that
+            hidden = bool(fronts and fronts[0]) and under[0].frames == shot.frames
+            views = []
+            for i, (src, first, box, crop, tonemap) in enumerate([] if hidden else seen):
+                seek_at = seek_frame(keyframes(src), first, fmt.fps)
+                space = Format(box[2], box[3], fmt.fps)
+                decoded = _decoded(shot.frames, fmt, tonemap, src in other, first - seek_at)
+                matte = behind.matte(src, first - since, whole.frames) if behind else None
+                if matte is None:
+                    plain = f"{','.join(decoded)},{_shaped(space, fit, crop, since)}"
+                    views.append(_View(src, seek_at, lambda *_, plain=plain: plain, box))
+                    continue
+                still = None
+                if behind.look != "blur":
+                    still = stills.get(box[2:])
+                    if still is None:
+                        still = stills[box[2:]] = cache / f"behind-{box[2]}x{box[3]}.png"
+                        with replacing(still) as part:
+                            _behind_still(behind.look, box[2:]).save(part, compress_level=1)
+                replaced = partial(_replaced, i, decoded, shot.frames, space, fit, crop, since, behind.look, footage_size(src))
+                views.append(_View(src, seek_at, replaced, box, matte, still, since))
             missing[path] = (shot, views, under, over, fronts)
 
     videos = {i.src for job in missing.values() for i in job[2] if i.src.suffix.lower() not in media.PICTURE_SUFFIXES}
     sources_of = {src: _source(src) for src in videos}
-    ends = {src: last_frame_time(src) for src in {view.src for job in missing.values() for view in job[1]}}
+    ends = {src: last_frame_time(src) for src in {part.src for _, views, _, _, fronts in missing.values()
+                                                  for part in (*views, *filter(None, fronts))}}
     encoders = _Encoders()
     with ThreadPoolExecutor(max_workers=max(1, (os.cpu_count() or 1) // CORES_PER_ENCODE)) as pool:
         try:
