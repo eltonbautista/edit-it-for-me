@@ -44,7 +44,7 @@ import script  # noqa: E402
 import settings  # noqa: E402
 import summarize  # noqa: E402
 import transcribe  # noqa: E402
-from captions import printable  # noqa: E402
+from captions import Word, printable  # noqa: E402
 from ideas import Idea  # noqa: E402
 from places import is_wide  # noqa: E402
 from render import output_format  # noqa: E402
@@ -98,24 +98,41 @@ def _shown(layer: dict) -> str:
     return f"{look}: " + " / ".join(line or "..." for line in lines)
 
 
-def on_screen(folder: Path, edit: script.Edit, found: Sequence[dict], fps: int) -> Dict[int, List[str]]:
-    """A line for each title, picture and graphic on this version of the edit, by the sentence in which it comes up."""
-    clips = _clips(folder, edit)
+def on_screen(folder: Path, edit: script.Edit, found: Sequence[dict], s: Dict[str, Any]) -> Dict[int, List[str]]:
+    """
+    A line for each title, picture and graphic on this version of the edit, by the sentence in which it comes up: the
+    opening title too, for which some that came up by themselves make way.
+    """
+    clips, fps = _clips(folder, edit), s["fps"]
     begins = [0.0, *accumulate(edit.lengths)]
-    said = [(begins[one.cut] + (one.word["start"] + one.word["end"]) / 2 - edit.cuts[one.cut].start, n, one.word["text"])
-            for n, sentence in enumerate(edit.sentences, 1) for one in sentence.words]
+    said: List[Tuple[Word, int]] = []   # as the edit has them, and the sentence each is in
+    for n, sentence in enumerate(edit.sentences, 1):
+        for one in sentence.words:
+            at = begins[one.cut] - edit.cuts[one.cut].start
+            said.append((Word(at + one.word["start"], at + one.word["end"], printable(one.word["text"]), one.word.get("speaker")), n))
     shots = render.make_shots([(Path(clip), cut.start, length) for clip, cut, length in zip(clips, edit.cuts, edit.lengths)], fps)
+    first = layers.opening(s["hook"], [word for word, _ in said], fps, sum(shot.frames for shot in shots))
+    placed = [*first, *layers.place([layer for layer in found if layer["kind"] in ("title", "media")], shots, fps)]
+    seen = {(id(each.layer), each.start + each.frames): each for each in popups.settled(placed, fps)}
     out: Dict[int, List[str]] = {}
-    for placed in sorted(layers.place([layer for layer in found if layer["kind"] in ("title", "media")], shots, fps),
-                         key=lambda placed: placed.start):
-        layer, start, end = placed.layer, placed.start / fps, (placed.start + placed.frames) / fps
-        _, n, word = next((one for one in said if start <= one[0] < end), (0, 0, ""))
+    for each in sorted(placed, key=lambda each: each.start):
+        shown = seen.get((id(each.layer), each.start + each.frames))
+        layer, start, end = each.layer, (shown or each).start / fps, (each.start + each.frames) / fps
+        word, n = next(((word.text, n) for word, n in said if start <= (word.start + word.end) / 2 < end), ("", 0))
         if not n:   # on no word at all: in the sentence, or the silence, that is on then
             n = max((n for n, sentence in enumerate(edit.sentences, 1) if sentence.at <= start + 1 / fps), default=1)
-        about = [f"{end - start:.1f} s", *([layer["placement"]] if layer["kind"] == "media" else []), printable(layer["id"]),
-                 *(["came up by itself"] if layer.get("auto") is True else [])]
-        at = f'"{printable(word)}": ' if word else ""
-        out.setdefault(n, []).append(f"      {at}{_shown(layer)} ({', '.join(about)})")
+        about = [f"{end - start:.1f} s"]
+        if each in first:
+            word, about = "", [*about, "the opening title, from the settings"]
+        else:
+            about += [*([layer["placement"]] if layer["kind"] == "media" else []), printable(layer["id"]),
+                      *(["came up by itself"] if layer.get("auto") is True else [])]
+        if not shown:
+            above = any(title.start <= each.start < title.start + title.frames for title in placed
+                        if title.layer["kind"] == "title" and title.layer["style"] in layers.TITLE_PLACES[0])
+            about.append(f"not shown: {'a title is in its place' if above else 'the cut leaves a blink of it'}")
+        on = f'"{word}": ' if word else ""
+        out.setdefault(n, []).append(f"      {on}{_shown(layer)} ({', '.join(about)})")
     return out
 
 
@@ -123,7 +140,7 @@ def show(folder: Path, edit: script.Edit, s: Dict[str, Any], only: Optional[Sequ
     """Prints the sentences, or only some of them, and what is on each."""
     found = layers.load(folder)
     drawn = layers.shown(found, s["popups"])
-    there = on_screen(folder, edit, drawn, s["fps"])
+    there = on_screen(folder, edit, drawn, s)
     for n in range(1, len(edit.sentences) + 1):
         if only is None or n in only:
             print("\n".join([script.told(edit, n), *there.get(n, [])]))

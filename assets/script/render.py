@@ -517,7 +517,7 @@ def _blurred(picture: Image.Image, fmt: Format) -> Image.Image:
     return small.filter(ImageFilter.BoxBlur(10)).filter(ImageFilter.BoxBlur(10)).resize((fmt.width, fmt.height))
 
 
-def _ground(picture: Image.Image) -> Optional[str]:
+def ground(picture: Image.Image) -> Optional[str]:
     """The colour to put behind a picture that can be seen through: one that what there is of it stands out from."""
     solid = picture.getchannel("A")
     if solid.getextrema()[0] == 255:
@@ -530,7 +530,7 @@ def _scene(found: Image.Image, fmt: Format, spot: str) -> Image.Image:
     A picture put behind whoever talks: it fills the frame, or where it has another shape is a card, clear of them,
     over a dark blurred copy of itself. A logo, which can be seen through, has a plain colour behind it.
     """
-    size, plain, card = (fmt.width, fmt.height), _ground(found), behind_box(fmt, *found.size, spot)
+    size, plain, card = (fmt.width, fmt.height), ground(found), behind_box(fmt, *found.size, spot)
     if plain:
         canvas = Image.new("RGBA", size, plain)
     else:

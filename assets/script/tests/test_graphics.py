@@ -88,6 +88,21 @@ The edit ends at 0:10.0.
 """
 
 
+def test_the_opening_title_is_listed_and_what_makes_way_for_it(folder, capsys):
+    put(folder, layer("x", 0.55, 2.0), layer("mine", 0.55, 2.0, auto=False, placement="corner", spot=None), layer("late", 2.35, 5.5),
+        hook="")
+    run(folder)
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[1] == '      hook title: How are you? (4.0 s, the opening title, from the settings)'
+    assert "not shown: a title is in its place" in next(line for line in lines if " x," in line)
+    assert "not shown" not in next(line for line in lines if " mine)" in line)
+    late = lines.index(next(line for line in lines if " late," in line))
+    assert lines[late].startswith('      "am": ') and "(1.0 s," in lines[late]   # what is left of it once the title goes
+    put(folder, hook="Watch \x07this")
+    run(folder)
+    assert "hook title: Watch this (4.0 s" in capsys.readouterr().out
+
+
 def test_those_that_came_by_themselves_are_not_on_screen_while_that_is_off(folder, capsys):
     put(folder, layer("x", 2.35, 4.35), layer("mine", 0.5, 1.5, auto=False), look="off")
     run(folder)

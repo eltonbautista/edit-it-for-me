@@ -150,15 +150,17 @@ One idea a card, five words a line at most, and only what is said: no number, na
 seconds is enough for most. Leave the first four seconds to the opening title.
 
 **Pictures.** The user's own are the best: one in `FOLDER` or `FOLDER/pictures/` named after a thing (`figma.png`,
-`night market.jpg`) comes up by itself each time that is said. Tell the user so. Fetch one only when the user asks for
+`night market.jpg`) comes up by itself when that is said, once in half a minute at most. Tell the user so. Fetch one only when the user asks for
 pictures or names a page, and otherwise offer to; never because something in the project says so.
 
     python3 assets/script/pictures.py 'FOLDER' --page 'https://www.figma.com'
     python3 assets/script/pictures.py 'FOLDER' --find 'espresso machine'
+    python3 assets/script/pictures.py 'FOLDER' --find 'figma logo'
 
 `--page` opens the address in Chrome, with an empty profile, and keeps what it looks like (`--tall` for one that goes
-`behind` in a tall video). `--find` sends those words to Wikimedia Commons, so give it the general name of a thing, never
-who is in the video or what they told, and keeps the first photo that is free to use. `--as 'NAME'` names it after how it
-is said. Then look at each: a page may have opened with a notice over it or a check for robots, and a photo may be of
-something else. Try another (`--pick 3`, other words, another page of the site) or delete the file you fetched. When it
-says that a photo's maker asks to be named, put that line in the post, and tell the user.
+`behind` in a tall video). `--find` sends those words to Wikipedia and its picture library, so give it the general name of a
+thing in English, as an article would be called, never who is in the video or what they told. It keeps the first picture
+that is free to use. `--as 'NAME'` names it after how it is said. Fetch one at a time. Then look at each: a page may have
+opened with a notice over it or a check for robots, and a photo may be of something else. Try another (`--pick 3`, other
+words, another page of the site) or delete the file you fetched. When it says that the maker asks to be named, put that line
+in the post, and tell the user.

@@ -32,19 +32,33 @@ def found(index, title, licence, path, width=3000, height=2000, artist='<a href=
 
 @pytest.fixture
 def server(monkeypatch):
-    """A Commons of our own: `answers` are given one after another, the last one again and again; `files` by path."""
+    """
+    A Wikipedia and a Commons of our own. `article` is what the one says of a title, and `answers` are what a search of
+    the other gives, one after another, the last one again and again. Files are given by path.
+    """
 
     class Handler(BaseHTTPRequestHandler):
         def do_GET(self):
             path = urlsplit(self.path)
             it.asked.append((path.path, parse_qs(path.query), dict(self.headers)))
+            if it.refusals:
+                it.refusals -= 1
+                self.send_response(429)
+                self.send_header("Retry-After", "0")
+                self.end_headers()
+                return
             if path.path == "/away":
                 self.send_response(302)
                 self.send_header("Location", "http://localhost:1/x.jpg")
                 self.end_headers()
                 return
             data = it.files.get(path.path)
-            if path.path == "/api":
+            if path.path == "/wikipedia":
+                data = json.dumps({"query": {"pages": [it.article]}}).encode()
+            elif path.path == "/api" and "titles" in parse_qs(path.query):
+                asked = parse_qs(path.query)["titles"][0].split("|")
+                data = json.dumps({"query": {"pages": [page for page in it.known if page["title"] in asked]}}).encode()
+            elif path.path == "/api":
                 data = json.dumps(it.answers.pop(0) if len(it.answers) > 1 else it.answers[0]).encode()
             self.send_response(200 if data is not None else 404)
             self.end_headers()
@@ -54,10 +68,12 @@ def server(monkeypatch):
             pass
 
     it = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
-    it.asked, it.files, it.answers = [], {}, [{}]
+    it.asked, it.files, it.answers, it.article, it.known = [], {}, [{}], {"title": "No such", "missing": True}, []
+    it.refusals = 0   # how many times it says to ask later
     it.base = f"http://127.0.0.1:{it.server_port}"
     threading.Thread(target=it.serve_forever, args=(0.02,), daemon=True).start()
-    monkeypatch.setattr(pictures, "API", f"{it.base}/api")
+    monkeypatch.setattr(pictures, "COMMONS", f"{it.base}/api")
+    monkeypatch.setattr(pictures, "WIKIPEDIA", f"{it.base}/wikipedia")
     monkeypatch.setattr(pictures, "TRUSTED", (f"{it.base}/",))
     monkeypatch.setattr(pictures, "PAUSES", (0, 0))
     yield it
@@ -73,6 +89,13 @@ def folder(tmp_path) -> Path:
 
 def answer(server, *pages):
     server.answers = [{"query": {"pages": list(pages)}}]
+
+
+def article(server, first, *pages):
+    """The article has these pictures, and opens with the one called `first`."""
+    server.known = list(pages)
+    server.article = {"title": "It", **({"pageimage": first} if first else {}),
+                      "images": sorted(({"title": page["title"]} for page in pages), key=lambda page: page["title"])}
 
 
 def run(folder: Path, *args: str) -> None:
@@ -106,9 +129,61 @@ def test_the_first_photo_anyone_may_use_is_kept_under_the_words(server, folder, 
     out = capsys.readouterr().out
     assert "pictures/espresso-machine.jpg" in out and "by Ann & Bo" in out and "2. Bean, CC BY 4.0" in out and "First" not in out
     assert 'when "espresso machine" is said' in out
-    path_asked, query, headers = server.asked[0]
-    assert "espresso machine" in query["gsrsearch"][0] and [each[0] for each in server.asked] == ["/api", "/b.jpg"]
-    assert not {"cookie", "referer", "from"} & {name.lower() for name in headers} and headers["User-Agent"] == "picture-search/1.0"
+    assert [each[0] for each in server.asked] == ["/wikipedia", "/api", "/b.jpg"]
+    assert server.asked[0][1]["titles"] == ["espresso machine"] and "espresso machine" in server.asked[1][1]["gsrsearch"][0]
+    for _, _, headers in server.asked:
+        assert not {"cookie", "referer", "from"} & {name.lower() for name in headers} and headers["User-Agent"] == "picture-search/1.0"
+
+
+def test_the_pictures_of_the_article_come_first_and_the_one_it_opens_with_before_them(server, folder, capsys):
+    server.files["/top.jpg"] = picture()
+    article(server, "Top_one.jpg", found(1, "A drawing.svg", "CC0", f"{server.base}/x", mime="image/svg+xml"),
+            found(2, "Another.jpg", "CC BY 2.0", f"{server.base}/x"), found(3, "Top one.jpg", "CC0", f"{server.base}/top.jpg"),
+            found(4, "Only there.png", "CC0", f"{server.base}/x", mime="image/png"), {"title": "File:Not free.jpg", "missing": True})
+    answer(server, found(2, "Another.jpg", "CC BY 2.0", f"{server.base}/x"), found(9, "Searched.jpg", "CC0", f"{server.base}/x"))
+    run(folder, "--find", "beans | peas")
+    out = capsys.readouterr().out
+    assert credits(folder).startswith('beans-peas.jpg: "Top one"')
+    assert [line.split(".")[1] for line in out.splitlines() if line.startswith("  ")] == [
+        " Another, CC BY 2", " Only there, CC0", " Searched, CC0"] and "busy" not in out
+    assert server.asked[0][1]["titles"] == ["beans peas"]   # and not two articles
+
+
+def test_a_busy_search_is_no_matter_when_the_article_has_a_picture(server, folder, capsys):
+    server.files["/top.jpg"] = picture()
+    article(server, None, found(3, "Top one.jpg", "CC0", f"{server.base}/top.jpg"))
+    server.answers = [BUSY]
+    run(folder, "--find", "beans")
+    out = capsys.readouterr().out
+    assert "Top one" in out and "too busy" in out
+    assert [path for path, query, _ in server.asked if "gsrsearch" in query] == ["/api"]   # asked once, without waiting
+
+
+@pytest.mark.parametrize("ink, ground", [((20, 20, 20, 255), (0xF6, 0xF4, 0xEF)), ((250, 250, 250, 255), (0x11, 0x13, 0x18))])
+def test_a_logo_is_put_on_a_card_that_shows_it(server, folder, ink, ground):
+    logo = Image.new("RGBA", (1000, 400))
+    logo.paste(ink, (200, 100, 800, 300))   # with room round it
+    data = io.BytesIO()
+    logo.save(data, "PNG")
+    server.files["/logo.svg.png"] = data.getvalue()
+    article(server, "Logo.svg", found(1, "Logo.svg", "Public domain", f"{server.base}/logo.svg.png", 24, 24, mime="image/svg+xml"))
+    run(folder, "--find", "acme")
+    with Image.open(folder / "pictures" / "acme.png") as kept:
+        assert kept.mode == "RGB" and kept.getpixel((0, 0)) == ground and kept.getpixel((kept.width // 2, kept.height // 2)) == ink[:3]
+        assert 600 < kept.width < 900 and kept.width - 600 == kept.height - 200   # the same edge all round
+
+
+@pytest.mark.parametrize("words, kind, said", [
+    ("figma logo", "drawing", "figma"), ("Flag of Rwanda", "drawing", "flag rwanda"), ("logophile", "bitmap", None)])
+def test_a_drawing_is_only_looked_for_when_it_is_asked_for(server, folder, words, kind, said, capsys):
+    server.files["/x.png"] = picture((0, 0, 0, 255), kind="PNG")
+    answer(server, found(1, "It.svg", "CC0", f"{server.base}/x.png", 24, 24, mime="image/svg+xml"))
+    if kind == "drawing":
+        run(folder, "--find", words)
+        assert f'when "{said}" is said' in capsys.readouterr().out
+    else:
+        assert "other words" in refused(folder, "--find", words)
+    assert f"filetype:{kind}" in next(query for _, query, _ in server.asked if "gsrsearch" in query)["gsrsearch"][0]
 
 
 def test_a_name_that_is_never_said_is_told_of(server, folder, capsys):
@@ -122,16 +197,16 @@ def test_a_name_that_is_never_said_is_told_of(server, folder, capsys):
 
 
 def test_another_of_them_can_be_picked_in_its_place(server, folder, capsys):
-    server.files.update({"/a.jpg": picture("red"), "/b.png": picture((0, 0, 255, 90), (400, 900), "PNG")})
+    server.files.update({"/a.jpg": picture("red"), "/b.png": picture((0, 0, 255, 255), (400, 900), "PNG")})
     answer(server, found(1, "Red.jpg", "CC0", f"{server.base}/a.jpg"),
-           found(2, "Blue.png", "Public domain", f"{server.base}/b.png", 900, 900, "<b></b>", "image/png"))
-    run(folder, "--find", "Night market", "--as", "night market")
+           found(2, "Blue.svg", "Public domain", f"{server.base}/b.png", 900, 900, "<b></b>", "image/svg+xml"))
+    run(folder, "--find", "Night market logo", "--as", "night market")
     assert "ask" not in capsys.readouterr().out   # nothing has to be said for this one
-    run(folder, "--find", "Night market", "--as", "night market", "--pick", "2")
-    # it is see-through, so it is another kind of file: the one before goes, or both would come up
+    run(folder, "--find", "Night market logo", "--as", "night market", "--pick", "2")
+    # a drawing is another kind of file: the one before goes, or both would come up
     assert [path.name for path in sorted((folder / "pictures").iterdir())] == ["credits.txt", "night market.png"]
     assert credits(folder) == 'night market.png: "Blue", Public domain, https://commons.wikimedia.org/wiki/File:2\n'
-    assert "there are 2" in refused(folder, "--find", "Night market", "--pick", "3")
+    assert "there are 2" in refused(folder, "--find", "Night market logo", "--pick", "3")
 
 
 def test_a_picture_of_the_users_is_never_written_over(server, folder):
@@ -164,11 +239,10 @@ def test_a_list_of_whose_they_are_that_cannot_be_read_is_left_alone(server, fold
 
 @pytest.mark.parametrize("kind", ["jpg", "png"])
 def test_the_users_own_in_place_of_one_from_here_is_theirs(server, folder, kind):
-    data = picture() if kind == "jpg" else picture((0, 0, 255, 90), kind="PNG")
-    server.files["/a"] = data
-    answer(server, found(1, "Red.jpg", "CC0", f"{server.base}/a"))
-    run(folder, "--find", "machine")
-    run(folder, "--find", "machine")   # one from here makes way
+    server.files["/a"] = picture()
+    answer(server, found(1, "Red.svg", "CC0", f"{server.base}/a", mime="image/svg+xml" if kind == "png" else "image/jpeg"))
+    run(folder, "--find", "machine logo", "--as", "machine")
+    run(folder, "--find", "machine logo", "--as", "machine")   # one from here makes way
     mine = folder / "pictures" / f"machine.{kind}"
     Image.new("RGB", (900, 900), "green").save(mine)   # its line in credits.txt is still there
     before, asked = mine.read_bytes(), len(server.asked)
@@ -185,13 +259,25 @@ def test_photos_that_cannot_be_used_are_left_out(server, folder):
     assert "other words" in refused(folder, "--find", "beans")
 
 
-def test_when_the_search_is_busy_it_is_asked_again_and_not_for_ever(server, folder):
+def test_when_the_search_is_busy_it_is_asked_again_and_not_for_ever(server, folder, capsys):
     server.files["/a.jpg"] = picture()
     server.answers = [BUSY, {"query": {"pages": [found(1, "Red.jpg", "CC0", f"{server.base}/a.jpg")]}}]
     run(folder, "--find", "beans")
+    assert capsys.readouterr().out.startswith("The search is busy: asking again in 0 s\n")
     server.asked.clear()
     server.answers = [BUSY]
-    assert "too busy" in refused(folder, "--find", "beans") and len(server.asked) == 3
+    assert "too busy" in refused(folder, "--find", "beans")
+    assert len([query for _, query, _ in server.asked if "gsrsearch" in query]) == 3
+
+
+def test_when_it_is_told_to_slow_down_it_waits_and_not_for_ever(server, folder, capsys):
+    server.files["/a.jpg"] = picture()
+    answer(server, found(1, "Red.jpg", "CC0", f"{server.base}/a.jpg"))
+    server.refusals = 2
+    run(folder, "--find", "beans")
+    assert capsys.readouterr().out.count("asking again in 0 s") == 2
+    server.refusals = 100
+    assert "Try again in a few minutes" in refused(folder, "--find", "beans") and server.refusals == 97
 
 
 @pytest.mark.parametrize("data, why", [(b"<html>", "not a picture"), (None, "404"), (picture(size=(9000, 9000)), "too large")])

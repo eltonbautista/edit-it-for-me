@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
 """
-pictures.py - a picture to show in a video, fetched when someone asks for it: a page as it looks, or a free photo.
+pictures.py - a picture to show in a video, fetched when someone asks for it: a page as it looks, or a free photo or logo.
 
   python3 pictures.py FOLDER --page https://www.figma.com   what the page looks like (--tall for one that fills a tall
                                                             frame, to go behind whoever talks)
-  python3 pictures.py FOLDER --find "espresso machine"      a photo of that from Wikimedia Commons (--pick 3 for the
-                                                            third of those it lists)
+  python3 pictures.py FOLDER --find "espresso machine"      a photo of that from Wikipedia, or a logo ("figma logo")
+                                                            (--pick 3 for the third of those it lists)
 
 It is kept in FOLDER/pictures/ under the name of the page or the words, or the one given with --as. By its name it comes
 up when that is said (popups.py), and graphics.py puts it on any other words. Look at it first: a page may have opened
@@ -13,8 +13,8 @@ with a notice over it, and a photo may be of something else.
 
 Nothing runs this by itself. A page is opened by the Chrome that is installed, with no window, and with a new, empty
 profile that is deleted after: it is not told who is asking. For a photo, the words and nothing else are sent to
-commons.wikimedia.org. Only photos are taken that ask for nothing, or for their maker to be named; pictures/credits.txt
-says whose they are.
+Wikipedia (en.wikipedia.org) and the library it has its pictures from (commons.wikimedia.org). Only those are taken that
+ask for nothing, or for their maker to be named; pictures/credits.txt says whose they are.
 """
 import argparse
 import html
@@ -50,20 +50,29 @@ import ideas  # noqa: E402
 import media  # noqa: E402
 import settings  # noqa: E402
 from popups import PICTURES  # noqa: E402
-from render import replacing  # noqa: E402
+from render import ground, replacing  # noqa: E402
 
 CREDITS = f"{PICTURES}/credits.txt"
 NOTE = "fetched by pictures.py"   # in a picture's file, under "comment". One without it is someone's own, and is never written over
 NAME_CHARS = 60
 LARGEST = 2160            # pixels, the longer side of a photo that is kept
 
-API = "https://commons.wikimedia.org/w/api.php"
-TRUSTED = ("https://commons.wikimedia.org/", "https://upload.wikimedia.org/", "https://thumb.wikimedia.org/")   # and no other
+WIKIPEDIA = "https://en.wikipedia.org/w/api.php"
+COMMONS = "https://commons.wikimedia.org/w/api.php"   # the library of pictures that Wikipedia uses
+TRUSTED = ("https://en.wikipedia.org/", "https://commons.wikimedia.org/", "https://upload.wikimedia.org/",
+           "https://thumb.wikimedia.org/")   # nothing is fetched from anywhere else
 AGENT = "picture-search/1.0"
+ABOUT = {"prop": "imageinfo", "iiprop": "url|extmetadata|mime|size", "iiurlwidth": "1600",
+         "iiextmetadatafilter": "LicenseShortName|Artist"}   # what is asked about each picture
 LIMIT = 40_000_000        # bytes of a photo, or an answer
-PAUSES = (5, 15)          # seconds before asking again, when the search is busy
+PAUSES = (5, 15)          # seconds before asking again, when it is busy or asks to slow down
+LONGEST = 60              # seconds it may be told to wait
 LISTED = 8                # photos named, of those found
 SMALLEST = 800            # pixels, the longer side
+OF_ONE = 30               # pictures of an article that are asked about
+PHOTOS, DRAWING = {"image/jpeg": (".jpg", ".jpeg"), "image/png": (".png",)}, "image/svg+xml"
+DRAWN = re.compile(r"\b(logo|icon|flag|map|symbol|diagram)s?\b", re.I)   # words that ask for a drawing, not a photo
+EDGE = 0.12               # round a logo on its card: a share of its longer side
 FREE = re.compile(r"CC0|CC BY \d|Public domain|PDM|No restrictions")   # how the name of a licence begins; not BY-SA or NC
 NO_NAME = re.compile(r"CC0|Public domain|PDM|No restrictions")         # those that don't ask for the maker's name
 
@@ -83,6 +92,7 @@ class Photo:
     licence: str
     page: str
     url: str
+    drawn: bool   # a logo, say: sharp edges, and mostly see-through
 
     @property
     def credit(self) -> str:
@@ -132,20 +142,19 @@ def _check_free(folder: Path, name: str) -> None:
             raise SystemExit(f"{PICTURES}/{path.name} is there already, and is not from here. Give another name with --as")
 
 
-def _keep(folder: Path, name: str, image: Image.Image, whose: str, letters: bool = False) -> str:
+def _keep(folder: Path, name: str, image: Image.Image, whose: str, sharp: bool) -> str:
     """
-    Writes the picture, in place of the one from here that had its name, and whose it is. One with `letters` to read is
-    kept exactly. Returns its name in the folder.
+    Writes the picture, in place of the one from here that had its name, and whose it is. One that is `sharp`, letters
+    mostly, is kept exactly. Returns its name in the folder.
     """
-    see_through = image.mode == "RGBA" and image.getextrema()[3][0] < 255
-    path = settings.own_folder(folder, PICTURES) / f"{name}{'.png' if see_through or letters else '.jpg'}"
+    path = settings.own_folder(folder, PICTURES) / f"{name}{'.png' if sharp else '.jpg'}"
     before = _taken(folder, name)
     path.parent.mkdir(exist_ok=True)
     with replacing(path) as part:
         if path.suffix == ".png":
             note = PngImagePlugin.PngInfo()
             note.add_text("comment", NOTE)
-            (image if see_through else image.convert("RGB")).save(part, optimize=True, pnginfo=note)
+            image.convert("RGB").save(part, optimize=True, pnginfo=note)
         else:
             image.convert("RGB").save(part, quality=90, optimize=True, comment=NOTE)
         for other in before:   # now, as "Figma.png" and "figma.png" are one file on a Mac
@@ -170,10 +179,27 @@ class _Redirects(urllib.request.HTTPRedirectHandler):
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 
+def wait(why: str, seconds: float) -> None:
+    print(f"{why}: asking again in {seconds} s", flush=True)
+    time.sleep(seconds)
+
+
 def _get(url: str) -> bytes:
+    """What is at an address. It waits, and not for ever, when it is told that it asks too often."""
     _check_address(url)
-    with urllib.request.build_opener(_Redirects).open(urllib.request.Request(url, headers={"User-Agent": AGENT}), timeout=60) as response:
-        data = response.read(LIMIT + 1)
+    asking = urllib.request.Request(url, headers={"User-Agent": AGENT})
+    for pause in (*PAUSES, None):
+        try:
+            with urllib.request.build_opener(_Redirects).open(asking, timeout=60) as response:
+                data = response.read(LIMIT + 1)
+            break
+        except urllib.error.HTTPError as err:
+            if err.code != 429:
+                raise
+            if pause is None:
+                raise OSError(f"{err}. Try again in a few minutes")
+            told = err.headers.get("Retry-After") or ""
+            wait("It asks to slow down", max(pause, min(LONGEST, int(told) if told.isdigit() else 0)))
     if len(data) > LIMIT:
         raise ValueError("it is far bigger than it should be")
     return data
@@ -185,42 +211,88 @@ def _text(value: object, longest: int = 100) -> str:
     return plain if len(plain) <= longest else plain[:longest - 1].rstrip() + "…"
 
 
-def _photo(page: dict) -> Optional[Photo]:
-    """One of the photos found, or None when it can't be used."""
+def _photo(page: dict, drawing: bool) -> Optional[Photo]:
+    """A picture by what Commons says of it, or None when it can't be used. A `drawing` may do too."""
     try:
         info = page["imageinfo"][0]
         about = {key: value.get("value") for key, value in info["extmetadata"].items()}
-        licence = _text(about.get("LicenseShortName"))
-        if not (FREE.match(licence) and info["mime"] in ("image/jpeg", "image/png") and max(info["width"], info["height"]) >= SMALLEST
-                and info["thumburl"].startswith(TRUSTED) and info["descriptionurl"].startswith("https://commons.wikimedia.org/")):
+        licence, drawn = _text(about.get("LicenseShortName")), info["mime"] == DRAWING
+        fine = drawing if drawn else info["mime"] in PHOTOS and max(info["width"], info["height"]) >= SMALLEST
+        if not (fine and FREE.match(licence) and info["thumburl"].startswith(TRUSTED)
+                and info["descriptionurl"].startswith("https://commons.wikimedia.org/")):
             return None
         title = _text(re.sub(r"^File:|\.\w{3,4}$", "", page["title"]))
-        return Photo(title, _text(about.get("Artist")), licence, info["descriptionurl"], info["thumburl"])
+        return Photo(title, _text(about.get("Artist")), licence, info["descriptionurl"], info["thumburl"], drawn)
     except (KeyError, IndexError, TypeError, AttributeError):
         return None
 
 
+def _ask(api: str, **asked: str) -> Optional[List[dict]]:
+    """The pages that answer a question, or None when there is no time for it just now."""
+    asked = {"action": "query", "format": "json", "formatversion": "2", **asked}
+    data = json.loads(_get(f"{api}?{urllib.parse.urlencode(asked)}"))
+    return None if "error" in data else data.get("query", {}).get("pages", [])
+
+
+def _in_the_article(words: str) -> List[Photo]:
+    """Those in the Wikipedia article called like this. The one it opens with is first, and may be a drawing: a logo."""
+    article = next(iter(_ask(WIKIPEDIA, titles=words, redirects="1", prop="pageimages|images", piprop="name",
+                             imlimit="50") or []), {})
+    first = f"File:{article['pageimage']}".replace("_", " ") if article.get("pageimage") else None
+    others = [each["title"] for each in article.get("images", []) if each["title"].lower().endswith(sum(PHOTOS.values(), ()))]
+    names = list(dict.fromkeys([*([first] if first else []), *others]))[:OF_ONE]
+    about = {page["title"]: page for page in _ask(COMMONS, titles="|".join(names), **ABOUT) or []} if names else {}
+    return [photo for photo in (_photo(about.get(name, {}), name == first) for name in names) if photo]
+
+
+def _searched(words: str) -> Optional[List[Photo]]:
+    """What a search of Commons finds, the best first. None when it is too busy, which it often is."""
+    drawing = bool(DRAWN.search(words))
+    pages = _ask(COMMONS, generator="search", gsrnamespace="6", gsrlimit="50",
+                 gsrsearch=f"{words} filetype:{'drawing' if drawing else 'bitmap'}", **ABOUT)
+    if pages is None:
+        return None
+    return [photo for photo in (_photo(page, drawing) for page in sorted(pages, key=lambda page: page.get("index", 0))) if photo]
+
+
 def search(words: str) -> List[Photo]:
-    """Photos of what these words say that may be used in a video, the best first."""
-    asked = {"action": "query", "format": "json", "formatversion": "2", "generator": "search", "gsrnamespace": "6", "gsrlimit": "50",
-             "gsrsearch": f"{words} filetype:bitmap", "prop": "imageinfo", "iiprop": "url|extmetadata|mime|size",
-             "iiurlwidth": "1600", "iiextmetadatafilter": "LicenseShortName|Artist"}
-    for pause in (0, *PAUSES):
-        time.sleep(pause)
-        try:
-            data = json.loads(_get(f"{API}?{urllib.parse.urlencode(asked)}"))
-            if "error" not in data:
-                pages = data.get("query", {}).get("pages", [])
-                return [photo for photo in map(_photo, sorted(pages, key=lambda page: page.get("index", 0))) if photo]
-        except (OSError, ValueError, http.client.HTTPException, AttributeError, TypeError) as err:
-            raise SystemExit(f"Wikimedia Commons could not be asked: {err}")
-    raise SystemExit("The search of Wikimedia Commons is too busy just now. Try again in a few minutes.")
+    """
+    Pictures of what these words say that may be used in a video, the best first: those in the article called so, as
+    someone chose them for it, and then what a search finds.
+    """
+    try:
+        found = _in_the_article(words)
+        for pause in (*(() if found else PAUSES), None):
+            more = _searched(words)
+            if more is not None:
+                return list({photo.page: photo for photo in [*found, *more]}.values())
+            if pause is not None:
+                wait("The search is busy", pause)
+    except (OSError, ValueError, http.client.HTTPException, KeyError, TypeError, AttributeError) as err:
+        raise SystemExit(f"Wikipedia and Wikimedia Commons could not be asked: {err}")
+    if not found:
+        raise SystemExit("The search of Wikimedia Commons is too busy just now, and Wikipedia has no article called "
+                         f'"{settings.shown(words)}" with a picture that may be used. Try again in a few minutes, or other words.')
+    print("The search of Wikimedia Commons is too busy just now, so these are only from the Wikipedia article of that name.")
+    return found
+
+
+def _on_a_card(image: Image.Image) -> Image.Image:
+    """A logo, which can be seen through, on a card in a colour that shows it. Any other picture is as it was."""
+    colour = ground(image)
+    if colour is None:
+        return image
+    image = image.crop(image.getchannel("A").getbbox())
+    edge = round(max(image.size) * EDGE)
+    card = Image.new("RGBA", (image.width + 2 * edge, image.height + 2 * edge), colour)
+    card.alpha_composite(image, (edge, edge))
+    return card
 
 
 def find(folder: Path, words: str, name: str, pick: int) -> None:
     photos = search(words)
     if not photos:
-        raise SystemExit("No photo of that may be used freely. Try other words: fewer, or what is in the picture.")
+        raise SystemExit("No picture of that may be used freely. Try other words: fewer, or what is in the picture.")
     if pick > len(photos):
         raise SystemExit(f"--pick {pick}: there are {len(photos)}")
     photo = photos[pick - 1]
@@ -231,7 +303,7 @@ def find(folder: Path, words: str, name: str, pick: int) -> None:
     except (OSError, http.client.HTTPException) as err:
         raise SystemExit(f"{photo.title} could not be fetched: {err}")
     image.thumbnail((LARGEST, LARGEST))
-    print(f"Kept {_keep(folder, name, image, photo.credit)}: {photo.title}")
+    print(f"Kept {_keep(folder, name, _on_a_card(image), photo.credit, photo.drawn)}: {photo.title}")
     if not NO_NAME.match(photo.licence):
         print(f"Its maker asks to be named, so put this in the post: Photo: {photo.credit}")
     if len(photos) > 1:
@@ -316,16 +388,16 @@ def page(folder: Path, url: str, name: str, tall: bool) -> None:
         raise SystemExit(f"The picture of {url} {err}")
     finally:
         shutil.rmtree(work, ignore_errors=True)
-    kept = _keep(folder, name, image, f"{url}, {date.today().isoformat()}", letters=True)
+    kept = _keep(folder, name, image, f"{url}, {date.today().isoformat()}", sharp=True)
     print(f'Kept {kept}: "{title}"' if title else f"Kept {kept}")
 
 
 def main(argv: Optional[Sequence[str]] = None) -> None:
-    p = argparse.ArgumentParser(description="Fetches a picture for a video: a page as it looks, or a free photo.")
+    p = argparse.ArgumentParser(description="Fetches a picture for a video: a page as it looks, or a free photo or logo.")
     p.add_argument("folder", type=Path, help="the project folder")
     what = p.add_mutually_exclusive_group(required=True)
     what.add_argument("--page", metavar="ADDRESS", help="what this page looks like")
-    what.add_argument("--find", metavar="WORDS", help="a photo of this from Wikimedia Commons")
+    what.add_argument("--find", metavar="WORDS", help="a photo of this from Wikipedia, or a logo")
     p.add_argument("--as", dest="name", metavar="NAME", help="the picture's name, without .png: it comes up when that is said")
     p.add_argument("--tall", action="store_true", help="a page that fills a tall frame")
     p.add_argument("--pick", type=int, default=1, metavar="N", help="the photo of this number, not the first")
@@ -336,7 +408,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
     try:
         if args.pick < 1:
             raise SystemExit("--pick counts from 1")
-        words = " ".join((args.find or "").split())
+        words = " ".join((args.find or "").replace("|", " ").split())   # "|" would be two titles
         if args.find is not None and not words:
             raise SystemExit("--find needs words")
         url = address(args.page) if args.page is not None else ""
@@ -348,7 +420,7 @@ def main(argv: Optional[Sequence[str]] = None) -> None:
         else:
             find(folder, words, name, args.pick)
         if ideas.names_of(f"{name}.png"):
-            print(f'It comes up by itself when "{re.sub("[-_]+", " ", name)}" is said, if the look has graphics. '
+            print(f'It comes up by itself when "{" ".join(ideas.words_of(f"{name}.png"))}" is said, if the look has graphics. '
                   "graphics.py puts it on other words.")
         else:
             print("Put it on what is said with graphics.py, or give it a name with --as to have it come up by itself.")
