@@ -22,7 +22,7 @@ import cards
 import media
 import reel_maker
 import settings
-from render import POPUPS, cached, Format, Insert, Shot, Track, replacing, round_half_up, rounded
+from render import PLACEMENTS, POPUPS, cached, Format, Insert, Shot, Track, replacing, round_half_up, rounded
 
 FILE = "layers.json"
 MAX_BYTES = 1_000_000
@@ -31,7 +31,6 @@ MAX_TEXT = settings.TITLE_CHARS   # in a title, and in its second line
 MIN_SECONDS = 0.1     # less than this left of a layer at the edge of a cut is not shown
 STYLES = ("headline", "lower-third", "hook")
 TITLE_PLACES = (("headline", "hook"), ("lower-third",))   # the styles that share a place, so only one of them shows
-PLACEMENTS = ("behind", "full", "popup", "corner")   # of B-roll, lowest first
 # where a popup goes, and where whoever talks stands in front of a picture put behind them; the first when none is said
 SPOTS = {"popup": tuple(POPUPS), "behind": ("right", "left", "middle", "large")}
 MEDIA_SUFFIXES = (*media.PICTURE_SUFFIXES, *reel_maker.VIDEO_EXTS)

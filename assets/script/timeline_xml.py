@@ -21,7 +21,7 @@ from urllib.parse import quote
 import media
 import reel_maker
 from layers import Placed
-from render import Format, Insert, Shot, display_size, replacing, round_half_up
+from render import PLACEMENTS, Format, Insert, Shot, display_size, replacing, round_half_up
 
 HEADER = '<?xml version="1.0" encoding="UTF-8"?>\n<!DOCTYPE xmeml>\n'
 NTSC_BASES = (24, 30, 48, 60, 120)   # the rates that also come as 1000/1001 of themselves
@@ -152,9 +152,9 @@ def write(shots: Sequence[Shot], fmt: Format, titles: Sequence[Placed], output: 
           inserts: Sequence[Insert] = ()) -> None:
     """
     Writes `shots`, as rendered, to `output`. The first video track is what fills the frame and its sound is linked to
-    it; over that are the second pictures of splits and corners, then full-frame B-roll, then corner B-roll. What the
-    reel shows in only part of the frame starts switched off, as it would cover the rest until it is sized. `titles`
-    become markers.
+    it; over that are the second pictures of splits and corners, then a track for each kind of B-roll. What the reel
+    shows in only part of the frame, or behind whoever talks, starts switched off, as it would cover the rest until it
+    is sized. `titles` become markers.
     """
     found: dict = {}
 
@@ -182,7 +182,7 @@ def write(shots: Sequence[Shot], fmt: Format, titles: Sequence[Placed], output: 
                 clip.links = together
         at += shot.frames
 
-    broll: dict = {"full": [], "corner": []}
+    broll: dict = {placement: [] for placement in PLACEMENTS}
     for insert in inserts:
         shown = source(insert.src)
         into, frames = 0, insert.frames
@@ -193,7 +193,7 @@ def write(shots: Sequence[Shot], fmt: Format, titles: Sequence[Placed], output: 
             broll[insert.placement].append(_Clip(shown, insert.start, frames, into,
                                                  enabled=insert.placement == "full"))
 
-    video = [track for track in (main, second, broll["full"], broll["corner"]) if track]
+    video = [track for track in (main, second, *broll.values()) if track]
     audio = [track for track in sound if track]
     place = {}   # each clip's (kind, track number, number in the track), counted from 1
     for kind, tracks in (("video", video), ("audio", audio)):

@@ -14,12 +14,12 @@ import threading
 from bisect import bisect_right
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from contextlib import contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import lru_cache, partial
 from pathlib import Path
 from typing import Callable, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
 
-from PIL import Image, ImageDraw, ImageFilter, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
 
 import media
 import reel_maker
@@ -31,6 +31,7 @@ HDR_FILTERS = ["zscale=t=linear:npl=100", "format=gbrpf32le", "zscale=p=bt709", 
 # the reel is bt709: a picture that says it uses one of these other colour matrices has its samples converted
 OTHER_MATRICES = {"smpte170m", "bt470bg", "smpte240m", "fcc", "bt2020nc", "bt2020c"}
 TO_BT709 = "scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int"
+PLACEMENTS = ("behind", "full", "popup", "corner")   # of B-roll, lowest first
 CORNER = 0.3          # a corner picture is at most this share of the frame's width, and of its height
 CORNER_MARGIN = 0.04  # from the right and the bottom: a share of the width
 CORNER_GAP = 0.01     # between it and the text it keeps above: a share of the short side
@@ -40,6 +41,9 @@ POPUPS = {"top": ((8, 9, 92, 43), (25, 6, 75, 48)), "low": ((10, 47, 90, 68), (2
           "left": ((5, 10, 55, 44), (4, 12, 42, 78)), "right": ((45, 10, 95, 44), (58, 12, 96, 78))}
 POPUP_GROWS = 3       # times its own size at most: more is a blur
 POPUP_LEAST = 0.1     # of the frame's height: where the text beside it would leave less than this, it goes over the text
+POPUP_LOOK = 1        # raise when popups are drawn differently, so the shots that have one are made again
+ROUND = 0.028         # the radius of a popup's corners, and how soft its shadow is: shares of the short side
+SHADOW = 0.012
 # the most B-roll spans one encode is given: ffmpeg holds frames of each, about 150 MB a span at 1080p
 BROLL_AT_ONCE = 2
 # Each encode holds about 1 GB at 1080p with every thread ffmpeg would take. So few run at once, each on a few threads:
@@ -96,9 +100,11 @@ class Insert:
     frames: int
     src: Path
     src_start: int    # the frame of the B-roll, at the reel's frame rate, that is shown at `start`
-    placement: str    # one of layers.PLACEMENTS
+    placement: str    # one of PLACEMENTS
     avoid: Tuple[Tuple[int, int, int], ...] = ()   # (top, bottom, right) of the text a corner picture or popup keeps off
-    spot: str = ""    # where a popup goes, or whoever talks in front of it
+    # where a popup goes, or whoever talks in front of it. Left out of the text shots are named by when there is none,
+    # which is as it was before there were spots
+    spot: str = field(default="", repr=False)
 
 
 def display_size(stream: dict) -> Tuple[int, int]:
@@ -461,15 +467,48 @@ def _video_insert(n: int, insert: Insert, source: _Source, fmt: Format, fit: str
     elif source.convert:
         chain.append(TO_BT709)
     chain.append("scale=trunc(iw*sar/2)*2:ih")   # square pixels, as it is shown
+    masked = ""
     if insert.placement == "corner":
         x, y, width, height = corner_box(fmt, source.width, source.height, insert.avoid)
         chain.append(f"scale={width}:{height}")
+    elif insert.placement == "popup":
+        x, y, width, height = popup_box(fmt, source.width, source.height, insert.spot, insert.avoid)
+        chain.append(f"scale={width}:{height}")
+        # one frame, as rounded() draws it, which alphamerge holds for as long as the video runs
+        radius = _radius(fmt, width, height)
+        across, down = (f"max(abs({at}-{(side - 1) / 2})-{side / 2 - radius:.2f}\\,0)"
+                        for at, side in (("X", width), ("Y", height)))
+        masked = (f",format=yuva420p[a{n}];color=black:s={width}x{height}:r={fmt.fps},trim=end_frame=1,format=gray,"
+                  f"geq=lum=255*clip({radius:.2f}+0.5-hypot({across}\\,{down})\\,0\\,1)[m{n}];[a{n}][m{n}]alphamerge")
     else:
         x, y = 0, 0
         chain.append(_fitted(fmt, fit))
-    chain += ["setsar=1,format=yuv420p,setparams=colorspace=bt709", f"setpts=PTS+{insert.start}[i{n}]"]
+    chain.append("setsar=1,format=yuv420p,setparams=colorspace=bt709" + masked)
+    chain.append(f"setpts=PTS+{insert.start}[i{n}]")
     inputs = _seeking(insert.src, [*options, "-format_whitelist", media.FORMATS], seek)
     return inputs, f"[{n}:v:0]" + ",".join(chain), (x, y)
+
+
+def _radius(fmt: Format, width: int, height: int) -> float:
+    """Of the corners of a popup of this size."""
+    return min(min(fmt.width, fmt.height) * ROUND, min(width, height) / 4)
+
+
+def _raised(picture: Image.Image, fmt: Format) -> Tuple[Image.Image, int]:
+    """
+    A popup's picture with its corners rounded and a soft shadow under what there is of it (a logo can be seen
+    through), and how much wider that makes it on each side.
+    """
+    solid = ImageChops.multiply(picture.getchannel("A"), rounded(*picture.size, _radius(fmt, *picture.size)))
+    picture.putalpha(solid)
+    soft = min(fmt.width, fmt.height) * SHADOW
+    margin = round(soft * 1.5) * 2   # even, as the corner of what is laid over a video has to be
+    shade = Image.new("L", (picture.width + 2 * margin, picture.height + 2 * margin))
+    shade.paste(solid, (margin, margin + round(soft / 2)))
+    canvas = Image.new("RGBA", shade.size)
+    canvas.putalpha(shade.filter(ImageFilter.GaussianBlur(soft)).point(lambda value: value * 0.45))
+    canvas.alpha_composite(picture, (margin, margin))
+    return canvas, margin
 
 
 def _still(insert: Insert, fmt: Format, fit: str) -> Tuple[Image.Image, Tuple[int, int]]:
@@ -478,6 +517,10 @@ def _still(insert: Insert, fmt: Format, fit: str) -> Tuple[Image.Image, Tuple[in
     if insert.placement == "corner":
         x, y, width, height = corner_box(fmt, *found.size, insert.avoid)
         return found.resize((width, height), Image.LANCZOS), (x, y)
+    if insert.placement == "popup":
+        x, y, width, height = popup_box(fmt, *found.size, insert.spot, insert.avoid)
+        image, margin = _raised(found.resize((width, height), Image.LANCZOS), fmt)
+        return image, (x - margin, y - margin)
     size = (fmt.width, fmt.height)
     if fit != "blur":
         return ImageOps.fit(found, size, Image.LANCZOS), (0, 0)
@@ -723,7 +766,7 @@ def render_picture(shots: Sequence[Shot], fmt: Format, fit: str, cache: Path,
                    avoid: Sequence[Tuple[int, int, int]] = (), behind: Optional[Backdrop] = None) -> Path:
     """
     The shots, in order, as one silent mp4 inside `cache`. `fit` is "crop" or "blur"; `crops` gives an ffmpeg crop
-    to apply to a shot before it is fitted; `inserts` are B-roll laid over it, full ones under corner ones, and
+    to apply to a shot before it is fitted; `inserts` are B-roll laid over it, in the order of PLACEMENTS, and
     `tracks` are drawn over those. `crops` is keyed by the shot, or by (shot, panel number) for a shot with panels;
     a corner panel keeps off the strips in `avoid`. Each shot gets only its own part of a track or an insert, so it
     is not encoded again when they change elsewhere. `behind` replaces the background of the footage, not of B-roll.
@@ -739,7 +782,7 @@ def render_picture(shots: Sequence[Shot], fmt: Format, fit: str, cache: Path,
         say("warning: HDR clips found but this ffmpeg has no zscale filter; "
             "colours may look washed out. Install a full ffmpeg build to fix.")
 
-    inserts = sorted(inserts, key=lambda insert: insert.placement != "full")   # sorted keeps the order within each
+    inserts = sorted(inserts, key=lambda insert: PLACEMENTS.index(insert.placement))   # keeps the order within each
     files: List[Path] = []
     missing = {}
     stills: dict = {}   # what goes behind, drawn once for each size it is needed at
@@ -758,7 +801,8 @@ def render_picture(shots: Sequence[Shot], fmt: Format, fit: str, cache: Path,
         under = _part(inserts, at, shot.frames)   # timed from the start of what is encoded
         drawn = [(t.x, t.y, [(start, length, png.name) for start, length, png in t.items]) for t in over]
         # the B-roll file's size and time, so that another one put under its name is noticed
-        laid = [(i, i.src.stat().st_size, i.src.stat().st_mtime_ns) for i in under]
+        laid = [(i, i.src.stat().st_size, i.src.stat().st_mtime_ns, *([i.spot, POPUP_LOOK] if i.spot else []))
+                for i in under]
         seen = []   # (footage, first frame, box, crop, tonemap) of each thing on screen
         for n, part in enumerate(shot.panels or (shot,)):
             key = (whole, n) if shot.panels else whole
