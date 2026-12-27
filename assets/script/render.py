@@ -7,6 +7,7 @@ soundtrack.py cuts the sound to the same shots. The look (crop, blur, HDR) is re
 """
 import hashlib
 import json
+import math
 import os
 import subprocess
 import threading
@@ -18,11 +19,11 @@ from functools import lru_cache, partial
 from pathlib import Path
 from typing import Callable, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
 
-from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps
+from PIL import Image, ImageChops, ImageDraw, ImageFilter, ImageOps, ImageStat
 
 import media
 import reel_maker
-from places import Format, corner_box, panel_box, popup_box, round_half_up
+from places import Box, Format, Place, behind_box, corner_box, panel_box, popup_box, round_half_up, stand
 
 CACHE = ".reel-cache"   # in the project folder; safe to delete
 VERSION = 7   # raise when the way a shot is encoded changes, so cached shots are made again
@@ -33,8 +34,12 @@ OTHER_MATRICES = {"smpte170m", "bt470bg", "smpte240m", "fcc", "bt2020nc", "bt202
 TO_BT709 = "scale=out_color_matrix=bt709:out_range=tv:flags=accurate_rnd+full_chroma_int"
 PLACEMENTS = ("behind", "full", "popup", "corner")   # of B-roll, lowest first
 POPUP_LOOK = 1        # raise when popups are drawn differently, so the shots that have one are made again
+BEHIND_LOOK = 1       # and the same for whoever talks in front of a picture
 ROUND = 0.028         # the radius of a popup's corners, and how soft its shadow is: shares of the short side
 SHADOW = 0.012
+DIMMED = 0.45         # how bright the blurred copy is that fills the frame round a picture of another shape
+PAPER, NIGHT = "#F6F4EF", "#111318"   # what is behind a picture that can be seen through: light or dark, to stand out
+SLIDE = 0.3           # seconds in which whoever talks gets from one spot to the next
 # the most B-roll spans one encode is given: ffmpeg holds frames of each, about 150 MB a span at 1080p
 BROLL_AT_ONCE = 2
 # Each encode holds about 1 GB at 1080p with every thread ffmpeg would take. So few run at once, each on a few threads:
@@ -83,7 +88,8 @@ class Cutout:
     made_with: object         # for a shot's name
     # (clip, first frame, frames) -> a grey video of where the person is; None: nobody, so the picture is all there is
     matte: Callable[[Path, int, int], Optional[Path]]
-    box: Callable[[Path], Tuple[float, float, float, float]]   # where in a clip they are: left, top, right, bottom, 0 to 1
+    # where in a clip they are: left, top, right and bottom, 0 to 1; None: there is nobody in all of it
+    box: Callable[[Path], Optional[Tuple[float, float, float, float]]]
 
 
 @dataclass(frozen=True)
@@ -95,9 +101,11 @@ class Insert:
     src_start: int    # the frame of the B-roll, at the reel's frame rate, that is shown at `start`
     placement: str    # one of PLACEMENTS
     avoid: Tuple[Tuple[int, int, int], ...] = ()   # (top, bottom, right) of the text a corner picture or popup keeps off
-    # where a popup goes, or whoever talks in front of it. Left out of the text shots are named by when there is none,
-    # which is as it was before there were spots
+    # where a popup goes, or whoever talks in front of it. This and the next are left out of the text shots are named by,
+    # which is as it was before there were spots; what there is of them is added to it
     spot: str = field(default="", repr=False)
+    came: str = field(default="", repr=False)    # the spot they slide from, when it is another
+    since: int = field(default=0, repr=False)    # frames of it that are over: _part cuts it up
 
 
 def display_size(stream: dict) -> Tuple[int, int]:
@@ -289,6 +297,60 @@ def _shaped(fmt: Format, fit: str, crop: str, since: int) -> str:
     return _cropped(crop, since) + f"{_fitted(fmt, fit)},setsar=1,format=yuv420p"
 
 
+def _masked(matte: int, frames: int, fps: int) -> str:
+    """What the filters for a matte, input number `matte`, begin with: it is timed as the footage is."""
+    return f"[{matte}:v]trim=end_frame={frames},settb=1/{fps},setpts=N"
+
+
+def _lifted_out(n: int, matte: int, decoded: List[str], frames: int, fmt: Format, fit: str, crop: str, since: int,
+                size: Tuple[int, int]) -> str:
+    """
+    The filters that leave only the people of the footage, where they are in the reel and transparent all round. To be
+    laid in the middle of the frame. `size` is the footage's own.
+    """
+    w, h = fmt.width, fmt.height
+    if fit == "blur":   # no blurred sides: they were background too
+        fitted = f"scale={w}:{h}:force_original_aspect_ratio=decrease"
+    else:
+        fitted = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}"
+    return (",".join(decoded + [f"format=yuva420p[a{n}]"]) +
+            f";{_masked(matte, frames, fmt.fps)},scale={size[0]}:{size[1]},format=gray[k{n}]"
+            f";[a{n}][k{n}]alphamerge,{_cropped(crop, since)}{fitted}")
+
+
+def _in_view(size: Tuple[int, int], place: Place, xs: Sequence[int], fmt: Format) -> Tuple[Box, Box]:
+    """
+    The part of some footage at a place that comes into the frame, as (x, y, width, height) in the footage and in the
+    place. `xs` are where the place is while it shows. Someone far away is a small part of the footage, which would be
+    huge if it were all made as large as they are.
+    """
+    grown = place.width / size[0], place.height / size[1]
+    begin = max(0, -max(xs)), max(0, -place.y)
+    end = min(place.width, fmt.width - min(xs)), min(place.height, fmt.height - place.y)
+    # in even numbers of the footage's pixels, and then of the reel's, so that a matte cut the same way stays on it
+    first = [int(at / by) // 2 * 2 for at, by in zip(begin, grown)]
+    last = [min(side, math.ceil(at / by / 2) * 2) for at, by, side in zip(end, grown, size)]
+    near, far = ([round_half_up(at * by / 2) * 2 for at, by in zip(ends, grown)] for ends in (first, last))
+    return ((*first, last[0] - first[0], last[1] - first[1]),
+            (*near, max(2, far[0] - near[0]), max(2, far[1] - near[1])))
+
+
+def _stood(n: int, matte: int, decoded: List[str], frames: int, fmt: Format, size: Tuple[int, int], place: Place,
+           xs: Sequence[int]) -> str:
+    """The filters that leave only the people of the footage, as large as they are at a place, and transparent all round."""
+    (left, top, across, down), (_, _, width, height) = _in_view(size, place, xs, fmt)
+    cut = f"crop={across}:{down}:{left}:{top}"
+    ramps = [f"(1-cos(PI*clip(({at}+0.5)/{far},0,1)))/2"
+             for at, far in zip(("X", "Y", f"{width - 1}-X", f"{height - 1}-Y"), place.fades) if far]
+    soft = ""
+    if ramps:   # drawn once: blend holds it
+        soft = (f"[j{n}];color=black:s={width}x{height}:r={fmt.fps},trim=end_frame=1,format=gray,"
+                f"geq=lum='255*{'*'.join(ramps)}'[r{n}];[j{n}][r{n}]blend=all_mode=multiply")
+    return (",".join(decoded + [cut, f"scale={width}:{height}", f"setsar=1,format=yuva420p[a{n}]"]) +
+            f";{_masked(matte, frames, fmt.fps)},scale={size[0]}:{size[1]},{cut},scale={width}:{height},format=gray{soft}"
+            f"[k{n}];[a{n}][k{n}]alphamerge")
+
+
 def _replaced(n: int, decoded: List[str], frames: int, fmt: Format, fit: str, crop: str, since: int, look: str,
               size: Tuple[int, int], matte: int, still: int) -> str:
     """
@@ -296,8 +358,8 @@ def _replaced(n: int, decoded: List[str], frames: int, fmt: Format, fit: str, cr
     matte and, for a colour or a picture, what goes behind. `size` is the footage's own.
     """
     width, height = size
-    mask = f"[{matte}:v]trim=end_frame={frames},settb=1/{fmt.fps},setpts=N,scale={width}:{height},format=gray"
     if look == "blur":
+        mask = f"{_masked(matte, frames, fmt.fps)},scale={width}:{height},format=gray"
         # blurred in the footage itself, so it is cropped and fitted as before. Only what is behind goes into the
         # blur (the person, and a little around them, is left out and the rest is weighed up again), or their
         # colours would spread round them as a halo
@@ -312,14 +374,7 @@ def _replaced(n: int, decoded: List[str], frames: int, fmt: Format, fit: str, cr
                 f";[g{n}][f{n}]overlay,{_shaped(fmt, fit, crop, since)}")
     # a colour or a picture fills the frame and stays put, so it goes on after the crop, which the person goes through
     # together with their matte
-    w, h = fmt.width, fmt.height
-    if fit == "blur":   # no blurred sides: they were background too
-        fitted = f"scale={w}:{h}:force_original_aspect_ratio=decrease"
-    else:
-        fitted = f"scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h}"
-    return (",".join(decoded + [f"format=yuva420p[a{n}]"]) +
-            f";{mask}[k{n}]"
-            f";[a{n}][k{n}]alphamerge,{_cropped(crop, since)}{fitted}[f{n}]"
+    return (_lifted_out(n, matte, decoded, frames, fmt, fit, crop, since, size) + f"[f{n}]"
             f";[{still}:v]trim=end_frame=1,loop=loop=-1:size=1,settb=1/{fmt.fps},setpts=N,"
             f"scale=out_color_matrix=bt709:out_range=tv,format=yuv420p[g{n}]"
             f";[g{n}][f{n}]overlay=(W-w)/2:(H-h)/2:shortest=1,setsar=1,format=yuv420p")
@@ -397,23 +452,28 @@ def _video_insert(n: int, insert: Insert, source: _Source, fmt: Format, fit: str
     elif source.convert:
         chain.append(TO_BT709)
     chain.append("scale=trunc(iw*sar/2)*2:ih")   # square pixels, as it is shown
-    masked = ""
+    x, y, done = 0, 0, "setsar=1,format=yuv420p,setparams=colorspace=bt709"
     if insert.placement == "corner":
         x, y, width, height = corner_box(fmt, source.width, source.height, insert.avoid)
-        chain.append(f"scale={width}:{height}")
+        chain.append(f"scale={width}:{height},{done}")
     elif insert.placement == "popup":
         x, y, width, height = popup_box(fmt, source.width, source.height, insert.spot, insert.avoid)
-        chain.append(f"scale={width}:{height}")
-        # one frame, as rounded() draws it, which alphamerge holds for as long as the video runs
-        radius = _radius(fmt, width, height)
-        across, down = (f"max(abs({at}-{(side - 1) / 2})-{side / 2 - radius:.2f}\\,0)"
-                        for at, side in (("X", width), ("Y", height)))
-        masked = (f",format=yuva420p[a{n}];color=black:s={width}x{height}:r={fmt.fps},trim=end_frame=1,format=gray,"
-                  f"geq=lum=255*clip({radius:.2f}+0.5-hypot({across}\\,{down})\\,0\\,1)[m{n}];[a{n}][m{n}]alphamerge")
+        chain.append(f"scale={width}:{height},{done}{_round_corners(n, fmt, width, height)}")
+    elif insert.placement == "behind":
+        card = behind_box(fmt, source.width, source.height, insert.spot)
+        if card is None:
+            chain.append(f"{_fitted(fmt, 'crop')},{done}")
+        else:   # as _scene() draws a picture
+            across, down, width, height = card
+            w, h = fmt.width // 4, fmt.height // 4
+            dim = ":".join(f"{plane}={dark}+(val-{dark})*{DIMMED}" for plane, dark in (("y", 16), ("u", 128), ("v", 128)))
+            chain.append(f"format=yuv420p,split[b{n}][c{n}]"
+                         f";[b{n}]scale={w}:{h}:force_original_aspect_ratio=increase,crop={w}:{h},boxblur=10:2,"
+                         f"lutyuv={dim},scale={fmt.width}:{fmt.height},{done}[g{n}]"
+                         f";[c{n}]scale={width}:{height},{done}{_round_corners(n, fmt, width, height)}[d{n}]"
+                         f";[g{n}][d{n}]overlay={across}:{down},format=yuv420p")
     else:
-        x, y = 0, 0
-        chain.append(_fitted(fmt, fit))
-    chain.append("setsar=1,format=yuv420p,setparams=colorspace=bt709" + masked)
+        chain.append(f"{_fitted(fmt, fit)},{done}")
     chain.append(f"setpts=PTS+{insert.start}[i{n}]")
     inputs = _seeking(insert.src, [*options, "-format_whitelist", media.FORMATS], seek)
     return inputs, f"[{n}:v:0]" + ",".join(chain), (x, y)
@@ -422,6 +482,16 @@ def _video_insert(n: int, insert: Insert, source: _Source, fmt: Format, fit: str
 def _radius(fmt: Format, width: int, height: int) -> float:
     """Of the corners of a popup of this size."""
     return min(min(fmt.width, fmt.height) * ROUND, min(width, height) / 4)
+
+
+def _round_corners(n: int, fmt: Format, width: int, height: int) -> str:
+    """The filters that round off a video's corners, to follow others: for input number `n`."""
+    radius = _radius(fmt, width, height)
+    across, down = (f"max(abs({at}-{(side - 1) / 2})-{side / 2 - radius:.2f}\\,0)"
+                    for at, side in (("X", width), ("Y", height)))
+    # one frame, as rounded() draws it, which alphamerge holds for as long as the video runs
+    return (f",format=yuva420p[a{n}];color=black:s={width}x{height}:r={fmt.fps},trim=end_frame=1,format=gray,"
+            f"geq=lum=255*clip({radius:.2f}+0.5-hypot({across}\\,{down})\\,0\\,1)[m{n}];[a{n}][m{n}]alphamerge")
 
 
 def _raised(picture: Image.Image, fmt: Format) -> Tuple[Image.Image, int]:
@@ -441,9 +511,47 @@ def _raised(picture: Image.Image, fmt: Format) -> Tuple[Image.Image, int]:
     return canvas, margin
 
 
+def _blurred(picture: Image.Image, fmt: Format) -> Image.Image:
+    """A picture that fills the frame, out of focus."""
+    small = ImageOps.fit(picture, (fmt.width // 4, fmt.height // 4))
+    return small.filter(ImageFilter.BoxBlur(10)).filter(ImageFilter.BoxBlur(10)).resize((fmt.width, fmt.height))
+
+
+def _ground(picture: Image.Image) -> Optional[str]:
+    """The colour to put behind a picture that can be seen through: one that what there is of it stands out from."""
+    solid = picture.getchannel("A")
+    if solid.getextrema()[0] == 255:
+        return None
+    return PAPER if ImageStat.Stat(picture.convert("L"), solid.point(lambda a: 255 * (a > 127))).mean[0] < 128 else NIGHT
+
+
+def _scene(found: Image.Image, fmt: Format, spot: str) -> Image.Image:
+    """
+    A picture put behind whoever talks: it fills the frame, or where it has another shape is a card, clear of them,
+    over a dark blurred copy of itself. A logo, which can be seen through, has a plain colour behind it.
+    """
+    size, plain, card = (fmt.width, fmt.height), _ground(found), behind_box(fmt, *found.size, spot)
+    if plain:
+        canvas = Image.new("RGBA", size, plain)
+    else:
+        canvas = _blurred(found, fmt).point(lambda value: value * DIMMED) if card else Image.new("RGBA", size)
+        canvas.putalpha(255)
+    if card is None:
+        canvas.alpha_composite(ImageOps.fit(found, size, Image.LANCZOS))
+    else:
+        x, y, width, height = card
+        image, margin = _raised(found.resize((width, height), Image.LANCZOS), fmt)
+        whole = Image.new("RGBA", size)   # its shadow may go over the edge of the frame
+        whole.paste(image, (x - margin, y - margin))
+        canvas.alpha_composite(whole)
+    return canvas
+
+
 def _still(insert: Insert, fmt: Format, fit: str) -> Tuple[Image.Image, Tuple[int, int]]:
     """A B-roll picture at the size it shows, and where to lay it."""
     found = media.picture(insert.src)
+    if insert.placement == "behind":
+        return _scene(found, fmt, insert.spot), (0, 0)
     if insert.placement == "corner":
         x, y, width, height = corner_box(fmt, *found.size, insert.avoid)
         return found.resize((width, height), Image.LANCZOS), (x, y)
@@ -454,8 +562,7 @@ def _still(insert: Insert, fmt: Format, fit: str) -> Tuple[Image.Image, Tuple[in
     size = (fmt.width, fmt.height)
     if fit != "blur":
         return ImageOps.fit(found, size, Image.LANCZOS), (0, 0)
-    behind = ImageOps.fit(found, (fmt.width // 4, fmt.height // 4))
-    canvas = behind.filter(ImageFilter.BoxBlur(10)).filter(ImageFilter.BoxBlur(10)).resize(size)
+    canvas = _blurred(found, fmt)
     scale = min(fmt.width / found.width, fmt.height / found.height)
     front = found.resize((max(1, round(found.width * scale)), max(1, round(found.height * scale))), Image.LANCZOS)
     canvas.alpha_composite(front, ((fmt.width - front.width) // 2, (fmt.height - front.height) // 2))
@@ -499,8 +606,34 @@ def _part(inserts: Sequence[Insert], first: int, frames: int) -> List[Insert]:
         begin, end = max(insert.start - first, 0), min(insert.start + insert.frames - first, frames)
         if begin < end:
             moving = insert.src.suffix.lower() not in media.PICTURE_SUFFIXES
-            out.append(replace(insert, start=begin, frames=end - begin,
-                               src_start=insert.src_start + first + begin - insert.start if moving else 0))
+            over = first + begin - insert.start
+            out.append(replace(insert, start=begin, frames=end - begin, since=insert.since + over,
+                               src_start=insert.src_start + over if moving else 0))
+    return out
+
+
+def _in_full(insert: Insert) -> Insert:
+    """A picture there is nobody to stand in front of is like any that fills the frame."""
+    return replace(insert, placement="full", spot="", came="") if insert.placement == "behind" else insert
+
+
+def _alone(shot: Shot) -> Optional[Panel]:
+    """The footage that has the whole frame during a shot; None when several cameras share it."""
+    whole = (0, 0, 1, 1)
+    panels = shot.panels or (Panel(shot.src, shot.start, whole),)
+    return panels[0] if len(panels) == 1 and panels[0].rect == whole else None
+
+
+def standing(shots: Sequence[Shot], inserts: Sequence[Insert]) -> List[Tuple[Path, int, int]]:
+    """(clip, first frame, frames) of the footage whose people stand in front of a picture: what has to be cut out."""
+    behind = [insert for insert in inserts if insert.placement == "behind"]
+    out = []
+    at = 0
+    for shot in shots:
+        on = _alone(shot)
+        if on:
+            out += [(on.src, on.start + part.start, part.frames) for part in _part(behind, at, shot.frames)]
+        at += shot.frames
     return out
 
 
@@ -586,6 +719,60 @@ class _View:
     matte_from: int = 0   # the matte's frame that goes with the first one: the matte is of the whole shot
 
 
+@dataclass(frozen=True)
+class _Front:
+    """Whoever talks, cut out of the footage, through the part of a shot in which a picture is put behind them."""
+    src: Path
+    seek_at: int
+    filters: Callable[[int, int], str]   # given the numbers of its footage and matte inputs
+    where: str                           # the options of the overlay that lays it
+    matte: Path
+    matte_from: int
+
+
+@dataclass(frozen=True)
+class _Stand:
+    """Where whoever talks stands in front of an insert, or the part of one that is in a shot."""
+    src: Path
+    first: int                 # the footage they are cut out of: for as much of the insert as is in the whole shot
+    frames: int
+    place: Optional[Place]     # None: where they are without it
+    slide: Optional[Tuple[int, int]] = None   # the x they come from, and how many frames ago they left it
+
+    def xs(self) -> Tuple[int, ...]:
+        return (self.place.x, *([self.slide[0]] if self.slide else []))
+
+    def where(self, start: int, size: Tuple[int, int], fmt: Format) -> str:
+        """The options of the overlay that lays them, from frame `start` on: `size` is the footage's own."""
+        if not self.place:
+            return "(W-w)/2:(H-h)/2"
+        _, (x, y, _, _) = _in_view(size, self.place, self.xs(), fmt)
+        x, y = x + self.place.x, y + self.place.y
+        if not self.slide:
+            return f"{x}:{y}"
+        came, over = self.slide   # fast at first. By t: n may be a frame ahead
+        gone = f"(t*{fmt.fps}{over - start:+d})/{round_half_up(SLIDE * fmt.fps)}"
+        return f"x='{x}{came - self.place.x:+d}*pow(1-clip({gone},0,1),3)':y={y}"
+
+
+def _stand(insert: Insert, on: Panel, first: int, frames: int, size: Tuple[int, int],
+           person: Tuple[float, float, float, float], fmt: Format) -> _Stand:
+    """For an insert "behind" the people of the footage `on`, of which `first` and `frames` are cut out."""
+    if insert.spot == "large":
+        return _Stand(on.src, first, frames, None)
+    place = stand(fmt, size, person, insert.spot)
+    slide = None
+    if insert.came and insert.since < round_half_up(SLIDE * fmt.fps):
+        slide = stand(fmt, size, person, insert.came).x, insert.since
+    return _Stand(on.src, first, frames, place, slide)
+
+
+def _matte_input(matte: Path, first: int, fps: int) -> List[str]:
+    # half a frame early, as the matte's times are rounded to the millisecond
+    seek = ["-ss", f"{(first - 0.5) / fps:.6f}"] if first else []
+    return [*seek, "-format_whitelist", "matroska", "-i", str(matte)]
+
+
 def _views(views: Sequence[_View], lasts: Mapping[Path, float], fmt: Format, hidden: Sequence[Insert],
            copied: bool) -> Tuple[List[str], int, str]:
     """
@@ -603,9 +790,7 @@ def _views(views: Sequence[_View], lasts: Mapping[Path, float], fmt: Format, hid
         matte = still = 0
         if view.matte:
             matte, used = used, used + 1
-            if view.matte_from:   # half a frame early, as the matte's times are rounded to the millisecond
-                extra += ["-ss", f"{(view.matte_from - 0.5) / fmt.fps:.6f}"]
-            extra += ["-format_whitelist", "matroska", "-i", str(view.matte)]
+            extra += _matte_input(view.matte, view.matte_from, fmt.fps)
         if view.still:
             still, used = used, used + 1
             extra += ["-f", "image2", "-pattern_type", "none", "-framerate", str(fmt.fps), "-i", str(view.still)]
@@ -628,17 +813,22 @@ def _views(views: Sequence[_View], lasts: Mapping[Path, float], fmt: Format, hid
 
 
 def _encode(shot: Shot, fmt: Format, views: Sequence[_View], lasts: Mapping[Path, float], fit: str,
-            under: Sequence[Tuple[Insert, Optional[_Source]]], tracks: Sequence[Track], tonemap: bool, output: Path,
-            encoders: _Encoders) -> None:
-    """`under` are the shot's B-roll, each with what is known of it (None: a still picture), lowest first."""
+            under: Sequence[Tuple[Insert, Optional[_Source], Optional[_Front]]], tracks: Sequence[Track], tonemap: bool,
+            output: Path, encoders: _Encoders) -> None:
+    """
+    `under` are the shot's B-roll, lowest first, each with what is known of it (None: a still picture) and who stands in
+    front of it.
+    """
     fps = fmt.fps
     # one MPEG-TS video puts -copyts on the whole command
-    copied = any(ts_start(src) is not None for src in [view.src for view in views] + [i.src for i, source in under if source])
-    inputs, used, graph = _views(views, lasts, fmt, [insert for insert, _ in under if insert.placement == "corner"],
-                                 copied)
+    copied = any(ts_start(src) is not None
+                 for src in [view.src for view in views] + [insert.src for insert, source, _ in under if source])
+    # n counts the inputs, and layer what has been laid over the first picture
+    inputs, n, graph = _views(views, lasts, fmt, [insert for insert, *_ in under if insert.placement == "corner"], copied)
+    layer = 0
     temporary: List[Path] = []
     try:
-        for n, (insert, source) in enumerate(under, used):
+        for insert, source, front in under:
             if source:
                 options_in, chain, (x, y) = _video_insert(n, insert, source, fmt, fit, tonemap, copied)
             else:
@@ -652,10 +842,15 @@ def _encode(shot: Shot, fmt: Format, views: Sequence[_View], lasts: Mapping[Path
                 chain = (f"[{n}:v]trim=end_frame={insert.frames},scale=out_color_matrix=bt709:out_range=tv,"
                          f"format=yuva420p,setpts=PTS+{insert.start}[i{n}]")
             inputs += options_in
-            layer = n - used + 1
-            graph += f";{chain};[v{layer - 1}][i{n}]overlay={x}:{y}:eof_action=pass,format=yuv420p[v{layer}]"
-        for layer, track in enumerate(tracks, len(under) + 1):
-            n = layer + used - 1
+            graph += f";{chain};[v{layer}][i{n}]overlay={x}:{y}:eof_action=pass,format=yuv420p[v{layer + 1}]"
+            n, layer = n + 1, layer + 1
+            if front:
+                options_in, retime = footage_input(front.src, front.seek_at, fps, lasts[front.src], copied)
+                inputs += options_in + _matte_input(front.matte, front.matte_from, fps)
+                graph += (f";[{n}:v:0]{retime}{front.filters(n, n + 1)},setpts=PTS+{insert.start}[p{n}];"
+                          f"[v{layer}][p{n}]overlay={front.where}:eof_action=pass,format=yuv420p[v{layer + 1}]")
+                n, layer = n + 2, layer + 1
+        for track in tracks:
             listing, blank = (output.with_name(f"{output.stem}.{n}.{kind}") for kind in ("txt", "png"))
             temporary += [listing, blank]
             try:
@@ -669,12 +864,13 @@ def _encode(shot: Shot, fmt: Format, views: Sequence[_View], lasts: Mapping[Path
             _image_list(track, shot.frames, fps, blank, listing)
             inputs += ["-f", "concat", "-safe", "0", "-i", str(listing)]
             graph += (f";[{n}:v]scale=out_color_matrix=bt709:out_range=tv,format=yuva420p[o{n}];"
-                      f"[v{layer - 1}][o{n}]overlay={track.x}:{track.y},format=yuv420p[v{layer}]")
+                      f"[v{layer}][o{n}]overlay={track.x}:{track.y},format=yuv420p[v{layer + 1}]")
+            n, layer = n + 1, layer + 1
         with replacing(output) as part:
             progress = encoders.run(["ffmpeg", "-y", "-v", "error", "-progress", "pipe:1",
                                      "-filter_complex_threads", str(FILTER_THREADS),
                                      *inputs,
-                                     "-filter_complex", graph, "-map", f"[v{len(under) + len(tracks)}]", "-an",
+                                     "-filter_complex", graph, "-map", f"[v{layer}]", "-an",
                                      # not the clip's place, date or title: the shot may be sent on with the folder
                                      "-map_metadata", "-1", "-map_chapters", "-1",
                                      "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-threads", str(ENCODE_THREADS),
@@ -693,13 +889,15 @@ def _encode(shot: Shot, fmt: Format, views: Sequence[_View], lasts: Mapping[Path
 def render_picture(shots: Sequence[Shot], fmt: Format, fit: str, cache: Path,
                    crops: Mapping[object, str] = {}, say: Callable[[str], None] = print,
                    tracks: Sequence[Track] = (), inserts: Sequence[Insert] = (),
-                   avoid: Sequence[Tuple[int, int, int]] = (), behind: Optional[Backdrop] = None) -> Path:
+                   avoid: Sequence[Tuple[int, int, int]] = (), behind: Optional[Backdrop] = None,
+                   cutout: Optional[Cutout] = None) -> Path:
     """
     The shots, in order, as one silent mp4 inside `cache`. `fit` is "crop" or "blur"; `crops` gives an ffmpeg crop
     to apply to a shot before it is fitted; `inserts` are B-roll laid over it, in the order of PLACEMENTS, and
     `tracks` are drawn over those. `crops` is keyed by the shot, or by (shot, panel number) for a shot with panels;
     a corner panel keeps off the strips in `avoid`. Each shot gets only its own part of a track or an insert, so it
     is not encoded again when they change elsewhere. `behind` replaces the background of the footage, not of B-roll.
+    `cutout` has the people who stand in front of a picture put "behind" them; without them it is as a "full" one.
     Shots in the cache that this render does not use are deleted.
     """
     cache.mkdir(parents=True, exist_ok=True)
@@ -716,6 +914,12 @@ def render_picture(shots: Sequence[Shot], fmt: Format, fit: str, cache: Path,
     files: List[Path] = []
     missing = {}
     stills: dict = {}   # what goes behind, drawn once for each size it is needed at
+    people = {}         # who can stand in front of a picture: (size of the footage, where in it they are), by clip
+    for src in {src for src, _, _ in standing(shots, inserts)} if cutout else ():
+        person = cutout.box(src)
+        if person:
+            people[src] = footage_size(src), person
+    behinds = [insert for insert in inserts if insert.placement == "behind"]
     # (shot, frames into it, the frames to encode) of each file: a shot with much B-roll is several, so that no
     # encode has too many inputs. Only the picture is cut there: the matte and the crop are still the shot's.
     jobs = []
@@ -730,9 +934,19 @@ def render_picture(shots: Sequence[Shot], fmt: Format, fit: str, cache: Path,
         over = [part for part in (_slice(track, at, shot.frames) for track in tracks) if part.items]
         under = _part(inserts, at, shot.frames)   # timed from the start of what is encoded
         drawn = [(t.x, t.y, [(start, length, png.name) for start, length, png in t.items]) for t in over]
+        on = _alone(whole)
+        stands: List[Optional[_Stand]] = [None] * len(under)   # who stands in front of each of them
+        for n, insert in enumerate(under):
+            if insert.placement == "behind" and on and on.src in people:
+                # the matte is of the whole shot's part, whatever stretches it is encoded in
+                part = next(part for part in _part(behinds, at - since, whole.frames)
+                            if part.start <= since + insert.start < part.start + part.frames)
+                stands[n] = _stand(insert, on, on.start + part.start, part.frames, *people[on.src], fmt)
+        under = [insert if stood else _in_full(insert) for insert, stood in zip(under, stands)]
         # the B-roll file's size and time, so that another one put under its name is noticed
-        laid = [(i, i.src.stat().st_size, i.src.stat().st_mtime_ns, *([i.spot, POPUP_LOOK] if i.spot else []))
-                for i in under]
+        laid = [(i, i.src.stat().st_size, i.src.stat().st_mtime_ns, *([i.spot, POPUP_LOOK] if i.placement == "popup" else []),
+                 *([i.spot, BEHIND_LOOK, cutout.made_with, stood] if stood else []))
+                for i, stood in zip(under, stands)]
         seen = []   # (footage, first frame, box, crop, tonemap) of each thing on screen
         for n, part in enumerate(shot.panels or (shot,)):
             key = (whole, n) if shot.panels else whole
@@ -771,7 +985,26 @@ def render_picture(shots: Sequence[Shot], fmt: Format, fit: str, cache: Path,
                             _behind_still(behind.look, box[2:]).save(part, compress_level=1)
                 replaced = partial(_replaced, i, decoded, shot.frames, space, fit, crop, since, behind.look, footage_size(src))
                 views.append(_View(src, seek_at, replaced, box, matte, still, since))
-            missing[path] = (shot, views, under, over)
+            fronts: List[Optional[_Front]] = []
+            for n, (insert, stood) in enumerate(zip(under, stands)):
+                matte = cutout.matte(stood.src, stood.first, stood.frames) if stood else None
+                if matte is None:
+                    under[n] = _in_full(insert)
+                    fronts.append(None)
+                    continue
+                src, first, _, crop, tonemap = seen[0]
+                first += insert.start
+                seek_at = seek_frame(keyframes(src), first, fmt.fps)
+                decoded = _decoded(insert.frames, fmt, tonemap, src in other, first - seek_at)
+                size, _ = people[src]
+                if stood.place:
+                    filters = partial(_stood, decoded=decoded, frames=insert.frames, fmt=fmt, size=size, place=stood.place,
+                                      xs=stood.xs())
+                else:
+                    filters = partial(_lifted_out, decoded=decoded, frames=insert.frames, fmt=fmt, fit=fit, crop=crop,
+                                      since=since + insert.start, size=size)
+                fronts.append(_Front(src, seek_at, filters, stood.where(insert.start, size, fmt), matte, first - stood.first))
+            missing[path] = (shot, views, under, over, fronts)
 
     videos = {i.src for job in missing.values() for i in job[2] if i.src.suffix.lower() not in media.PICTURE_SUFFIXES}
     sources_of = {src: _source(src) for src in videos}
@@ -779,9 +1012,10 @@ def render_picture(shots: Sequence[Shot], fmt: Format, fit: str, cache: Path,
     encoders = _Encoders()
     with ThreadPoolExecutor(max_workers=max(1, (os.cpu_count() or 1) // CORES_PER_ENCODE)) as pool:
         try:
-            running = {pool.submit(_encode, shot, fmt, views, ends, fit, [(i, sources_of.get(i.src)) for i in under],
+            running = {pool.submit(_encode, shot, fmt, views, ends, fit,
+                                   [(i, sources_of.get(i.src), front) for i, front in zip(under, fronts)],
                                    over, can_tonemap, path, encoders): shot
-                       for path, (shot, views, under, over) in missing.items()}
+                       for path, (shot, views, under, over, fronts) in missing.items()}
             for done, future in enumerate(as_completed(running), 1):
                 future.result()
                 say(f"[{done}/{len(running)}] encoded {running[future].src.name}")

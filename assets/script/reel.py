@@ -620,11 +620,13 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
     _check_names(folder, s, clips, cuts_file, narration_file, overlays)
     layers.check_media(folder, overlays)
     look = background.check(folder, s["background"])
-    if look:
+    in_front = any(layer["kind"] == "media" and layer["placement"] == "behind" for layer in overlays)
+    if look or in_front:
         try:
             background.prepare()
         except RuntimeError as err:
-            sys.exit(f"The background can't be changed: {err}")
+            sys.exit(f"The background can't be changed: {err}" if look else
+                     f"Nothing can be put behind whoever talks: {err}")
     if any(layer["kind"] not in ("title", "media", "angle") for layer in overlays):
         say(f"Note: {layers.FILE} has layers of a kind this version does not draw; they are left out")
 
@@ -831,8 +833,10 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
             # everything on screen that comes from the footage: its whole shot, or each panel of it
             parts = [(part.src, part.start, shot.frames) for shot in pictured for part in (shot.panels or (shot,))]
             behind, unfound = background.backdrop(look, parts, fmt.fps, cache, say) if look else (None, [])
+            standing = render.standing(pictured, inserts)   # and what whoever talks is cut out of, to be in front
+            cutout, missing = background.cutout(standing, fmt.fps, cache, say) if standing else (None, [])
             say(f"Rendering {len(segments)} cuts...")
-            video = render.render_picture(pictured, fmt, s["fit"], own, crops, say, tracks, inserts, avoid, behind)
+            video = render.render_picture(pictured, fmt, s["fit"], own, crops, say, tracks, inserts, avoid, behind, cutout)
             sources = list(dict.fromkeys(shot.src for shot in shots))
             sounds, uncleaned = _sounds(folder, sources, cache, s["studioSound"], say)
             sound = work / "sound.wav"
@@ -841,7 +845,8 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
             used = {*(soundtrack.clip_sound(src, cache) for src in sources),
                     *(soundtrack.clean_file(src, cache) for src in sources),
                     *(reframe.faces_file(cache, src, size) for src, size in sizes.items())}
-            used |= background.kept(parts, fmt.fps, cache)   # with the background off too, so turning it on costs less
+            # with the background off too, so turning it on costs less
+            used |= background.kept([*parts, *standing], fmt.fps, cache)
             drawn = {png for each in tracks for _, _, png in each.items}
             for unused in {*own.glob("caption-*.png"), *own.glob("title-*.png")} - drawn:
                 unused.unlink()
@@ -923,6 +928,8 @@ def _make(folder: Path, overrides: Optional[Dict[str, Any]], say: Callable[[str]
         missed += f". Studio Sound was not used for {', '.join(uncleaned)}: the terminal says why"
     if unfound:
         missed += f". No person found in {', '.join(unfound)}: the background is left as it is there"
+    if missing:
+        missed += f". No person found in {', '.join(missing)}: a picture put behind them fills the frame there"
     missed += unwritten + "".join(f". {note}" for note in [*left_out, theirs] if note)
     say(f"Done: {mine.output} ({audiomix.duration(output):.1f} s) in {time.time() - started:.0f} s{moved}{missed}")
     return output

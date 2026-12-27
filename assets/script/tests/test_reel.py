@@ -10,6 +10,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from PIL import Image
 
 SCRIPT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPT_DIR))
@@ -1083,8 +1084,8 @@ def cut_out(monkeypatch):
     return asked
 
 
-def pixel(path: Path, x: int, y: int) -> np.ndarray:
-    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-frames:v", "1", "-vf",
+def pixel(path: Path, x: int, y: int, when: float = 0) -> np.ndarray:
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(when), "-i", str(path), "-frames:v", "1", "-vf",
                           f"scale=in_color_matrix=bt709,format=rgb24,crop=1:1:{x}:{y}", "-f", "rawvideo", "-"],
                          capture_output=True, check=True).stdout
     return np.frombuffer(raw, np.uint8).astype(int)
@@ -1127,6 +1128,56 @@ def test_the_background_stretches_with_no_person_are_named_when_done(project, cu
     log, say = messages()
     reel.run(project, {**QUICK, "background": "#FF0000"}, say=say)
     assert "No person found in a.mp4" in log[-1] and log[-1].startswith("Done: ")
+
+
+VIOLET = (120, 60, 180)     # not a colour the clips have
+
+
+def behind(folder: Path, **more) -> None:
+    """A picture behind whoever talks in a.mp4, from 1 to 2 s of it."""
+    Image.new("RGB", (720, 1280), VIOLET).save(folder / "flat.png")
+    layer = {"id": "1", "kind": "media", "file": "a.mp4", "start": 1, "end": 2, "media": "flat.png", "from": 0,
+             "placement": "behind", **more}
+    (folder / "layers.json").write_text(json.dumps({"version": 1, "layers": [layer]}))
+
+
+def test_a_picture_goes_behind_whoever_talks(project, cut_out):
+    behind(project)
+    log, say = messages()
+    reel.run(project, QUICK, say=say)
+    shown = project / "reel.mp4"
+    for when, there in ((0.5, False), (1.5, True), (2.5, False)):
+        flat = np.abs(pixel(shown, 100, 200, when) - VIOLET).max() <= 6
+        assert flat == there, when
+    # the left half of the footage stands at the right
+    assert np.abs(pixel(shown, 600, 850, 1.5) - VIOLET).max() > 60
+    assert np.abs(pixel(shown, 100, 850, 1.5) - VIOLET).max() <= 6
+    assert any(m.startswith("Cutting out who is talking: ") for m in log), log
+    asked, shots = len(cut_out), {p.name for p in (project / ".reel-cache").glob("shot-*")}
+    assert asked < 60      # only what the picture is behind: 30 frames, and not the whole reel
+
+    behind(project, spot="left")
+    reel.run(project, QUICK, say=say)
+    assert len(cut_out) == asked and len(shots - {p.name for p in (project / ".reel-cache").glob("shot-*")}) == 1
+    assert np.abs(pixel(shown, 100, 850, 1.5) - VIOLET).max() > 60
+
+
+def test_a_picture_with_nobody_to_put_it_behind_fills_the_frame(project, cut_out, monkeypatch):
+    monkeypatch.setattr(background, "_predict", lambda rgb: np.zeros((192, 192), np.float32))
+    behind(project)
+    log, say = messages()
+    reel.run(project, QUICK, say=say)
+    for at in ((100, 200), (600, 1200)):
+        assert np.abs(pixel(project / "reel.mp4", *at, 1.5) - VIOLET).max() <= 6
+    assert "No person found in a.mp4" in log[-1] and "fills the frame there" in log[-1]
+
+
+def test_without_the_model_nothing_goes_behind_and_that_is_said_before_anything_slow(project, tmp_path, monkeypatch):
+    monkeypatch.setattr(applevision, "available", lambda: False)
+    monkeypatch.setattr(models, "CACHE", tmp_path / "no-models")
+    behind(project)
+    with pytest.raises(SystemExit, match="Nothing can be put behind whoever talks: could not download"):
+        reel.run(project, QUICK, say=lambda m: None, transcriber=lambda wav: pytest.fail("transcribed"))
 
 
 @pytest.mark.parametrize("name, why", [("room.png", "room.png is not there"), ("../room.png", "outside the project")])

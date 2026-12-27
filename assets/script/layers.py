@@ -300,11 +300,16 @@ def inserts(placed: Sequence[Placed], fmt: Format, folder: Path, captions_at: Op
     out: List[Insert] = []
     for placement in PLACEMENTS:
         mine = [p for p in placed if p.layer["kind"] == "media" and p.layer["placement"] == placement]
+        before = (0, "", "")   # of the one before: the frame it ends at, its clip, and its spot
         for start, frames, p in in_turn(mine):
             into = round_half_up(p.layer["from"] * fmt.fps) + start - p.start
             avoid = {"corner": strips, "popup": _beside(p, placed, fmt, captions_at, short)}.get(placement, ())
-            out.append(Insert(start, frames, folder / p.layer["media"], into, placement, tuple(avoid),
-                              spot_of(p.layer)))
+            spot, clip = spot_of(p.layer), os.path.normpath(p.layer["file"])
+            # whoever talks slides from one spot to another, as long as they stand in front of a picture all the while
+            slides = placement == "behind" and before[:2] == (start, clip) and spot not in (before[2], "large")
+            came = before[2] if slides and before[2] != "large" else ""
+            out.append(Insert(start, frames, folder / p.layer["media"], into, placement, tuple(avoid), spot, came))
+            before = (start + frames, clip, spot)
     return out
 
 

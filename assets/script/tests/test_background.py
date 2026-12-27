@@ -418,6 +418,15 @@ def test_where_nobody_is_there_is_nobody_to_cut_out(tmp_path, seen):
     assert cut.matte(src, 12, 12) is None and cut.matte(src, 0, 12) and unfound == ["a.mp4 (0.4-0.8 s)"]
     assert any("no person found in a.mp4 (0.4-0.8 s)" in line for line in log)
 
+    cut, _ = background.cutout([(src, 12, 12)], 30, tmp_path / "c", log.append)
+    assert cut.box(src) is None and cut.box(tmp_path / "other.mp4") is None
+
+
+def test_trimming_a_cut_hardly_ever_moves_the_person(tmp_path, seen):
+    src = write(tmp_path / "a.mp4", [square(100 + n % 5)[0] for n in range(40)])
+    boxes = {background.cutout([(src, first, 30)], 30, tmp_path / "c", lambda m: None)[0].box(src) for first in range(6)}
+    assert len(boxes) == 1
+
 
 def test_a_shot_with_no_person_keeps_its_picture(tmp_path, seen):
     src = write(tmp_path / "empty.mp4", [np.full((240, 320, 3), DARK, np.uint8)] * 12)

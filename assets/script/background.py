@@ -35,6 +35,7 @@ NOBODY = 0.5         # a pixel is the person when the model says so more than th
 HOLE = 0.01          # a hole in a person smaller than this share of the frame is a microphone or a badge, and is filled
 SLIGHT = 0.03        # a row or column of the frame with less of the person than this is not counted as where they are
 USUAL = 15           # so many in a hundred frames may have an arm out further than where the person is said to be
+STEADY = 0.02        # and that is said in steps of this share of the frame, so that trimming a cut seldom moves them
 
 Part = Tuple[Path, int, int]   # (clip, first frame, frames), in frames of the reel's rate
 
@@ -55,8 +56,9 @@ class Model:
 # It is unsure of clothes more than of walls, so its edge is low. Squeezed to fill the square, a wide frame would make
 # people thin, and it would see through them: hence the bars.
 HUMANSEG = Model("humanseg", 192, 192, 384, True, (0.1, 0.6), 0.6, lambda: _predict)
-# Its outline is soft for the width of a few hairs: what is under a third there is mostly the room. Steady by itself.
-MACS_OWN = Model("vision", 512, 768, 512, False, (0.3, 0.95), 1.0, applevision.watch)
+# Its outline is soft for the width of a few hairs, and the outer half of that has the colour of the room in it: a rim
+# round them on another background. Steady by itself.
+MACS_OWN = Model("vision", 512, 768, 512, False, (0.6, 0.97), 1.0, applevision.watch)
 
 
 def _in_use() -> Model:
@@ -353,14 +355,17 @@ def cutout(parts: Sequence[Part], fps: int, cache: Path, say: Callable[[str], No
     there = [part for part in dict.fromkeys(parts) if part not in nobody]
 
     @lru_cache(maxsize=None)
-    def box(clip: Path) -> Tuple[float, float, float, float]:
-        """Of one size for all of a clip, so that nobody grows or shrinks from one cut to the next."""
-        found = np.concatenate([piece for src, start, frames in there if src == clip
-                                for piece in _said("box", src, start, frames, fps, cache)])
+    def box(clip: Path) -> Optional[Tuple[float, float, float, float]]:
+        """The same for all of a clip, so that nobody grows or shrinks from one cut to the next."""
+        found = np.concatenate([np.zeros((0, 4), np.float32),
+                                *(piece for src, start, frames in there if src == clip
+                                  for piece in _said("box", src, start, frames, fps, cache))])
         found = found[found[:, 2] > 0]
-        left, top = np.percentile(found[:, :2], USUAL, axis=0)
-        right, bottom = np.percentile(found[:, 2:], 100 - USUAL, axis=0)
-        return tuple(round(float(side), 3) for side in (left, top, right, bottom))
+        if not len(found):
+            return None
+        near = np.round(np.percentile(found[:, :2], USUAL, axis=0) / STEADY)
+        far = np.maximum(near + 1, np.round(np.percentile(found[:, 2:], 100 - USUAL, axis=0) / STEADY))
+        return tuple(round(float(side) * STEADY, 3) for side in (*near, *far))
 
     def of(src: Path, start: int, frames: int) -> Optional[Path]:
         return None if (src, start, frames) in nobody else matte(src, start, frames, fps, cache)
