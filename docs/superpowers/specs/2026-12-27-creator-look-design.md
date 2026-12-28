@@ -5,12 +5,12 @@
 ## Intent
 
 Elton talks to a camera and wants the video to come out looking like @angus.sewell's or @aidendjohnston's: captions a few
-words at a time, and graphics and pictures that pop up as he says the words. He asked for this to work without him
-doing the placing: record, run the command, get the reel.
+words at a time, and graphics and pictures that pop up as the words are said. The request was for this to work without
+placing anything by hand: record, run the command, get the reel.
 
 **Who decided what.** Elton named the two creators, asked for captions, pop-up graphics and images, asked that it be
 fully automated, and approved everything in advance. The choices below are Claude's calls, made on that instruction.
-For this work that also replaces the CLAUDE.md rule that Elton writes the core logic himself.
+For this work that also replaces the CLAUDE.md rule that leaves the core logic for Elton to write.
 
 ## What the two of them do
 
@@ -19,8 +19,8 @@ Aiden's current Instagram reels need a login and were not seen.
 
 | | Angus | Aiden |
 | --- | --- | --- |
-| The speaker | cut out, in front of a graphic that fills the frame; moves to another side now and then | full frame, in his own room; small zoom changes between lines |
-| Graphics | 24 to 39 a minute, each for 1.5 to 2 s | a few a video, above his head, or filling the frame |
+| The speaker | cut out, in front of a graphic that fills the frame; moves to another side now and then | full frame, in a room at home; small zoom changes between lines |
+| Graphics | 24 to 39 a minute, each for 1.5 to 2 s | a few a video, above the head, or filling the frame |
 | How they arrive | on the exact word, no animation | the same |
 | Captions | 2 to 4 words, white, narrow and bold, dark outline, about 80% of the way down | 1 to 4 words, about 72% |
 | Opening | a white box with black words near the top, 4 to 5 s | big outlined words |
