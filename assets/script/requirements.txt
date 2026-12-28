@@ -6,6 +6,13 @@ opencv-python-headless==4.14.0.94  # 4.x: 5.x no longer ships the face-detection
 pillow==11.3.0                     # draws the captions
 faster-whisper==1.2.1              # captions and summarize.py transcripts (runs on this machine)
 sherpa-onnx==2.0.4                 # works out who is speaking (runs on this machine)
+# cuts people out of the picture with macOS's own Vision. All its parts are pinned, or pip takes newer ones that have to
+# be compiled on Python 3.9
+pyobjc-framework-Vision==11.1; sys_platform == "darwin"
+pyobjc-framework-CoreML==11.1; sys_platform == "darwin"
+pyobjc-framework-Quartz==11.1; sys_platform == "darwin"
+pyobjc-framework-Cocoa==11.1; sys_platform == "darwin"
+pyobjc-core==11.1; sys_platform == "darwin"
 # to run the tests (assets/script/tests):
 pytest==8.4.2
 pytest-xdist==3.8.0                # runs them on several cores: pytest -n 2

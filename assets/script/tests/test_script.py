@@ -243,3 +243,6 @@ def test_a_short_of_these_words_is_what_the_app_would_make(case):
 
 def test_a_shorts_options_are_the_apps():
     assert shorts.OPTIONS == CASES["shortSettings"]
+    for main, hook in CASES["shortHooks"]:
+        assert shorts.options({**script.settings.DEFAULTS, "hook": main}) \
+            == {**script.settings.DEFAULTS, **shorts.OPTIONS, "hook": hook}

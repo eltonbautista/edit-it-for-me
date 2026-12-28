@@ -206,6 +206,15 @@ def test_b_roll_is_on_tracks_above_with_no_sound_and_corner_pictures_start_switc
     assert (size.findtext("width"), size.findtext("height")) == ("64", "48")
 
 
+def test_popups_and_pictures_behind_a_speaker_have_their_own_tracks_and_start_switched_off(media, tmp_path):
+    still = media / "still.png"
+    inserts = [Insert(0, 5, still, 0, "behind", (), "right"), Insert(5, 5, media / "b.mp4", 0, "full"),
+               Insert(10, 5, still, 0, "popup", (), "top"), Insert(15, 5, still, 0, "corner")]
+    root = written(tmp_path, [Shot(media / "a.mp4", 0, 60)], inserts=inserts)
+    found = [[(times(i)[:2], i.findtext("enabled")) for i in track] for track in tracks(root, "video")[1:]]
+    assert found == [[((0, 5), "FALSE")], [((5, 10), "TRUE")], [((10, 15), "FALSE")], [((15, 20), "FALSE")]]
+
+
 def test_b_roll_shorter_than_its_place_ends_where_its_file_does(media, tmp_path):
     inserts = [Insert(0, 60, media / "a.mp4", 100, "full"), Insert(60, 30, media / "b.mp4", 200, "full")]
     root = written(tmp_path, [Shot(media / "silent.mp4", 0, 90)], inserts=inserts)

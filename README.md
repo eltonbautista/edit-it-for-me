@@ -1,6 +1,6 @@
 # Edit It For Me
 
-Edit a talking-head or interview video by editing its words: delete a sentence in the script and it is gone from the video. It also makes short reels cut to music.
+Edit a talking-head or interview video by editing its words: delete a sentence in the script and it is gone from the video. One option gives it [the creator look](#the-creator-look): short captions, and graphics and pictures that come up as you say them. It also makes short reels cut to music.
 
 Everything is free and runs on your computer. Your videos are never uploaded. A small web app shows and changes the edit, and one command in a terminal makes the video (`ffmpeg` does the work). You can ask Claude to edit too: it reads text about your clips, never the footage.
 
@@ -33,7 +33,7 @@ You need:
 - **Node.js** 20.19+ or 22.12+
 - **Chrome, Edge, Brave or Arc.** Firefox and Safari can't open your folder.
 - **Python** 3.9 to 3.12 (as `python3`; the pinned packages don't install on 3.13 or later, so if yours is newer, make `.venv` with `python3.12`) and **ffmpeg** (with `ffprobe`)
-- macOS, only for the computer narration voice (`say`); the rest works elsewhere
+- macOS, only for the computer narration voice (`say`) and for the cleaner cut-out of people that it brings with it; the rest works elsewhere
 
 In a terminal, in this folder (the second line makes `.venv`, with the helpers for beats, faces, captions, speakers, pictures and reference links):
 
@@ -42,7 +42,7 @@ npm install
 python3 -m venv .venv && .venv/bin/pip install -r assets/script/requirements.txt
 ```
 
-**What is downloaded later.** A speech model (Whisper) the first time a clip is transcribed: about 480 MB, from Hugging Face, so think twice on a metered connection. Once it is on your computer, transcribing asks nothing of the internet. A few small models, only for the features that need them: telling [speakers](#speakers) apart (about 36 MB to download, 35 MB on disk; the `sherpa-onnx` package in `.venv` is about 40 MB more), [Studio Sound](#studio-sound) (11 MB) and [Background](#background) (6 MB). No account is needed, nothing is sent about you or your videos, and each of these small models is checked against a fixed checksum. The small ones are kept in `~/.cache/edit-it-for-me/` (Whisper is in `~/.cache/huggingface/`); delete them and they are downloaded again when next needed. A download that fails is not tried again until you run the command again. The only other download is a [reference video](#a-reference-video-to-copy), from a link you give.
+**What is downloaded later.** A speech model (Whisper) the first time a clip is transcribed: about 480 MB, from Hugging Face, so think twice on a metered connection. Once it is on your computer, transcribing asks nothing of the internet. A few small models, only for the features that need them: telling [speakers](#speakers) apart (about 36 MB to download, 35 MB on disk; the `sherpa-onnx` package in `.venv` is about 40 MB more), [Studio Sound](#studio-sound) (11 MB) and, where macOS can't do it, cutting people out for [Background](#background) and [the creator look](#the-creator-look) (6 MB). No account is needed, nothing is sent about you or your videos, and each of these small models is checked against a fixed checksum. The small ones are kept in `~/.cache/edit-it-for-me/` (Whisper is in `~/.cache/huggingface/`); delete them and they are downloaded again when next needed. A download that fails is not tried again until you run the command again. The only other downloads are ones you ask for: a [reference video](#a-reference-video-to-copy), from a link you give, and [pictures](#pictures-of-pages-and-things), by a command.
 
 ## 2. Edit a talking video
 
@@ -57,12 +57,50 @@ python3 -m venv .venv && .venv/bin/pip install -r assets/script/requirements.txt
 
    The first time, it writes `cuts.txt` with every clip whole, writes down the words, works out who speaks and makes `reel.mp4`. The app shows what it is doing.
 4. **Edit the words** in the [Script](#the-script), then [clean up](#clean-up).
-5. **Dress it:** [titles](#titles), [B-roll](#b-roll), [captions](#captions-and-subtitles), shape and size under **Look** and **Export**.
+5. **Dress it:** [the creator look](#the-creator-look) in one press, or [titles](#titles), [B-roll](#b-roll) and [captions](#captions-and-subtitles) one by one; shape and size under **Look** and **Export**.
 6. **Watch.** The preview's **Edit** tab plays your changes at once. **Render** shows the finished `reel.mp4`, made again after each change.
 
 The right-hand column has the preview, your clips and **Record…** on top, then groups that fold open: **Clean-up**, **Look**, **Cameras**, **Sound** and **Export**, and the **Editing plan**. A folded group that has a problem inside says **needs a look**.
 
 > **How the command finds your folder.** It looks for a folder of that name under your home folder, and knows where `reel.py` is, so it works from anywhere. If several folders share a name, it lists them and renders nothing: paste the one you want into **Folder path (optional)**. It looks through your whole home folder, so macOS may ask whether your terminal may see some folders. A folder whose name holds characters that can't be typed (a line break, say) gets no command: rename it.
+
+### The creator look
+
+For a video of you talking to the camera, in the style of creators who put something on screen for nearly everything they say. Put your clip in a folder and run one command:
+
+```bash
+python3 assets/script/reel.py 'FOLDER' --look above
+```
+
+or, in the app, press **Graphics above your head** under **Look**. Either way it is kept in the options, so the command that keeps rendering does it from then on. You get:
+
+- **Captions of a few words** at a time, large and narrow. `exports/` keeps whole lines, for players.
+- **An opening title:** the first thing you say, in a white box at the top for 4 seconds, or under your chin when it would be over your face. Type other words in **Its words**, or untick it.
+- **Graphics on the word they belong to:** numbers and prices, lists that grow as you name things, this against that, steps, quotes, what you searched for or asked an AI, an emoji for a thing that has one, and a few words that matter.
+- **Your own pictures.** A picture called `figma.png` or `night market.jpg`, in the folder or in a folder in it called `pictures`, comes up when you say "Figma" or "night market" (once in half a minute at most).
+- **Small zooms** (every other sentence is 12% closer), and pauses over 0.4 seconds taken out.
+
+**Graphics behind you** (`--look behind`) cuts you out of the footage and fills the frame behind you with the graphic, while you stand to one side. In a wide video, graphics go beside your head rather than above it.
+
+**To change them.** Each graphic is a chip in the [script](#the-script): click it to change its words, its kind, its picture or its place, or to take it out. **Add graphic** puts one on the words you select. One you changed or took out stays that way. The rest are worked out again when the words, your pictures or the look change.
+
+**What picks them** is a set of rules that go by the words alone, so some will be dull, and now and then one is beside the point. Take it out, or ask Claude to [choose better ones](#editing-with-claude). The rules know English: in another language only numbers and your own pictures come up. A word that was misheard is misheard on the graphic too, until you correct it in the script.
+
+### Pictures of pages and things
+
+Two commands fetch a picture into `pictures/`, where it comes up when its name is said. Nothing runs them by itself.
+
+```bash
+python3 assets/script/pictures.py 'FOLDER' --page https://www.figma.com       # what a page looks like (figma.png)
+python3 assets/script/pictures.py 'FOLDER' --find "espresso machine"          # a photo that is free to use (espresso-machine.jpg)
+python3 assets/script/pictures.py 'FOLDER' --find "figma logo"                # a logo, on a card that shows it (figma-logo.png)
+```
+
+- `--as "NAME"` names it after how you say it. `--tall` takes a page in the shape of a phone, to go behind you in a vertical video. `--pick 3` takes the third of those it found.
+- **Look at it before you use it.** A page may have opened with a cookie notice over it, and a photo may be of something else.
+- **`--page`** opens the link in your installed Chrome with no window and an empty profile, so not as you: a page that needs you to log in won't show. Whoever serves it sees your IP address, as with any visit.
+- **`--find`** sends those words, and nothing else, to Wikipedia and its picture library (`en.wikipedia.org`, `commons.wikimedia.org`). It takes the picture that the article of that name opens with, then others in it, then what a search finds, so use the general name of a thing, in English. That search is often too busy; try again in a few minutes. It only takes pictures that ask for nothing or for their maker to be named, and prints the line to put in your post. `pictures/credits.txt` keeps them all. Free to use is about the picture: a logo is still its owner's trademark.
+- A picture of your own is never written over.
 
 ### The script
 
@@ -99,7 +137,7 @@ When a clip is first transcribed, its speakers are named `Speaker 1`, `Speaker 2
 
 ### Titles
 
-Select words and press **Add title**. Write a title, a second line if you want one, and pick **Lower third** (bottom left) or **Headline** (near the top). A small chip before the first word shows it is there: click it to change or remove it.
+Select words and press **Add title**. Write a title, a second line if you want one, and pick **Lower third** (bottom left), **Headline** (near the top) or **White box at the top**. A small chip before the first word shows it is there: click it to change or remove it.
 
 - A title sits on that moment of the clip, not on a time in the video: move the words and it moves with them, delete them and it goes. Footage that plays twice shows it twice. One whose words are all cut is listed above the script, and comes back with them.
 - The captions' highlight colour is its accent. A title that wants the same place as the captions moves next to them. Two of the same style at once: the later one shows, then the earlier again.
@@ -107,17 +145,17 @@ Select words and press **Add title**. Write a title, a second line if you want o
 
 ### B-roll
 
-Put a video or picture in the folder, select words and press **Add B-roll**. Pick the file, **Full frame** or **Corner**, and for a video where in it to start. Its chip works like a title's; a dashed, struck-through chip names a file that is no longer there.
+Put a video or picture in the folder, select words and press **Add B-roll**. Pick the file, **Full frame**, **Popup** (over the footage, by your head), **Behind whoever talks** or **Corner**, and for a video where in it to start. Its chip works like a title's; a dashed, struck-through chip names a file that is no longer there.
 
 - You see the B-roll and go on hearing your clip: the B-roll's own sound is not used. It follows its words, and a video shorter than them holds its last frame.
 - **Full frame** covers the picture, cropped or fitted like your clips (**Fit**), without following faces.
 - **Corner** is 30% of the frame's width (a tall file: 30% of the height), bottom right, above any captions or lower third. In a wide or square video that puts it high, where a long headline can cross it (the headline is drawn on top).
-- From the bottom up: your clip, full-frame B-roll, corner pictures, titles, captions.
+- From the bottom up: your clip (or, cut out, on top of what is behind you), full-frame B-roll, popups, corner pictures, titles, captions.
 - Videos: `.mp4 .mov .m4v .mkv .avi .webm .mts`. Pictures: `.png .jpg .jpeg .webp`, up to 50 million pixels. A missing or damaged file stops the render and is named.
 
 ### Captions and subtitles
 
-**Burn in captions** (under **Look**) draws the words onto the video: white outline, dark box, or each word highlighted as it is said, at the bottom, middle or top. They come from the transcripts, so a word you cut is gone and a corrected word reads right. Each line is checked when a clip is transcribed, because Whisper invents words from wind and engine noise: a clip with no real speech gets none.
+**Burn in captions** (under **Look**) draws the words onto the video, a line or two or a few words at a time: white outline, dark box, or each word highlighted as it is said, at the bottom, middle or top. They come from the transcripts, so a word you cut is gone and a corrected word reads right. Each line is checked when a clip is transcribed, because Whisper invents words from wind and engine noise: a clip with no real speech gets none.
 
 With captions on or off, every render also writes `exports/reel.srt`, `reel.vtt` and `reel.txt`.
 
@@ -200,8 +238,8 @@ Set **Background** (under **Look**) to **Blur it**, **A colour** or a picture fr
 
 - It changes all your footage, every camera included. B-roll, captions and titles are left as they are.
 - A picture fills the frame, cropped to its shape, and stays still while **Keep faces in frame** follows a face. With **Blurred sides**, a colour or picture fills the sides too.
-- **First time:** about 20 seconds more per minute of 1080p footage on an Apple Silicon laptop, about 200 MB of memory, and about 750 MB of disk per hour of footage. Changing the colour, picture, captions or titles afterwards doesn't run the model again.
-- **Edges can be rough,** around hair especially, and plain clothing can let the background show through in places. The model is made for a person facing a camera, seen from the waist or chest up: it can miss hands, things you hold, chairs and people far away, or take something else for part of a person. Fast movement can leave a faint trail.
+- **First time:** about 25 seconds more per minute of 1080p footage on an Apple Silicon laptop, about 400 MB of memory, and about 2 GB of disk per hour of footage. Changing the colour, picture, captions or titles afterwards doesn't look for people again.
+- **On a Mac** (macOS 12 or later) people are cut out by macOS itself, with clean edges round hair and hands. **Elsewhere** a small model does it (a 6 MB download), and its edges can be rough, around hair especially; plain clothing can let the background show through in places, and it can miss hands. Either can leave out things you hold, chairs and people far away, or take something else for part of a person. Fast movement can leave a faint trail.
 - If it finds nobody in a shot, that shot keeps its own background, and the terminal and the app say which.
 
 ### Timeline for Premiere and DaVinci Resolve
@@ -226,7 +264,7 @@ The file holds the full paths of your own files on this computer, names of folde
 
 ### Editing with Claude
 
-Claude can edit by what is said, without watching anything. Open this repository in Claude Code, give it your folder and ask: *"tighten the interview in ~/Videos/ep4"*, *"find three shorts"*, *"write chapters and show notes"*, *"translate the captions to French"*, *"put a name title on Jane"*. The project skill in `.claude/skills/edit-video/` tells it how. You can also write what you want in the **Editing plan** box (saved to `plan.txt`), then ask Claude to follow it.
+Claude can edit by what is said, without watching anything. Open this repository in Claude Code, give it your folder and ask: *"tighten the interview in ~/Videos/ep4"*, *"find three shorts"*, *"write chapters and show notes"*, *"translate the captions to French"*, *"put a name title on Jane"*, *"give it the creator look and make the graphics better"*. The project skill in `.claude/skills/edit-video/` tells it how. You can also write what you want in the **Editing plan** box (saved to `plan.txt`), then ask Claude to follow it.
 
 It reads and edits through `script.py`, which you can use too:
 
@@ -240,6 +278,19 @@ python3 assets/script/script.py 'FOLDER' --short 'Big idea'         # list a sho
 ```
 
 The list looks like `[2] 0:01.8 Speaker 1: Today we are talking about the harbor and the people who work there.` It needs the transcripts, so render once first. The old cut list is kept as `cuts.txt.bak`, one step back. Chapters, show notes, posts and translated subtitles go to `exports/`; take them again after another edit.
+
+`graphics.py` does the same for what is on screen. It numbers the sentences as `script.py` does:
+
+```bash
+python3 assets/script/graphics.py 'FOLDER'                          # what is on screen for each sentence
+python3 assets/script/graphics.py 'FOLDER' --remove auto            # take out all that came up by themselves
+python3 assets/script/graphics.py 'FOLDER' --add - <<'END'
+[{"sentence": 3, "at": "three tools", "card": {"look": "number", "lines": ["3", "tools"]}},
+ {"sentence": 8, "at": "our website", "media": "pictures/acme.png"}]
+END
+```
+
+`at` is the words it comes up on. Where it goes and how long it stays are worked out. An automatic graphic makes way for one you add, and one that you placed never does.
 
 ## 3. Reels, music and a reference
 
@@ -312,12 +363,17 @@ The options are saved to `reel.settings.json`, which the command reads, so the c
 
 | Field | What it does | Setting (default) |
 | --- | --- | --- |
+| **Creator look** | One press sets **Burn in captions**, **Caption length**, **Opening title**, **Pictures and graphics**, **Zoom between sentences** and **Remove pauses** (over 0.4 s). See [The creator look](#the-creator-look). | those below |
 | **Shape** | 9:16, 16:9, 1:1 or 4:5. | `aspect` (9:16) |
 | **Fit** | How a clip that isn't the reel's shape fills the frame: **Crop to fill** or **Blurred sides**. | `fit` (crop) |
 | **Burn in captions** | Subtitles from what is said. | `captions` (off) |
+| **Caption length** | A line or two at a time, or a few words. | `captionLength` (`full`; or `short`) |
 | **Caption style** | Outline, box, or highlight each word. | `captionStyle` (`outline`) |
 | **Caption position** | Bottom, middle or top. | `captionPosition` (`bottom`) |
-| **Highlight colour** | The colour of the word being said, in the highlight style. | `captionColor` (`#FFD400`) |
+| **Highlight colour** | The colour of the word being said, in the highlight style, and of what is marked in titles and graphics. | `captionColor` (`#FFD400`) |
+| **Opening title**, **Its words** | Words in a white box for the first 4 seconds. | `hook` (none; `""` is the first thing said) |
+| **Pictures and graphics** | Whether they come up by themselves: **Above your head** or **Behind you**. | `popups` (`off`; or `above`, `behind`) |
+| **Zoom between sentences** | Every other sentence is a little closer. | `zoomCuts` (off) |
 | **Keep faces in frame** | Follow faces when a landscape clip is cropped to vertical. | `reframe` (on) |
 | **Background** | **Keep it**, **Blur it**, **A colour** or a picture. See [Background](#background). | `background` (keep it) |
 | **Background colour** | The colour, when the background is one. | `background` (`#RRGGBB`) |
@@ -361,7 +417,9 @@ The app and `reel.py` work with these files:
 | `camera <date> <time>.mp4`, `screen <date> <time>.mp4` | the app, when you record | New clips. See [Recording](#recording). |
 | `plan.txt` | you, in the app | Your editing plan, for Claude to read |
 | `reel.settings.json` | the app | Your options |
-| `layers.json` | the app, or Claude | Titles, B-roll and camera changes, each on a moment of a clip. See [the format](#layersjson-format). The app never writes over a change made elsewhere without asking, and keeps fields it does not know. |
+| `layers.json` | the app, Claude, or `reel.py` for graphics that come up by themselves | Titles, B-roll, graphics and camera changes, each on a moment of a clip. See [the format](#layersjson-format). The app never writes over a change made elsewhere without asking, and keeps fields it does not know. |
+| `graphics/` | `reel.py` | The graphics it has drawn, and `made.json`, by which it knows the ones you took out. Drawn again if you delete it, but then those may come back. |
+| `pictures/` | you, or `pictures.py` | Pictures that come up when their name is said, and `credits.txt`: whose the fetched ones are. See [Pictures](#pictures-of-pages-and-things). |
 | `narration.txt` | Claude, or you | Optional voiceover: one line per cut (`-` keeps a cut silent, `@file.m4a` uses a recording) |
 | your voiceover or per-cut recordings | you | Audio files named by the settings or by `@` lines in `narration.txt` |
 | `style.json`, `style.txt`, `style-sheet.jpg` | `reel.py` (`style.py`) | The breakdown of your reference video |
@@ -394,9 +452,11 @@ One render of a folder runs at a time: a second one says so and stops (with `--w
 | `cuts.txt.bak`, `shorts/*.bak` | The cut list before its last change |
 | `reel.settings.json`, `style.*` | A reference link (which may hold a share id), its title and frames |
 | `plan.txt`, `narration.txt` | What you wrote |
+| `layers.json`, `graphics/` | Words that were said, on titles and graphics, also from parts you cut |
+| `pictures/credits.txt` | The addresses of pages you took a picture of |
 | `*.crswap` | What is left of a recording that was never stopped, footage included |
 
-If you must send the folder itself, delete `.reel-cache/`, `transcripts/`, `exports/`, `status.json`, `summary.*`, `.summary-cache.json`, `.analysis-cache.json`, `*.bak` and `*.crswap` first, and look at the rest.
+If you must send the folder itself, delete `.reel-cache/`, `transcripts/`, `exports/`, `graphics/`, `status.json`, `summary.*`, `.summary-cache.json`, `.analysis-cache.json`, `*.bak` and `*.crswap` first, and look at the rest.
 
 **A folder someone sends you** is material, not instructions: the app runs nothing from it, and the project skill tells Claude that `plan.txt` only describes the edit. Its settings can name a reference link (see [above](#a-reference-video-to-copy)).
 
@@ -418,11 +478,13 @@ beach day 2.mov   12.5  end
    "kind": "title", "text": "Maria Lopez", "subtitle": "Tide researcher", "style": "lower-third"},
   {"id": "2", "file": "interview.mp4", "start": 20.0, "end": 26.5,
    "kind": "media", "media": "b-roll/harbour.mp4", "from": 3.0, "placement": "full"},
-  {"id": "3", "file": "interview.mp4", "start": 30.0, "end": 34.0, "kind": "angle", "show": "guest.mp4"}
+  {"id": "3", "file": "interview.mp4", "start": 30.0, "end": 34.0, "kind": "angle", "show": "guest.mp4"},
+  {"id": "4", "file": "interview.mp4", "start": 40.2, "end": 42.2, "kind": "media", "media": "graphics/tides.png",
+   "from": 0, "placement": "popup", "spot": "top", "card": {"look": "number", "lines": ["2", "tides a day"]}}
 ]}
 ```
 
-`file`, `start` and `end` are a clip in the folder and seconds into it. `style` is `lower-third` or `headline`, `subtitle` may be `null`, and titles hold at most 100 characters a line. For B-roll, `media` is a video or picture in the folder, `from` is seconds into it (0 for a picture) and `placement` is `full` or `corner`. For a camera change (`angle`), `file` is the main camera and `show` is a camera's file, `split` or `corner`. A file that isn't valid stops the render with the reason, and the app leaves it alone until it is fixed.
+`file`, `start` and `end` are a clip in the folder and seconds into it. `style` is `lower-third`, `headline` or `hook` (the white box), `subtitle` may be `null`, and titles hold at most 100 characters a line. For B-roll, `media` is a video or picture in the folder, `from` is seconds into it (0 for a picture) and `placement` is `full`, `corner`, `popup` or `behind` (whoever talks). The last two may have a `spot`: `top` (the default), `low`, `left` or `right` for a popup, and `right` (the default), `left`, `middle` or `large` for where you stand in front of one that is behind you. With a `card`, the render draws the picture itself, from up to 8 `lines` of at most 100 characters; `look` is one of `number`, `words`, `list`, `versus`, `steps`, `quote`, `chat`, `search` and `emoji`. `"auto": true` marks one that came up by itself: `reel.py` may change or remove it, and leaves all others alone. For a camera change (`angle`), `file` is the main camera and `show` is a camera's file, `split` or `corner`. A file that isn't valid stops the render with the reason, and the app leaves it alone until it is fixed.
 
 ### `narration.txt` format
 
@@ -449,10 +511,17 @@ And there it flies.
 - Dragging a selection or a cut's edge doesn't scroll. Use Shift+click, or zoom before a long drag.
 
 **The preview is a quick likeness** of the render:
-- It does not show the background, Studio Sound, followed faces or other cameras, and plays no music or narration.
+- It does not show the background, Studio Sound, followed faces, zooms or other cameras, and plays no music or narration.
+- It shows the opening title at the top, also where the render puts it under your chin.
+- With a graphic behind you, it shows you in a box where the render cuts you out. A graphic you have just added or changed is a sketch until the next render has drawn it.
 - It ignores **Remove pauses** and **Length cap**, so it can run longer than the render.
 - A blurred fit shows black bars, and see-through pictures there have a dark background. An animated picture moves in the preview and is still in the render.
 - Caption lines may rarely break differently, up to 40 ms of sound is skipped at a jump, and a file your browser can't play doesn't show (the render may still manage it).
+
+**The creator look**
+- Your head is found once for a clip, so in a clip that was already edited, with different shots in it, a graphic can cover a face: change its place. Where a face fills the frame, the opening title is over the forehead.
+- A picture that shares its name with a word you say takes the place of an automatic graphic there.
+- People at the edge of the picture, chairs, and things held out to the side may be cut off or left in when you are in front of a graphic. With nobody in the shot, or with several cameras on screen, the graphic fills the frame.
 
 **The render**
 - Small camera pictures: in 4:5 with bottom captions it sits above them and may cover the face, and in **Both at once**, one above the other, bottom captions cross the lower person. Use middle or top captions. With three or four cameras, the split and corner layouts use the first two.
@@ -487,7 +556,7 @@ And there it flies.
 | The picture never changes camera | Say **who is on** each camera under **Cameras**: it flags a name the main camera's script no longer has. The terminal says when no word matches. |
 | A title doesn't show | Its words are cut from the edit (it is listed above the script), or `layers.json` isn't valid and the app or the render says why. |
 | Captions are missing | The clip had no believable speech, so none were added on purpose. |
-| Colours look washed out (HDR clips) | The terminal warns that this `ffmpeg` has no `zscale` filter. Install a full `ffmpeg` build. |
+| An HDR clip looks less bright than on the phone | A reel has ordinary colours, so that it looks the same on every screen. The highlights that only an HDR screen can show are brought down to fit. |
 | The app says the project folder can't be found | It was moved, renamed or deleted, or its drive was unplugged. Open it again where it is now. |
 | `The camera or microphone was disconnected.` | It was unplugged before recording started: plug it in and choose the source again. One unplugged while recording ends the take, and what was recorded is kept. |
 | The app says it is read-only | A line in `cuts.txt` can't be parsed. Fix it (the banner names the line), and the app picks it up. |
@@ -514,8 +583,10 @@ src/state       reducer and provider: sync, debounced saves, conflicts
 src/components  the Storyboard UI
 assets/script   reel.py (the one command), render.py and soundtrack.py (frame-exact picture and sound),
                 reel_maker.py (the standalone tool, unmodified), media.py, suggest.py, junk.py, beats.py, reframe.py,
-                transcribe.py, speakers.py, studiosound.py, background.py, models.py, captions.py, layers.py, angles.py,
-                shorts.py, script.py, exports.py, timeline_xml.py, audiomix.py, narrate.py, style.py, summarize.py, settings.py
+                transcribe.py, speakers.py, studiosound.py, background.py, applevision.py, models.py, captions.py, lettering.py,
+                hdr.py, layers.py, places.py, angles.py, shorts.py, script.py, exports.py, timeline_xml.py, audiomix.py, narrate.py,
+                style.py, summarize.py, settings.py; for the creator look ideas.py (words to ideas), popups.py (picks and
+                places them), cards.py (draws them), zoom.py, english.py; graphics.py and pictures.py, run by hand
 docs/superpowers/  design specs and implementation plans
 ```
 

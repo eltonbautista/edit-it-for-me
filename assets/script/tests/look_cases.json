@@ -1,0 +1,12 @@
+[
+ {"name": "pictures above the head", "look": "above", "settings": {"music": "song.mp3"},
+  "set": {"captions": true, "captionLength": "short", "popups": "above", "zoomCuts": true, "removeSilence": true,
+          "minSilence": 0.4, "hook": ""}},
+ {"name": "pictures behind whoever talks, over what was set before", "look": "behind",
+  "settings": {"captions": false, "captionLength": "full", "popups": "above", "minSilence": 1.2, "captionColor": "#00FF00"},
+  "set": {"captions": true, "captionLength": "short", "popups": "behind", "zoomCuts": true, "removeSilence": true,
+          "minSilence": 0.4, "hook": ""}},
+ {"name": "the user's own opening title stays", "look": "above", "settings": {"hook": "Watch this"},
+  "set": {"captions": true, "captionLength": "short", "popups": "above", "zoomCuts": true, "removeSilence": true,
+          "minSilence": 0.4}}
+]

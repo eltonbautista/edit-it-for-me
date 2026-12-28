@@ -10,16 +10,20 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from PIL import Image
 
 SCRIPT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPT_DIR))
 
+import applevision  # noqa: E402
 import audiomix  # noqa: E402
 import background  # noqa: E402
+import cards  # noqa: E402
 import exports  # noqa: E402
 import media  # noqa: E402
 import models  # noqa: E402
 import reel  # noqa: E402
+import reframe  # noqa: E402
 import speakers  # noqa: E402
 import studiosound  # noqa: E402
 import suggest  # noqa: E402
@@ -166,6 +170,27 @@ def test_captions_come_from_the_transcripts_and_subtitle_files_are_written_eithe
 
     reel.run(project, quick, say=say, transcriber=hello_there)
     assert not list((project / ".reel-cache").glob("caption-*"))
+
+
+def test_captions_of_a_few_words_and_an_opening_title(project):
+    long = [{"start": 0.0, "end": 3.0, "text": "This is how I edit my videos.", "no_speech_prob": 0.0,
+             "avg_logprob": -0.2, "compression_ratio": 1.0,
+             "words": [{"start": n * 0.4, "end": n * 0.4 + 0.4, "word": f" {word}"}
+                       for n, word in enumerate("This is how I edit my videos.".split())]}]
+    options = {"beatSync": False, "music": "", "captions": True, "captionLength": "short", "hook": ""}
+    (project / "cuts.txt").write_text("a.mp4 0 3.3\n")
+    (project / "shorts").mkdir()
+    (project / "shorts" / "clip.txt").write_text("b.mp4 0 3\n")
+    (project / "shorts" / "clip.settings.json").write_text(json.dumps({**options, "hook": "Watch this"}))
+    for name in (None, "clip"):
+        reel.run(project, None if name else options, say=lambda _: None, transcriber=lambda wav: long, short=name)
+    cache = project / ".reel-cache"
+    assert len(list(cache.glob("caption-*"))) == 2          # "This is how I" and "edit my videos"
+    assert len(list(cache.glob("title-*"))) == len(list((cache / "clip").glob("title-*"))) == 1
+    whole = (project / "exports" / "reel.srt").read_text()
+    assert "This is how I edit my videos." in whole.replace("\n", " ")   # subtitle files keep whole lines
+    marked = lambda name: [each.text for each in ET.parse(project / "exports" / name).iter("name")]
+    assert "This is how I edit my videos" in marked("reel.xml") and "Watch this" in marked("clip.xml")
 
 
 def test_captions_with_no_speech_say_so(project):
@@ -1056,12 +1081,13 @@ def cut_out(monkeypatch):
         return answer
 
     monkeypatch.setattr(models, "fetch", lambda name: Path("unused"))
+    monkeypatch.setattr(applevision, "available", lambda: False)
     monkeypatch.setattr(background, "_predict", predict)
     return asked
 
 
-def pixel(path: Path, x: int, y: int) -> np.ndarray:
-    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(path), "-frames:v", "1", "-vf",
+def pixel(path: Path, x: int, y: int, when: float = 0) -> np.ndarray:
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(when), "-i", str(path), "-frames:v", "1", "-vf",
                           f"scale=in_color_matrix=bt709,format=rgb24,crop=1:1:{x}:{y}", "-f", "rawvideo", "-"],
                          capture_output=True, check=True).stdout
     return np.frombuffer(raw, np.uint8).astype(int)
@@ -1106,6 +1132,252 @@ def test_the_background_stretches_with_no_person_are_named_when_done(project, cu
     assert "No person found in a.mp4" in log[-1] and log[-1].startswith("Done: ")
 
 
+VIOLET = (120, 60, 180)     # not a colour the clips have
+
+
+def behind(folder: Path, **more) -> None:
+    """A picture behind whoever talks in a.mp4, from 1 to 2 s of it."""
+    Image.new("RGB", (720, 1280), VIOLET).save(folder / "flat.png")
+    layer = {"id": "1", "kind": "media", "file": "a.mp4", "start": 1, "end": 2, "media": "flat.png", "from": 0,
+             "placement": "behind", **more}
+    (folder / "layers.json").write_text(json.dumps({"version": 1, "layers": [layer]}))
+
+
+def test_a_picture_goes_behind_whoever_talks(project, cut_out):
+    behind(project)
+    log, say = messages()
+    reel.run(project, QUICK, say=say)
+    shown = project / "reel.mp4"
+    for when, there in ((0.5, False), (1.5, True), (2.5, False)):
+        flat = np.abs(pixel(shown, 100, 200, when) - VIOLET).max() <= 6
+        assert flat == there, when
+    # the left half of the footage stands at the right
+    assert np.abs(pixel(shown, 600, 850, 1.5) - VIOLET).max() > 60
+    assert np.abs(pixel(shown, 100, 850, 1.5) - VIOLET).max() <= 6
+    assert any(m.startswith("Cutting out who is talking: ") for m in log), log
+    asked, shots = len(cut_out), {p.name for p in (project / ".reel-cache").glob("shot-*")}
+    assert asked < 60      # only what the picture is behind: 30 frames, and not the whole reel
+
+    behind(project, spot="left")
+    reel.run(project, QUICK, say=say)
+    assert len(cut_out) == asked and len(shots - {p.name for p in (project / ".reel-cache").glob("shot-*")}) == 1
+    assert np.abs(pixel(shown, 100, 850, 1.5) - VIOLET).max() > 60
+
+
+def test_a_card_is_drawn_from_its_words_and_again_when_they_change(project, cut_out):
+    def card(*lines):
+        layer = {"id": "1", "kind": "media", "file": "a.mp4", "start": 1, "end": 2, "media": cards.name_for("1"), "from": 0,
+                 "placement": "behind", "card": {"look": "number", "lines": list(lines)}}
+        (project / "layers.json").write_text(json.dumps({"version": 1, "layers": [layer]}))
+
+    def yellow():
+        """How much of the upper part of the reel at 1.5 s is in the highlight colour."""
+        raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", "1.5", "-i", str(project / "reel.mp4"), "-frames:v", "1", "-vf",
+                              "scale=in_color_matrix=bt709,format=rgb24,crop=720:540:0:0", "-f", "rawvideo", "-"],
+                             capture_output=True, check=True).stdout
+        frame = np.frombuffer(raw, np.uint8).reshape(-1, 3).astype(int)
+        return (np.abs(frame - (255, 212, 0)).max(axis=1) < 40).mean()
+
+    card("8", "things")
+    reel.run(project, QUICK, say=lambda m: None)
+    eight = yellow()
+    assert eight > 0.02 and (project / cards.name_for("1")).is_file()
+    card("1", "things")
+    reel.run(project, QUICK, say=lambda m: None)
+    assert 0.005 < yellow() < 0.8 * eight
+
+
+TALK = "We reached 3,000 daily active users. And now we go on to something else for a while."
+
+
+def talking(text=TALK):
+    """A stand-in for Whisper: every clip says this, a word every 0.3 s."""
+    words = [{"start": n * 0.3, "end": n * 0.3 + 0.25, "word": f" {word}"} for n, word in enumerate(text.split())]
+    return lambda wav: [{"start": 0, "end": words[-1]["end"], "text": text, "no_speech_prob": 0, "avg_logprob": -0.1,
+                         "compression_ratio": 1, "words": words}]
+
+
+def in_colour(path: Path, colour, when: float, part="720:540:0:0") -> float:
+    """How much of a part of the reel is of a colour."""
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-ss", str(when), "-i", str(path), "-frames:v", "1", "-vf",
+                          f"scale=in_color_matrix=bt709,format=rgb24,crop={part}", "-f", "rawvideo", "-"],
+                         capture_output=True, check=True).stdout
+    return (np.abs(np.frombuffer(raw, np.uint8).reshape(-1, 3).astype(int) - colour).max(axis=1) < 24).mean()
+
+
+NIGHT = (17, 19, 24)   # what the card of a number is on
+
+
+@pytest.mark.parametrize("look", ["above", "behind"])
+def test_graphics_come_up_by_themselves_on_what_is_said(project, cut_out, look):
+    (project / "cuts.txt").write_text("a.mp4 0 6\n")
+    log, say = messages()
+    reel.run(project, {**QUICK, "popups": look}, say=say, transcriber=talking())
+    layer, = json.loads((project / "layers.json").read_text())["layers"]
+    assert layer["auto"] is True and layer["card"]["lines"] == ["3,000", "daily active users"]
+    assert (project / layer["media"]).is_file()
+    assert layer["start"] == pytest.approx(0.55)
+    assert in_colour(project / "reel.mp4", NIGHT, 0.4) < 0.01 < 0.2 < in_colour(project / "reel.mp4", NIGHT, 1.2)
+    assert in_colour(project / "reel.mp4", NIGHT, 5) < 0.01
+    assert any("Placed 1 graphic(s)" in m for m in log), log
+
+    reel.run(project, QUICK, say=say, transcriber=talking())   # off again: it stays in the file, unseen
+    assert in_colour(project / "reel.mp4", NIGHT, 1.2) < 0.01
+    assert json.loads((project / "layers.json").read_text())["layers"] == [layer]
+    assert (project / layer["media"]).is_file()
+
+
+def test_a_graphic_changed_in_the_app_is_drawn_into_its_new_file_and_the_old_one_goes(project):
+    (project / "cuts.txt").write_text("a.mp4 0 6\n")
+    options = {**QUICK, "popups": "above"}
+    reel.run(project, options, say=lambda _: None, transcriber=talking())
+    path = project / "layers.json"
+    layer, = json.loads(path.read_text())["layers"]
+    # as the app saves it: under another name, and no longer one that came by itself
+    changed = {**layer, "media": "graphics/card-new.png", "card": {"look": "words", "lines": ["A lot"]}}
+    del changed["auto"]
+    path.write_text(json.dumps({"version": 1, "layers": [changed]}))
+    reel.run(project, options, say=lambda _: None, transcriber=talking())
+    assert json.loads(path.read_text())["layers"] == [changed]
+    assert {file.name for file in (project / "graphics").iterdir()} == {"card-new.png", "made.json"}
+
+
+def test_the_watch_does_not_render_again_for_the_graphics_it_placed_itself(project, monkeypatch):
+    monkeypatch.setattr(transcribe, "whisper", lambda language: talking())
+    options = {**QUICK, "music": None, "popups": "above"}
+    (project / "reel.settings.json").write_text(json.dumps(options))
+    (project / "shorts").mkdir()
+    for name, look in (("same", "above"), ("other", "off")):
+        (project / "shorts" / f"{name}.txt").write_text("b.mp4 0 3\n")
+        (project / "shorts" / f"{name}.settings.json").write_text(json.dumps({**options, "popups": look}))
+    made, tried, count = {}, {}, []
+
+    def render():
+        count.append([path.name for path in reel.render_all(project, say=lambda _: None, made=made, tried=tried)])
+
+    render()
+    now = reel.snapshot(project)
+    assert json.loads((project / "layers.json").read_text())["layers"] and made["layers.json"] == now["layers.json"]
+    render()
+    assert count == [["reel.mp4", "other.mp4", "same.mp4"], []]
+    assert reel.render_all(project, say=lambda _: None)[1:] == []   # nor does the next command make the shorts again
+
+    before = reel.snapshot(project)
+    Image.new("RGB", (40, 40), "red").save(project / "users.png")   # said, so it is shown from now on
+    assert reel.snapshot(project) != before
+    render()
+    assert count[-1] == ["reel.mp4", "same.mp4"]
+    assert "users.png" in {layer["media"] for layer in json.loads((project / "layers.json").read_text())["layers"]}
+
+    (project / "users.png").unlink()   # and it is no reason to stop when it has gone
+    render()
+    assert {"reel.mp4", "same.mp4"} <= set(count[-1])
+
+
+def test_a_look_on_the_command_is_kept_as_the_apps_button_keeps_it(project, monkeypatch, capsys):
+    """Or the app would show the project without it, and while --watch runs it could not be changed there."""
+    path, seen = project / "reel.settings.json", []
+    path.write_text('{"fit": "blur", "later": 1}')
+    monkeypatch.setenv("REEL_NO_REEXEC", "1")
+    monkeypatch.setattr(reel.signal, "signal", lambda *_: None)
+    monkeypatch.setattr(reel, "render_all", lambda folder, overrides: seen.append((overrides, json.loads(path.read_text()))))
+    reel.main([str(project), "--look", "behind", "--no-captions"])
+    (overrides, kept), = seen
+    assert (kept["popups"], kept["captionLength"], kept["fit"], kept["later"]) == ("behind", "short", "blur", 1)
+    assert "look" not in overrides and overrides["captions"] is False   # this one is for the one run, as it was
+    assert "reel.settings.json" in capsys.readouterr().out
+    before = path.stat().st_mtime_ns
+    reel.main([str(project), "--look", "behind"])
+    assert path.stat().st_mtime_ns == before and not capsys.readouterr().out
+
+
+def test_a_picture_that_is_not_to_come_up_is_no_change(project):
+    before = reel.snapshot(project)
+    Image.new("RGB", (40, 40), "red").save(project / "users.png")
+    assert reel.snapshot(project) == before
+
+
+def test_graphics_that_come_by_themselves_never_hide_footage_nobody_is_in(project, cut_out, monkeypatch):
+    monkeypatch.setattr(background, "_predict", lambda rgb: np.zeros((192, 192), np.float32))
+    (project / "cuts.txt").write_text("a.mp4 0 6\n")
+    log, say = messages()
+    reel.run(project, {**QUICK, "popups": "behind"}, say=say, transcriber=talking())
+    assert in_colour(project / "reel.mp4", NIGHT, 1.2) < 0.01
+    assert any("nobody is seen" in m for m in log) and "fills the frame" not in log[-1]
+
+
+def test_over_several_cameras_those_that_come_by_themselves_fill_the_frame(tmp_path):
+    from layers import Placed
+    from render import Format, Panel, Shot
+    one, other = tmp_path / "a.mp4", tmp_path / "b.mp4"
+    split = Shot(one, 0, 90, (Panel(one, 0, (0, 0, 1, 0.5)), Panel(other, 0, (0, 0.5, 1, 0.5))))
+    graphic = {"id": "g", "file": "a.mp4", "start": 0, "end": 2, "kind": "media", "media": "graphics/g.png", "from": 0,
+               "card": {"look": "words", "lines": ["Hi"]}, "placement": "behind", "auto": True}
+    title = {"id": "t", "file": "a.mp4", "start": 0, "end": 2, "kind": "title", "text": "Hi", "style": "headline", "auto": True}
+    placed = [Placed(graphic, 0, 60), Placed(title, 0, 60)]   # a mark someone gave a title means nothing
+    log, say = messages()
+    assert reel._over_somebody(placed, [split], tmp_path, Format(1080, 1920, 30), tmp_path, say) == placed
+    assert log == []
+
+
+def test_an_opening_title_keeps_off_the_face(project, monkeypatch):
+    asked = []
+
+    def head(path, seconds, size, start=0.0, cache=None):
+        asked.append((path.name, start, seconds))
+        return 0.3, 0.02, 0.7, 0.45
+
+    monkeypatch.setattr(reframe, "head", head)
+    (project / "cuts.txt").write_text("a.mp4 1 7\n")
+    options = {**QUICK, "captions": False, "hook": "Watch this now"}
+    reel.run(project, options, say=lambda _: None)
+    white = lambda part: in_colour(project / "reel.mp4", (255, 255, 255), 2.0, part)
+    high, low = "720:300:0:100", "720:300:0:700"
+    assert asked == [("a.mp4", 1.0, 4.0)] and white(low) > 0.1 and white(high) < 0.05
+    monkeypatch.setattr(reframe, "head", lambda *_, **__: None)
+    reel.run(project, options, say=lambda _: None)
+    assert white(high) > 0.1 and white(low) < 0.05
+
+
+def test_they_wait_for_the_opening_title(project):
+    (project / "cuts.txt").write_text("a.mp4 0 7\n")
+    words = talking("Hello there my friends and hello. " + "So then we go on. " + "We reached 3,000 daily active users.")
+    reel.run(project, {**QUICK, "popups": "above", "hook": "Watch"}, say=lambda _: None, transcriber=words)
+    layer, = json.loads((project / "layers.json").read_text())["layers"]
+    assert layer["start"] < 4 < layer["end"] - 1
+    top = "720:200:0:200"
+    assert in_colour(project / "reel.mp4", NIGHT, 3.8, top) < 0.01 < in_colour(project / "reel.mp4", NIGHT, 4.2, top)
+
+
+def test_every_other_sentence_is_closer_and_the_timeline_has_the_cuts_as_they_are(project):
+    (project / "cuts.txt").write_text("a.mp4 0 7\n")
+    words = talking("This is what I do here. Then I say something else. And then comes the third one.")
+    reel.run(project, QUICK, say=lambda _: None, transcriber=words)
+    before, clips = shots_of(project), len(list(ET.parse(project / "exports" / "reel.xml").iter("clipitem")))
+    reel.run(project, {**QUICK, "zoomCuts": True}, say=lambda _: None, transcriber=words)
+    assert len(before) == 1 and len(shots_of(project)) == 3
+    assert duration(project / "reel.mp4") == pytest.approx(7, abs=0.05)
+    assert len(list(ET.parse(project / "exports" / "reel.xml").iter("clipitem"))) == clips
+
+
+def test_a_picture_with_nobody_to_put_it_behind_fills_the_frame(project, cut_out, monkeypatch):
+    monkeypatch.setattr(background, "_predict", lambda rgb: np.zeros((192, 192), np.float32))
+    behind(project)
+    log, say = messages()
+    reel.run(project, QUICK, say=say)
+    for at in ((100, 200), (600, 1200)):
+        assert np.abs(pixel(project / "reel.mp4", *at, 1.5) - VIOLET).max() <= 6
+    assert "No person found in a.mp4" in log[-1] and "fills the frame there" in log[-1]
+
+
+def test_without_the_model_nothing_goes_behind_and_that_is_said_before_anything_slow(project, tmp_path, monkeypatch):
+    monkeypatch.setattr(applevision, "available", lambda: False)
+    monkeypatch.setattr(models, "CACHE", tmp_path / "no-models")
+    behind(project)
+    with pytest.raises(SystemExit, match="Nothing can be put behind whoever talks: could not download"):
+        reel.run(project, QUICK, say=lambda m: None, transcriber=lambda wav: pytest.fail("transcribed"))
+
+
 @pytest.mark.parametrize("name, why", [("room.png", "room.png is not there"), ("../room.png", "outside the project")])
 def test_a_missing_background_picture_stops_before_anything_slow(project, cut_out, name, why):
     with pytest.raises(SystemExit, match=why):
@@ -1115,6 +1387,7 @@ def test_a_missing_background_picture_stops_before_anything_slow(project, cut_ou
 
 
 def test_a_model_that_cannot_be_downloaded_stops_before_anything_slow(project, tmp_path, monkeypatch):
+    monkeypatch.setattr(applevision, "available", lambda: False)
     monkeypatch.setattr(models, "CACHE", tmp_path / "no-models")
     with pytest.raises(SystemExit, match="background can't be changed: could not download"):
         reel.run(project, {**QUICK, "background": "blur"}, say=lambda m: None,

@@ -1,8 +1,9 @@
 import { clipName, nameOf } from '../core/clipName'
-import { isPicture, MAX_LAYERS, TITLE_CHARS } from '../core/layers'
+import { CARD_CHARS, CARD_LINES, CARD_LOOKS } from '../core/cards'
+import { isPicture, MAX_LAYERS, PLACEMENTS, SPOTS, TITLE_CHARS } from '../core/layers'
 import { DEFAULT_SETTINGS } from '../core/types'
 import { VIDEO_EXTENSIONS } from './ProjectStore'
-import type { Layer, ReelSettings, RenderStatus, StyleBreakdown, StyleProfile, Summary, Transcript, Word } from '../core/types'
+import type { Layer, ReelSettings, RenderStatus, StyleBreakdown, StyleProfile, Summary, TitleLayer, Transcript, Word } from '../core/types'
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -76,6 +77,7 @@ const VALIDATORS: Record<keyof ReelSettings, (value: unknown) => boolean> = {
   captionStyle: (v) => v === 'outline' || v === 'box' || v === 'highlight',
   captionPosition: (v) => v === 'bottom' || v === 'middle' || v === 'top',
   captionColor: (v) => typeof v === 'string' && /^#[0-9a-f]{6}$/i.test(v),
+  captionLength: (v) => v === 'full' || v === 'short',
   beatSync: isBoolean,
   reframe: isBoolean,
   musicStart: isUsableNumber,
@@ -94,6 +96,9 @@ const VALIDATORS: Record<keyof ReelSettings, (value: unknown) => boolean> = {
   angles: isAngles,
   angleLayout: (v) => v === 'auto' || v === 'speaker' || v === 'split' || v === 'corner',
   background: isBackground,
+  hook: (v) => v === null || (typeof v === 'string' && [...v].length <= TITLE_CHARS),
+  popups: (v) => v === 'off' || v === 'above' || v === 'behind',
+  zoomCuts: isBoolean,
 }
 
 /**
@@ -192,6 +197,8 @@ export function parseTranscript(text: string): Transcript | null {
 }
 
 const MAX_LAYERS_CHARS = 1_000_000
+/** STYLES in assets/script/layers.py. */
+const STYLES: TitleLayer['style'][] = ['headline', 'lower-third', 'hook']
 
 /** Characters as Python counts them, so an emoji is one. */
 const hasText = (v: unknown, longest: number) => typeof v === 'string' && v !== '' && [...v].length <= longest
@@ -207,6 +214,21 @@ function isBroll(v: unknown): boolean {
   return (isPicture(name) || VIDEO_EXTENSIONS.some((end) => name.endsWith(end))) && clipName(name) !== 'reel.mp4'
 }
 
+/** Whether a value is one of a list of words. */
+const isOneOf = (words: readonly string[], v: unknown) => typeof v === 'string' && words.includes(v)
+
+/** What is wrong with a card, or null. problem in assets/script/cards.py refuses the same ones. */
+function cardProblem(card: unknown): string | null {
+  if (!isRecord(card)) return '"card" must be an object, or null'
+  if (!isOneOf(CARD_LOOKS, card.look)) return `"look" of "card" must be one of ${CARD_LOOKS.join(', ')}`
+  const { lines } = card
+  const ok =
+    Array.isArray(lines) && lines.length > 0 && lines.length <= CARD_LINES &&
+    lines.every((line: unknown) => typeof line === 'string' && [...line].length <= CARD_CHARS) &&
+    (lines as string[]).some((line) => line.trim() !== '')
+  return ok ? null : `"lines" of "card" must be 1 to ${CARD_LINES} lines of at most ${CARD_CHARS} characters, not all empty`
+}
+
 /** What is wrong with a layer, or null. _problem in assets/script/layers.py refuses the same ones. */
 function layerProblem(layer: unknown): string | null {
   if (!isRecord(layer)) return 'it is not an object'
@@ -218,10 +240,15 @@ function layerProblem(layer: unknown): string | null {
   }
   if (!hasText(kind, 40)) return '"kind" must say what it is'
   if (kind === 'media') {
-    const { media, from, placement } = layer
+    const { media, from, placement, spot, card } = layer
     if (!isBroll(media)) return '"media" must name a video or a .png, .jpg or .webp picture in the project folder'
     if (!isTime(from) || from < 0) return '"from" must be seconds into the B-roll, 0 or more'
-    return placement === 'full' || placement === 'corner' ? null : '"placement" must be one of full, corner'
+    if (!isOneOf(PLACEMENTS, placement)) return `"placement" must be one of ${PLACEMENTS.join(', ')}`
+    const spots = placement === 'popup' || placement === 'behind' ? SPOTS[placement] : null
+    if (spots && spot !== undefined && spot !== null && !isOneOf(spots, spot)) {
+      return `"spot" of a "${placement}" must be one of ${spots.join(', ')}, or null`
+    }
+    return card === undefined || card === null ? null : cardProblem(card)
   }
   if (kind === 'angle') return inFolder(layer.show) ? null : '"show" must be a camera\'s file, "split" or "corner"'
   if (kind !== 'title') return null
@@ -230,7 +257,7 @@ function layerProblem(layer: unknown): string | null {
   if (subtitle !== undefined && subtitle !== null && !(typeof subtitle === 'string' && [...subtitle].length <= TITLE_CHARS)) {
     return `"subtitle" must be at most ${TITLE_CHARS} characters, or null`
   }
-  return style === 'headline' || style === 'lower-third' ? null : '"style" must be one of headline, lower-third'
+  return isOneOf(STYLES, style) ? null : `"style" must be one of ${STYLES.join(', ')}`
 }
 
 /**

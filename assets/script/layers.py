@@ -11,32 +11,43 @@ import hashlib
 import json
 import os
 import posixpath
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from typing import List, Mapping, Optional, Sequence, Tuple
 
 from PIL import Image, ImageDraw
 
 import captions
+import cards
+import lettering
 import media
 import reel_maker
 import settings
-from render import cached, Format, Insert, Shot, Track, replacing, round_half_up
+from places import POPUPS, Format, round_half_up
+from render import PLACEMENTS, cached, Insert, Shot, Track, replacing, rounded
 
 FILE = "layers.json"
 MAX_BYTES = 1_000_000
 MAX_LAYERS = 500
-MAX_TEXT = 100        # characters in a title, and in its second line
+MAX_TEXT = settings.TITLE_CHARS   # in a title, and in its second line
 MIN_SECONDS = 0.1     # less than this left of a layer at the edge of a cut is not shown
-STYLES = ("headline", "lower-third")
-PLACEMENTS = ("full", "corner")   # of B-roll, lowest first
+STYLES = ("headline", "lower-third", "hook")
+TITLE_PLACES = (("headline", "hook"), ("lower-third",))   # the styles that share a place, so only one of them shows
+# where a popup goes, and where whoever talks stands in front of a picture put behind them; the first when none is said
+SPOTS = {"popup": tuple(POPUPS), "behind": ("right", "left", "middle", "large")}
 MEDIA_SUFFIXES = (*media.PICTURE_SUFFIXES, *reel_maker.VIDEO_EXTS)
 RENDERED = "reel.mp4"             # never B-roll: each render would change what the next one is made from
 
 # For each style, the size of each line as a share of the frame's short side and how many characters one holds.
-LOOKS = {"headline": ((0.07, 20), (0.04, 32)), "lower-third": ((0.052, 26), (0.036, 36))}
-PAD_X = 0.025         # beside the text, and above and below it in the lower third's box: shares of the short side
-PAD_Y = {"headline": 0.008, "lower-third": 0.015}
+LOOKS = {"headline": ((0.07, 20), (0.04, 32)), "lower-third": ((0.052, 26), (0.036, 36)),
+         "hook": ((0.058, 24), (0.04, 32))}
+# beside the text and above and below it, as its box has them: shares of the short side
+PAD_X = {"headline": 0.025, "lower-third": 0.025, "hook": 0.04}
+PAD_Y = {"headline": 0.008, "lower-third": 0.015, "hook": 0.022}
+HOOK_SECONDS = 4.0    # how long the opening title stays
+HOOK_RADIUS = 0.025   # of its box's corners
+COVERED = 0.25        # of a head, hair included: a title at the top that is over more of it than this hides the face
 RULE = 0.012          # the accent: how wide the lower third's bar is, how tall the headline's rule
 RULE_WIDTH = 0.2      # how long the headline's rule is
 GAP = 0.01            # between a title and the captions it moves out of the way of
@@ -49,6 +60,7 @@ class Placed:
     layer: dict
     start: int      # reel frames
     frames: int
+    low: bool = False   # a title that is under the chin of whoever talks instead of near the top
 
 
 # ---------------------------------------------------------------- reading
@@ -65,7 +77,7 @@ def _in_folder(name: object) -> bool:
     return not (plain in (".", "..") or plain.startswith(("/", "../")))
 
 
-def _problem(layer: object) -> Optional[str]:
+def problem(layer: object) -> Optional[str]:
     """What is wrong with a layer, or None. parseLayers in src/store/parse.ts refuses the same ones."""
     if not isinstance(layer, dict):
         return "it is not an object"
@@ -93,8 +105,13 @@ def _problem(layer: object) -> Optional[str]:
             return '"media" must name a video or a .png, .jpg or .webp picture in the project folder'
         if not (settings.is_number(offset) and offset >= 0):
             return '"from" must be seconds into the B-roll, 0 or more'
-        if layer.get("placement") not in PLACEMENTS:
+        placement, spot = layer.get("placement"), layer.get("spot")
+        if placement not in PLACEMENTS:
             return f'"placement" must be one of {", ".join(PLACEMENTS)}'
+        if placement in SPOTS and spot is not None and spot not in SPOTS[placement]:
+            return f'"spot" of a "{placement}" must be one of {", ".join(SPOTS[placement])}, or null'
+        if layer.get("card") is not None:
+            return cards.problem(layer["card"])
     if layer["kind"] == "angle" and not _in_folder(layer.get("show")):
         return '"show" must be a camera\'s file, "split" or "corner"'
     return None
@@ -116,20 +133,51 @@ def load(folder: Path) -> List[dict]:
         raise SystemExit(f'{FILE} must hold "version": 1 and a list of at most {MAX_LAYERS} "layers"')
     ids = set()
     for n, layer in enumerate(found, 1):
-        problem = _problem(layer)
-        if problem is None and layer["id"] in ids:
-            problem = '"id" is used twice'
-        if problem:
-            raise SystemExit(f"{FILE}: layer {n}: {problem}")
+        wrong = problem(layer)
+        if wrong is None and layer["id"] in ids:
+            wrong = '"id" is used twice'
+        if wrong:
+            raise SystemExit(f"{FILE}: layer {n}: {wrong}")
         ids.add(layer["id"])
         for key in ("file", "media") if layer["kind"] == "media" else ("file",):
             settings.inside(folder, layer[key], f"{FILE}, layer {n}")
     return found
 
 
+def save(folder: Path, found: Sequence[dict]) -> int:
+    """Writes the layers, with what else a later version keeps in the file, and returns the time it has then."""
+    path = settings.own_file(folder, FILE)
+    rest = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    with replacing(path) as part:
+        part.write_text(json.dumps({**rest, "version": 1, "layers": found}, ensure_ascii=False, indent=2) + "\n",
+                        encoding="utf-8")
+        return part.stat().st_mtime_ns
+
+
+def is_of(layer: Mapping, clip: str) -> bool:
+    """Whether it sits on this clip, however either is written."""
+    return os.path.normpath(layer["file"]) == os.path.normpath(clip)
+
+
+def same_clip(one: Mapping, other: Mapping) -> bool:
+    return is_of(one, other["file"])
+
+
+def shown(found: Sequence[dict], popups: str) -> List[dict]:
+    """The layers to draw: without those placed automatically (popups.py) when that is off. They stay in the file."""
+    return [layer for layer in found if popups != "off" or layer.get("auto") is not True]
+
+
+def spot_of(layer: dict) -> str:
+    """Where a popup goes, or whoever talks in front of the picture; "" for B-roll that has no such choice."""
+    spots = SPOTS.get(layer["placement"])
+    return (layer.get("spot") or spots[0]) if spots else ""
+
+
 def media_names(found: Sequence[dict]) -> List[str]:
-    """The B-roll files the layers show, as paths from the project folder."""
-    return list(dict.fromkeys(posixpath.normpath(layer["media"]) for layer in found if layer["kind"] == "media"))
+    """The B-roll files the layers show, as paths from the project folder: not the cards, which the render draws."""
+    return list(dict.fromkeys(posixpath.normpath(layer["media"]) for layer in found
+                              if layer["kind"] == "media" and not layer.get("card")))
 
 
 def not_footage(s: Mapping, found: Sequence[dict]) -> List[str]:
@@ -144,26 +192,30 @@ def not_footage(s: Mapping, found: Sequence[dict]) -> List[str]:
 def check_media(folder: Path, found: Sequence[dict]) -> None:
     """
     Stops, naming the file, if B-roll is missing or can't be used: before anything slow, and before ffmpeg or Pillow
-    is given a file a shared project chose.
+    is given a file a shared project chose. A picture that was placed by itself is looked at by popups.py.
     """
     seen = set()
     for n, layer in enumerate(found, 1):
-        if layer["kind"] != "media" or layer["media"] in seen:
+        if (layer["kind"] != "media" or layer["media"] in seen or layer.get("card")   # the render draws a card
+                or layer.get("auto") is True):
             continue
-        name = layer["media"]
-        seen.add(name)
-        where = f"{FILE}, layer {n}"
-        path = settings.inside(folder, name, where)
-        if not path.is_file():
-            raise SystemExit(f"{where}: {name} is not there")
-        if path.suffix.lower() in media.PICTURE_SUFFIXES:
-            try:
-                media.picture(path)
-            except ValueError as err:
-                raise SystemExit(f"{where}: {name} {err}")
-        elif "video" not in (media.streams(path) or []):
-            raise SystemExit(f"{where}: {name} is not a video that can be used. It may be damaged, a playlist, or "
-                             "sound only.")
+        seen.add(layer["media"])
+        check_file(folder, layer["media"], f"{FILE}, layer {n}")
+
+
+def check_file(folder: Path, name: str, where: str) -> None:
+    """Stops, saying `where` it is named, if this is not a picture or video in the folder that can be used."""
+    path = settings.inside(folder, name, where)
+    if not path.is_file():
+        raise SystemExit(f"{where}: {name} is not there")
+    if path.suffix.lower() in media.PICTURE_SUFFIXES:
+        try:
+            media.picture(path)
+        except ValueError as err:
+            raise SystemExit(f"{where}: {name} {err}")
+    elif "video" not in (media.streams(path) or []):
+        raise SystemExit(f"{where}: {name} is not a video that can be used. It may be damaged, a playlist, or "
+                         "sound only.")
 
 
 # ---------------------------------------------------------------- where they land
@@ -224,40 +276,68 @@ def camera_changes(placed: Sequence[Placed], picks: Mapping[str, int]) -> List[T
     return [(start, frames, picks[posixpath.normpath(p.layer["show"])]) for start, frames, p in in_turn(mine)]
 
 
-def keep_off(placed: Sequence[Placed], fmt: Format, captions_at: Optional[str]) -> List[Tuple[int, int, int]]:
+def _length(short: bool) -> captions.Length:
+    return captions.SHORT if short else captions.FULL
+
+
+def keep_off(placed: Sequence[Placed], fmt: Format, captions_at: Optional[str],
+             short: bool = False) -> List[Tuple[int, int, int]]:
     """
     (top, bottom, right) of the text that is drawn low enough for a picture in the corner to meet it: the captions,
-    as wide as they can be, and the widest of the lower thirds.
+    as wide as they can be, and the widest of the lower thirds. `short` is for captions of a few words at a time.
     """
     strips = []
     if captions_at:
-        width, height, x, y = captions.band(fmt, captions_at)
+        width, height, x, y = captions.band(fmt, captions_at, _length(short))
         strips.append((y, y + height, x + width))
     third = [_lines(p.layer) for p in placed
              if p.layer["kind"] == "title" and p.layer["style"] == "lower-third" and _lines(p.layer)]
     if third:
         short_side = min(fmt.width, fmt.height)
         width, _, x, _ = captions.band(fmt, captions_at or "bottom")
-        y = _title_top("lower-third", fmt, captions_at)
+        y = _title_top("lower-third", fmt, captions_at, short)
         widest = max(_measured(lines, "lower-third", short_side)[2] for lines in third)
-        box = round(short_side * RULE) + 2 * round(short_side * PAD_X) + round(widest)   # as _draw draws it
+        box = round(short_side * RULE) + 2 * round(short_side * PAD_X["lower-third"]) + round(widest)   # as _draw does
         strips.append((y, y + _height("lower-third", short_side), x + min(width, box)))
     return strips
 
 
-def inserts(placed: Sequence[Placed], fmt: Format, folder: Path, captions_at: Optional[str]) -> List[Insert]:
+def _beside(popup: Placed, placed: Sequence[Placed], fmt: Format, captions_at: Optional[str],
+            short: bool) -> List[Tuple[int, int, int]]:
+    """What a popup keeps off, as in keep_off: the captions, and every title there is while it shows."""
+    meanwhile = [p for p in placed if p.start < popup.start + popup.frames and popup.start < p.start + p.frames]
+    strips = keep_off(meanwhile, fmt, captions_at, short)
+    short_side = min(fmt.width, fmt.height)
+    depths = [_depth([level for _, level in _lines(p.layer)], p.layer["style"], short_side) for p in meanwhile
+              if p.layer["kind"] == "title" and p.layer["style"] != "lower-third" and _lines(p.layer)]
+    if depths:
+        width, _, x, _ = captions.band(fmt, "top")
+        y = _title_top("headline", fmt, captions_at, short)
+        strips.append((y, y + max(depths), x + width))
+    return strips
+
+
+def inserts(placed: Sequence[Placed], fmt: Format, folder: Path, captions_at: Optional[str],
+            short: bool = False) -> List[Insert]:
     """
-    The B-roll for render.py, full ones first. Of two in the same place at once the latest to start is shown, and the
-    one before it comes back, having played on meanwhile.
+    The B-roll for render.py, lowest first. Of two in the same place at once the latest to start is shown, and the
+    one before it comes back, having played on meanwhile. The captions are at `captions_at`; `short` is for those of a
+    few words at a time.
     """
-    strips = tuple(keep_off(placed, fmt, captions_at))
+    strips = tuple(keep_off(placed, fmt, captions_at, short))
     out: List[Insert] = []
     for placement in PLACEMENTS:
         mine = [p for p in placed if p.layer["kind"] == "media" and p.layer["placement"] == placement]
+        before = (0, "", "")   # of the one before: the frame it ends at, its clip, and its spot
         for start, frames, p in in_turn(mine):
             into = round_half_up(p.layer["from"] * fmt.fps) + start - p.start
-            out.append(Insert(start, frames, folder / p.layer["media"], into, placement,
-                              strips if placement == "corner" else ()))
+            avoid = {"corner": strips, "popup": _beside(p, placed, fmt, captions_at, short)}.get(placement, ())
+            spot, clip = spot_of(p.layer), os.path.normpath(p.layer["file"])
+            # whoever talks slides from one spot to another, as long as they stand in front of a picture all the while
+            slides = placement == "behind" and before[:2] == (start, clip) and spot not in (before[2], "large")
+            came = before[2] if slides and before[2] != "large" else ""
+            out.append(Insert(start, frames, folder / p.layer["media"], into, placement, tuple(avoid), spot, came))
+            before = (start + frames, clip, spot)
     return out
 
 
@@ -279,25 +359,28 @@ def _lines(layer: dict) -> List[Tuple[str, int]]:
 
 
 def _measured(lines: Sequence[Tuple[str, int]], style: str, short_side: int,
-              sizes: Optional[Sequence[int]] = None) -> Tuple[list, List[int], float]:
-    """(fonts, sizes, width of the widest line) of a title's lines, at its style's own sizes unless others are given."""
-    wide = captions.needs_wide("".join(line for line, _ in lines))
+              sizes: Optional[Sequence[int]] = None) -> Tuple[lettering.Face, List[int], float]:
+    """(font, sizes, width of the widest line) of a title's lines, at its style's own sizes unless others are given."""
+    text = "".join(line for line, _ in lines)
     sizes = list(sizes or (round(short_side * size) for size, _ in LOOKS[style]))
-    fonts = [captions.find_font(size, wide) for size in sizes]
-    return fonts, sizes, max(fonts[level].getlength(line) for line, level in lines)
+    if style == "hook":
+        face = lettering.face(text)
+    else:
+        face = lettering.Face(partial(captions.find_font, wide=captions.needs_wide(text)))
+    return face, sizes, max(face.length(line, sizes[level]) for line, level in lines)
 
 
 def _draw(lines: Sequence[Tuple[str, int]], style: str, color: str, short_side: int, width: int,
           height: int) -> Image.Image:
     """A transparent image of one title, shrunk until it fits. It sits at the bottom left, or the top middle."""
-    third = style == "lower-third"
-    pad_x, pad_y, rule = (round(short_side * share) for share in (PAD_X, PAD_Y[style], RULE))
+    third, hook = style == "lower-third", style == "hook"
+    pad_x, pad_y, rule = (round(short_side * share) for share in (PAD_X[style], PAD_Y[style], RULE))
     room = width - 2 * pad_x - (rule if third else 0)
-    fonts, sizes, widest = _measured(lines, style, short_side)
+    face, sizes, widest = _measured(lines, style, short_side)
     while widest > room and max(sizes) > 1:
         factor = room / widest
-        fonts, sizes, widest = _measured(lines, style, short_side,
-                                         [max(1, min(size - 1, int(size * factor))) for size in sizes])
+        face, sizes, widest = _measured(lines, style, short_side,
+                                        [max(1, min(size - 1, int(size * factor))) for size in sizes])
 
     img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
@@ -307,38 +390,50 @@ def _draw(lines: Sequence[Tuple[str, int]], style: str, color: str, short_side: 
         right = rule + 2 * pad_x + round(widest)
         draw.rectangle([0, y - pad_y, right - 1, height - 1], fill=(0, 0, 0, 170))
         draw.rectangle([0, y - pad_y, rule - 1, height - 1], fill=color)
+    if hook:
+        across, down = round(widest) + 2 * pad_x, text_height + 2 * pad_y
+        img.paste("white", ((width - across) // 2, 0), rounded(across, down, short_side * HOOK_RADIUS))
+        y += round(sizes[0] * 0.05)   # letters sit high in their line
     for line, level in lines:
-        font = fonts[level]
+        size = sizes[level]
+        middle, base = (width - face.length(line, size)) / 2, y + face.font(size).getmetrics()[0]
         if third:
-            draw.text((rule + pad_x, y), line, font=font, fill="white")
+            face.write(img, rule + pad_x, base, line, size, "white")
+        elif hook:
+            face.write(img, middle, base, line, size, ("black", "#555555")[level])
         else:
-            draw.text(((width - font.getlength(line)) / 2, y), line, font=font, fill="white",
-                      stroke_width=max(2, sizes[level] // 9), stroke_fill=(0, 0, 0, 255))
-        y += round(sizes[level] * LINE)
-    if not third:
+            face.write(img, middle, base, line, size, "white", max(2, size // 9), (0, 0, 0, 255))
+        y += round(size * LINE)
+    if style == "headline":
         half = round(short_side * RULE_WIDTH) // 2
         draw.rectangle([width // 2 - half, y + rule, width // 2 + half, y + 2 * rule - 1], fill=color)
     return img
 
 
-def _height(style: str, short_side: int) -> int:
-    """Room for the tallest title of a style: two lines of each size. The images of a track must all be one size."""
-    text = sum(2 * round(round(short_side * size) * LINE) for size, _ in LOOKS[style])
+def _depth(levels: Sequence[int], style: str, short_side: int) -> int:
+    """How high a title is, with a line for each of `levels`: 0 for the title's own size, 1 for the second line's."""
+    text = sum(round(round(short_side * LOOKS[style][level][0]) * LINE) for level in levels)
     pad = round(short_side * PAD_Y[style])
     rule = 2 * round(short_side * RULE) if style == "headline" else 0
     return text + 2 * pad + rule
 
 
-def _title_top(style: str, fmt: Format, captions_at: Optional[str]) -> int:
+def _height(style: str, short_side: int) -> int:
+    """Room for the tallest title of a style: two lines of each size. The images of a track must all be one size."""
+    return _depth((0, 0, 1, 1), style, short_side)
+
+
+def _title_top(style: str, fmt: Format, captions_at: Optional[str], short: bool = False, low: bool = False) -> int:
     """
-    Where the titles of a style are drawn: a headline near the top, a lower third near the bottom. Where the captions
-    are (`captions_at`, their position), the title that wants the same place moves next to them.
+    Where the titles of a style are drawn: a headline or hook near the top, unless it is to be `low`, and a lower third
+    near the bottom. Where the captions are (`captions_at`, their position), the title that wants the same place moves
+    next to them.
     """
     short_side = min(fmt.width, fmt.height)
     top_edge, bottom_edge = captions.edges(fmt)
-    _, caption_height, _, caption_y = captions.band(fmt, captions_at or "bottom")
+    _, caption_height, _, caption_y = captions.band(fmt, captions_at or "bottom", _length(short))
     gap = round(short_side * GAP)
-    if style == "headline":
+    if style != "lower-third" and not low:
         y = fmt.height * top_edge
         if captions_at == "top":
             y = caption_y + caption_height + gap
@@ -350,29 +445,60 @@ def _title_top(style: str, fmt: Format, captions_at: Optional[str]) -> int:
     return int(y) // 2 * 2
 
 
-def title_tracks(placed: Sequence[Placed], fmt: Format, color: str, folder: Path,
-                 captions_at: Optional[str] = None) -> List[Track]:
+def opening(hook: Optional[str], words: Sequence[captions.Word], fps: int, frames: int) -> List[Placed]:
+    """The title over the first seconds of a reel of this many frames: `hook`, or when it is blank the first thing said."""
+    text = "" if hook is None else captions.printable(hook) or captions.opening(words)
+    if not text:
+        return []
+    layer = {"id": "hook", "kind": "title", "text": text, "subtitle": None, "style": "hook"}
+    return [Placed(layer, 0, min(frames, round_half_up(HOOK_SECONDS * fps)))]
+
+
+def lowered(first: Sequence[Placed], others: Sequence[Placed], head: Optional[Tuple[float, float, float, float]],
+            fmt: Format, captions_at: Optional[str], short: bool = False) -> List[Placed]:
     """
-    The titles as images in `folder`, a track for each style, placed by _title_top so that they and the captions
-    never cover each other. An image is named by what it shows.
+    The opening title, under the chin of whoever talks if it would be over their face at the top. `head` is where theirs
+    is in the frame meanwhile (left, top, right, bottom, 0 to 1). It stays at the top where there is no room below
+    either, or where the user has put something: `others` are all else there is.
+    """
+    if not first or head is None:
+        return list(first)
+    title, = first
+    top, bottom = head[1] * fmt.height, head[3] * fmt.height
+    depth = _depth([level for _, level in _lines(title.layer)], "hook", min(fmt.width, fmt.height))
+    hidden = _title_top("hook", fmt, captions_at, short) + depth - top
+    taken = any(p.start < title.frames and p.layer.get("auto") is not True
+                and (p.layer["kind"] == "media" or p.layer.get("style") == "lower-third") for p in others)
+    room = bottom <= _title_top("hook", fmt, captions_at, short, low=True)
+    return [replace(title, low=hidden > COVERED * (bottom - top) and room and not taken)]
+
+
+def title_tracks(placed: Sequence[Placed], fmt: Format, color: str, folder: Path,
+                 captions_at: Optional[str] = None, short: bool = False) -> List[Track]:
+    """
+    The titles as images in `folder`, a track for each style and place, by _title_top, so that they and the captions (at
+    `captions_at`, `short` for a few words at a time) never cover each other. An image is named by what it shows.
     """
     short_side = min(fmt.width, fmt.height)
+    titled = [p for p in placed if p.layer["kind"] == "title" and _lines(p.layer)]
+    turns = [turn for styles in TITLE_PLACES for turn in in_turn([p for p in titled if p.layer["style"] in styles])]
     tracks: List[Track] = []
-    for style in STYLES:
-        mine = [p for p in placed if p.layer["kind"] == "title" and p.layer["style"] == style and _lines(p.layer)]
+    for style, low in ((style, low) for style in STYLES for low in (False, True)):
+        mine = [turn for turn in turns if (turn[2].layer["style"], turn[2].low) == (style, low)]
         if not mine:
             continue
         folder.mkdir(parents=True, exist_ok=True)
         width, _, x, _ = captions.band(fmt, captions_at or "bottom")
         height = _height(style, short_side)
         items = []
-        for start, frames, p in in_turn(mine):
+        for start, frames, p in mine:
             lines = _lines(p.layer)
-            made_of = (LOOK, lines, style, color, short_side, width, height)
+            emoji = ["emoji"] if any(lettering.has_emoji(line) for line, _ in lines) else []   # they were empty boxes
+            made_of = (LOOK, lines, style, color, short_side, width, height, *emoji)
             png = folder / f"title-{hashlib.sha1(repr(made_of).encode('utf-8')).hexdigest()}.png"
             if not cached(png):
                 with replacing(png) as part:
                     _draw(lines, style, color, short_side, width, height).save(part)
             items.append((start, frames, png))
-        tracks.append(Track(x, _title_top(style, fmt, captions_at), tuple(items)))
+        tracks.append(Track(x, _title_top(style, fmt, captions_at, short, low), tuple(items)))
     return tracks

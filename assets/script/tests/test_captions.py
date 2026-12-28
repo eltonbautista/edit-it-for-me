@@ -64,6 +64,25 @@ def test_words_come_only_from_usable_segments_and_fall_back_to_the_segment_when_
     assert [(w.text, w.start) for w in got] == [("good", 0.0), ("morning", 0.5), ("later on", 5)]
 
 
+def test_half_a_minute_whisper_doubts_but_hears_clearly_keeps_its_words():
+    """
+    Real talk: Whisper gave thirty seconds of it a 0.72 chance of being no speech at all, and got every word right.
+    It judges half a minute at a time, so the short sentence in there has the same numbers.
+    """
+    heard = dict(no_speech=0.72, logprob=-0.22, compression=1.81)
+    segs = [seg("Okay.", start=27.0, end=27.4, **heard),
+            seg("So have your AI pull the last ten videos that did well.", start=27.6, end=31.0, **heard)]
+    assert " ".join(w.text for w in captions.words_of(segs)) == "Okay. So have your AI pull the last ten videos that did well."
+
+
+@pytest.mark.parametrize("text, logprob", [
+    ("Thank you.", -0.2),                                                            # what it hears in noise is short
+    ("So have your AI pull the last ten videos that did well for you.", -0.7),       # or it is guessing
+])
+def test_half_a_minute_whisper_doubts_with_little_in_it_or_guessed_stays_out(text, logprob):
+    assert captions.words_of([seg(text, no_speech=0.72, logprob=logprob)]) == []
+
+
 def pieces(*words):
     """Whisper's words as it gives them, one every half second."""
     return [{"start": i * 0.5, "end": (i + 1) * 0.5, "word": word} for i, word in enumerate(words)]
@@ -119,6 +138,22 @@ def test_shared_grouping_cases(case):
     assert [[c.text, c.start, c.end] for c in found] == case["captions"]
 
 
+@pytest.mark.parametrize("case", CASES["short"], ids=lambda case: case["name"])
+def test_shared_cases_for_a_few_words_at_a_time(case):
+    found = captions.group_words([Word(start, end, text) for text, start, end in case["words"]], captions.SHORT)
+    assert [[c.text, c.start, c.end] for c in found] == case["captions"]
+
+
+@pytest.mark.parametrize("text, shown", CASES["stops"])
+def test_shared_cases_for_the_stop_a_short_caption_is_shown_without(text, shown):
+    assert captions.without_stop(text) == shown
+
+
+@pytest.mark.parametrize("case", CASES["opening"], ids=lambda case: case["name"])
+def test_shared_cases_for_the_opening_title(case):
+    assert captions.opening([Word(start, end, text, *who) for text, start, end, *who in case["words"]]) == case["text"]
+
+
 @pytest.mark.parametrize("case", CASES["wrap"], ids=lambda case: case["text"][:20])
 def test_shared_wrapping_cases(case):
     assert captions.wrap(case["text"]) == case["lines"]
@@ -143,8 +178,8 @@ def test_a_caption_ends_at_the_end_of_a_sentence():
 def test_a_caption_is_never_longer_than_a_few_seconds_or_two_lines():
     words = [w(f"word{i}", i * 0.5, i * 0.5 + 0.45) for i in range(20)]
     for c in captions.group_words(words):
-        assert c.end - c.start <= captions.MAX_SECONDS + 0.01
-        assert len(c.text) <= captions.MAX_CHARS * captions.MAX_LINES
+        assert c.end - c.start <= captions.FULL.seconds + 0.01
+        assert len(c.text) <= captions.FULL.chars * captions.FULL.lines
 
 
 def test_nothing_in_nothing_out():
@@ -206,8 +241,9 @@ def test_a_clip_without_a_transcript_still_takes_its_time():
 TALL = Format(360, 640, 30)
 
 
-def track(tmp_path, words, style="outline", position="bottom", color="#FFD400", fmt=TALL):
-    return captions.caption_track(captions.group_words(words), words, style, position, color, fmt, tmp_path / "cache")
+def track(tmp_path, words, style="outline", position="bottom", color="#FFD400", fmt=TALL, length=captions.FULL):
+    return captions.caption_track(captions.group_words(words, length), words, style, position, color, fmt,
+                                  tmp_path / "cache", length)
 
 
 def image(png: Path) -> np.ndarray:
@@ -261,9 +297,10 @@ def test_highlight_lays_right_to_left_words_from_the_right(tmp_path, monkeypatch
     "שלום חבר, מה שלומך היום", "مرحبا بكم في البرنامج", "Å̂̂̂̂̂̂̂ 🎉 'quoted' \\ 100% {x} <b> -->", " ".join(["so"] * 300),
 ])
 @pytest.mark.parametrize("style", ["outline", "box", "highlight"])
-def test_odd_and_very_long_text_stays_inside_the_frame(tmp_path, text, style):
+@pytest.mark.parametrize("length", [captions.FULL, captions.SHORT], ids=["full", "short"])
+def test_odd_and_very_long_text_stays_inside_the_frame(tmp_path, text, style, length):
     made = captions.caption_track([Caption(0, 1, text)], [Word(0, 1, text)], style, "bottom", "#FFD400", TALL,
-                                  tmp_path / "cache")
+                                  tmp_path / "cache", length)
     alpha = image(made.items[0][2])[..., 3]
     assert alpha.max() > 0 and not alpha[:, 0].any() and not alpha[:, -1].any()
     assert made.x >= 0 and made.y >= 0 and made.x + alpha.shape[1] <= 360 and made.y + alpha.shape[0] <= 640
@@ -282,6 +319,37 @@ def test_an_image_is_named_by_what_it_shows(tmp_path):
     assert name() == plain and name(color="#00FF00") == plain   # the colour is only the highlight's
     assert len({plain, name(style="box"), name(position="top"), name(fmt=Format(640, 360, 30)),
                 name(style="highlight"), name(style="highlight", color="#00FF00")}) == 6
+
+
+def drawn_rows(png: Path) -> np.ndarray:
+    """Which rows of a caption's image have white letters."""
+    rgba = image(png)
+    return np.where(((rgba[..., 3] == 255) & (rgba[..., :3].min(axis=2) > 240)).any(axis=1))[0]
+
+
+def test_a_few_words_at_a_time_are_one_line_of_larger_letters(tmp_path):
+    words = [w("I", 0, 0.2), w("use", 0.2, 0.4), w("it", 0.4, 0.6), w("here", 0.6, 1)]
+    full, short = (track(tmp_path, words, length=length).items[0][2] for length in (captions.FULL, captions.SHORT))
+    rows = drawn_rows(short)
+    assert np.ptp(rows) > 1.15 * np.ptp(drawn_rows(full))
+    assert len(rows) == np.ptp(rows) + 1   # no gap between two lines
+
+
+def test_a_few_words_never_become_two_lines(tmp_path):
+    text = "WWWWWWWWWWWWW WWWWWWWWWWWWWW"   # one "word" of a corrected transcript, too long for a line
+    made = captions.caption_track([Caption(0, 1, text)], [Word(0, 1, text)], "outline", "bottom", "#FFD400", TALL,
+                                  tmp_path / "cache", captions.SHORT)
+    rows = drawn_rows(made.items[0][2])
+    assert len(rows) == np.ptp(rows) + 1
+
+
+@pytest.mark.parametrize("style", ["outline", "highlight"])
+def test_a_few_words_are_shown_without_their_full_stop(tmp_path, style):
+    names = lambda last, length: [png.name for _, _, png in
+                                  track(tmp_path, [w("It", 0, 0.5), w(last, 0.5, 1)], style, length=length).items]
+    assert names("works.", captions.SHORT) == names("works", captions.SHORT)
+    assert names("works.", captions.FULL) != names("works", captions.FULL)
+    assert names("works?", captions.SHORT) != names("works", captions.SHORT)
 
 
 def test_captions_that_overlap_in_time_never_overlap_on_screen(tmp_path):

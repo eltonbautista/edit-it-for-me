@@ -292,6 +292,53 @@ def test_each_segment_says_which_language_was_heard(monkeypatch):
     assert captions.whisper_segments(Path("a.wav"), "small", None)[0]["language"] == "de"
 
 
+def whisper_writing(monkeypatch, label, **texts):
+    """A stand-in for Whisper that takes everything for `label` and writes the text of the language it is asked for."""
+    asked = []
+
+    class Model:
+        def transcribe(self, *_, language=None, **__):
+            asked.append(language)
+            words = [SimpleNamespace(start=n * 0.3, end=n * 0.3 + 0.2, word=f" {word}")
+                     for n, word in enumerate(texts[language or label].split())]
+            segment = SimpleNamespace(start=0.0, end=9.0, text=texts[language or label], words=words, no_speech_prob=0,
+                                      avg_logprob=0, compression_ratio=1)
+            return [segment], SimpleNamespace(language=language or label, language_probability=0.9)
+
+    monkeypatch.setattr(models, "whisper", lambda name: Model())
+    return asked
+
+
+def test_english_with_an_accent_is_heard_again_as_english(monkeypatch):
+    """Whisper names the language by the sound of it, though the words it writes down are English."""
+    asked = whisper_writing(monkeypatch, "sw", sw="In May we saw the buff of a new idea, and this is what we do with it.",
+                            en="In May we saw the birth of a new idea and this is what we do with it.")
+    [segment] = captions.whisper_segments(Path("a.wav"), "small", None)
+    assert asked == [None, "en"]
+    assert segment["language"] == "en" and "birth" in segment["text"]
+
+
+def test_two_languages_mixed_are_left_as_they_were_heard(monkeypatch):
+    """Asked for English, Whisper would translate the other one."""
+    mixed = "So this is what I use every day. Yung camera ko, it is the old one, tapos yung mic, that is from my kapatid."
+    asked = whisper_writing(monkeypatch, "tl", tl=mixed, en="So this is what I use every day. My camera is the old one, "
+                                                            "and then the microphone was given to me by a sister of mine.")
+    [segment] = captions.whisper_segments(Path("a.wav"), "small", None)
+    assert asked == [None, "en"]
+    assert segment["language"] == "tl" and segment["text"] == mixed
+
+
+@pytest.mark.parametrize("chosen, label, text", [
+    (None, "es", "Hoy te voy a mostrar cómo he hecho mi negocio en casa."),        # another language
+    (None, "en", "So this is what we do when we have a new idea."),               # English, and known to be
+    ("tl", "tl", "So this is what we do when we have a new idea."),               # the user has said which it is
+])
+def test_nothing_is_heard_twice_without_a_reason(monkeypatch, chosen, label, text):
+    asked = whisper_writing(monkeypatch, label, **{label: text})
+    assert captions.whisper_segments(Path("a.wav"), "small", chosen)[0]["language"] == label
+    assert asked == [chosen]
+
+
 def test_a_transcript_with_words_is_kept_when_the_language_changes(tmp_path):
     clip = make_clip(tmp_path / "a.mp4")
     transcribe.ensure(tmp_path, [clip], None, heard((0.0, 0.5, "Hello")), quiet)

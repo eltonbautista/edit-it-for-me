@@ -139,5 +139,10 @@
   "reference": null,
   "voiceover": null,
   "voiceoverStart": 0
- }
+ },
+ "shortHooks": [
+  [null, null],
+  ["", ""],
+  ["How I edit", ""]
+ ]
 }

@@ -52,6 +52,21 @@ def test_overrides_win_but_none_means_not_given(tmp_path):
     assert settings.load(tmp_path, {"captions": None})["captions"] is False
 
 
+@pytest.mark.parametrize("case", json.loads((Path(__file__).parent / "look_cases.json").read_text(encoding="utf-8")),
+                         ids=lambda case: case["name"])
+def test_a_creator_look_sets_several_options_at_once(case):
+    text = settings.look_text(json.dumps(case["settings"]), case["look"])
+    assert settings.parse(text) == {**settings.DEFAULTS, **case["settings"], **case["set"]}
+    assert settings.look_text(text, case["look"]) is None   # it is there already
+
+
+def test_a_look_changes_nothing_else_in_the_file():
+    assert json.loads(settings.look_text('{"later": [1], "fit": "blur"}', "above")) == {
+        "later": [1], "fit": "blur", **settings.LOOK, "popups": "above", "hook": ""}
+    with pytest.raises(SystemExit, match="fit"):   # nor is one that can't be used written over
+        settings.look_text('{"fit": 3}', "above")
+
+
 def test_defaults_match_the_apps_defaults():
     """src/core/types.ts is the other copy of these defaults: they must not drift apart."""
     ts = (SCRIPT_DIR.parents[1] / "src" / "core" / "types.ts").read_text()
@@ -130,6 +145,11 @@ def test_a_bad_caption_look_is_refused(tmp_path, bad):
     (tmp_path / "reel.settings.json").write_text(bad)
     with pytest.raises(SystemExit, match=bad.split('"')[1]):
         settings.load(tmp_path)
+
+
+def test_nothing_of_the_creator_look_is_on_by_default():
+    keys = ("captionLength", "hook", "popups", "zoomCuts")
+    assert [settings.DEFAULTS[key] for key in keys] == ["full", None, "off", False]
 
 
 def test_inside_gives_the_path_of_a_file_in_the_folder(tmp_path):

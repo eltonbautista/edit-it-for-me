@@ -1,6 +1,9 @@
+import { drawings } from '../core/cards'
 import { nameOf } from '../core/clipName'
 import { formatCutTimes, parseCutTimes } from '../core/cutTimes'
-import { isPicture } from '../core/layers'
+import { isPicture, TITLE_CHARS } from '../core/layers'
+import { hasLook, withLook } from '../core/look'
+import type { Look } from '../core/look'
 import { messageOf } from '../core/messageOf'
 import type { ReelSettings } from '../core/types'
 import { useProject } from '../state/useProject'
@@ -69,6 +72,10 @@ function TextBox({ label, name = label, placeholder, value, check, onCommit }: {
 const languageProblem = (text: string) =>
   LANGUAGE_CODE.test(text) ? null : 'Write a short code such as en or fr, or leave it empty.'
 
+/** The render refuses a longer one. */
+const titleProblem = (text: string) => ([...text.trim()].length > TITLE_CHARS ? `At most ${TITLE_CHARS} characters.` : null)
+
+const LOOKS: [Look, string][] = [['above', 'Graphics above your head'], ['behind', 'Graphics behind you']]
 const CAPS = ['none', '30', '60', '90']
 const SPEAKERS = [1, 2, 3, 4, 5, 6]
 /** What "A colour" starts as; the colour box beside it changes it. */
@@ -81,7 +88,8 @@ export function OptionsPanel({ part }: { part: 'cleanup' | 'look' | 'sound' | 'e
   const update = (patch: Partial<ReelSettings>) => dispatch({ type: 'setSettings', settings: { ...settings, ...patch } })
   const { background } = settings
   const colour = background !== null && /^#[0-9a-f]{6}$/i.test(background) ? background : null
-  const pictures = state.media.filter(isPicture)
+  const drawn = drawings(state.layers)
+  const pictures = state.media.filter((name) => isPicture(name) && !drawn.has(name))
   const gone = background !== null && background !== 'blur' && colour === null && !pictures.includes(nameOf(background))
 
   return (
@@ -102,6 +110,20 @@ export function OptionsPanel({ part }: { part: 'cleanup' | 'look' | 'sound' | 'e
       )}
       {part === 'look' && (
         <>
+          <div className="opt opt--wide" role="group" aria-label="Creator look" aria-describedby="creator-hint">
+            <span>Creator look</span>
+            {LOOKS.map(([look, name]) => (
+              <button key={look} type="button" className="btn" aria-pressed={hasLook(settings, look)}
+                onClick={() => dispatch({ type: 'setSettings', settings: withLook(settings, look) })}>
+                {name}
+              </button>
+            ))}
+          </div>
+          <p className="opt__hint" id="creator-hint">
+            One press sets it all for a talking video: short captions, an opening title, small zooms, pauses out, and
+            graphics that come up on what you say.
+          </p>
+
           <label className="opt">
             <span>Shape</span>
             <select aria-label="Shape" value={settings.aspect} onChange={(e) => update({ aspect: e.target.value as ReelSettings['aspect'] })}>
@@ -127,6 +149,13 @@ export function OptionsPanel({ part }: { part: 'cleanup' | 'look' | 'sound' | 'e
           {settings.captions && (
             <>
               <label className="opt">
+                <span>Caption length</span>
+                <select aria-label="Caption length" value={settings.captionLength} onChange={(e) => update({ captionLength: e.target.value as ReelSettings['captionLength'] })}>
+                  <option value="full">A line or two</option>
+                  <option value="short">A few words</option>
+                </select>
+              </label>
+              <label className="opt">
                 <span>Caption style</span>
                 <select aria-label="Caption style" value={settings.captionStyle} onChange={(e) => update({ captionStyle: e.target.value as ReelSettings['captionStyle'] })}>
                   <option value="outline">Outline</option>
@@ -148,6 +177,45 @@ export function OptionsPanel({ part }: { part: 'cleanup' | 'look' | 'sound' | 'e
               </label>
             </>
           )}
+
+          <label className="opt">
+            <span>Opening title</span>
+            <input type="checkbox" aria-describedby={settings.hook !== null ? 'hook-hint' : undefined} checked={settings.hook !== null}
+              onChange={(e) => update({ hook: e.target.checked ? '' : null })} />
+          </label>
+          {settings.hook !== null && (
+            <>
+              <TextBox label="Its words" name="Words of the opening title" placeholder="the first thing said" value={settings.hook || null}
+                check={titleProblem} onCommit={(hook) => update({ hook: hook ?? '' })} />
+              <p className="opt__hint" id="hook-hint">
+                On for the first 4 seconds. The preview has it at the top; the finished video has it under your chin when it
+                would be over your face there.
+              </p>
+            </>
+          )}
+
+          <label className="opt">
+            <span>Pictures and graphics</span>
+            <select aria-label="Pictures and graphics" aria-describedby="popups-hint" value={settings.popups}
+              onChange={(e) => update({ popups: e.target.value as ReelSettings['popups'] })}>
+              <option value="off">None by themselves</option>
+              <option value="above">Above your head</option>
+              <option value="behind">Behind you</option>
+            </select>
+          </label>
+          <p className="opt__hint" id="popups-hint">
+            They are placed on what is said when the video is rendered: numbers, lists, emoji, and your own pictures. One
+            named coffee.jpg, in the folder or in a folder in it called pictures, comes up when you say coffee. Each has a
+            mark in the script, to change it or take it out.
+            {settings.popups === 'behind' && ' You are cut out of the footage to stand in front of them, so the first render takes longer.'}
+          </p>
+
+          <label className="opt">
+            <span>Zoom between sentences</span>
+            <input type="checkbox" aria-describedby="zoom-hint" checked={settings.zoomCuts} onChange={(e) => update({ zoomCuts: e.target.checked })} />
+          </label>
+          <p className="opt__hint" id="zoom-hint">Every other sentence is a little closer. You see it after rendering, not in the preview.</p>
+
           <label className="opt">
             <span>Keep faces in frame</span>
             <input type="checkbox" checked={settings.reframe} onChange={(e) => update({ reframe: e.target.checked })} />

@@ -4,8 +4,9 @@ captions.py - what is said, as captions on the reel; and the Whisper that hears 
 
 Whisper happily "hears" words in wind and engine noise, so every segment is checked before it is used: Whisper's
 own confidence numbers, whether the text is mostly one writing system, and whether it has real letters at all.
-The transcripts keep what survives. reel_words() picks the words the reel plays, group_words() makes short two-line
-captions of them, and caption_track() draws those as images (this ffmpeg has no text filters) for render.py.
+The transcripts keep what survives. reel_words() picks the words the reel plays, group_words() makes captions of them,
+two lines or a few words at a time (FULL, SHORT), and caption_track() draws those as images (this ffmpeg has no text
+filters) for render.py.
 
 Run as a program it is only the child process of make_transcriber().
 """
@@ -20,25 +21,49 @@ import tempfile
 import unicodedata
 from collections import Counter
 from dataclasses import dataclass, field
+from functools import lru_cache, partial
 from pathlib import Path
 from typing import Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from PIL import Image, ImageDraw, ImageFont, features
 
+import english
 import models
 from settings import printable
 from render import Format, Shot, Track, cached, round_half_up, replacing
 
-NO_SPEECH_MAX = 0.6      # Whisper's own "this is not speech" probability
+NO_SPEECH_MAX = 0.6      # Whisper's own "this is not speech" probability, which is often wrong about real talk:
+SURE_LOGPROB = -0.5      # it does not count when Whisper was at least this sure of the words it heard
+SURE_WORDS = 8           # and heard at least this many of them
 LOGPROB_MIN = -1.0       # Whisper's average confidence in its words
 COMPRESSION_MAX = 2.4    # text that repeats itself is the classic sign of a hallucination
 REPEAT_MAX = 0.34        # three or more words with this few different ones is a loop, not speech
-LANGUAGE_MIN = 0.5       # with no language given, Whisper must be at least this sure of the one it detects
+LANGUAGE_MIN = 0.5       # with no language given, and Whisper less sure than this of the one it detects, only what it is
+                         # sure of counts: the rest may be noise
+ALIKE = 0.75             # of the words of what was heard are in it when it is heard again: it is no translation
 
-MAX_CHARS = 22           # per caption line
-MAX_LINES = 2
-MAX_SECONDS = 2.8
-MAX_GAP = 0.6            # silence that ends a caption
+
+@dataclass(frozen=True)
+class Length:
+    """How much one caption holds. src/core/captions.ts has the same numbers."""
+    chars: int       # on a line
+    lines: int
+    words: int
+    seconds: float
+    gap: float       # silence that ends a caption
+    hold: float      # it stays until the next one when that comes this soon after it
+    clauses: bool    # it ends at a comma too, and at a full stop after a single word
+    size: float      # of the letters: a share of the frame's short side
+
+
+FULL = Length(chars=22, lines=2, words=44, seconds=2.8, gap=0.6, hold=0, clauses=False, size=0.062)
+SHORT = Length(chars=18, lines=1, words=4, seconds=1.6, gap=0.35, hold=0.5, clauses=True, size=0.085)
+
+SENTENCE_ENDS = tuple(".?!。？！")
+CLAUSE_ENDS = tuple(",;:、，；：")
+OPENING_CHARS = 60       # of the opening title, when it is made from what is said
+OPENING_WORDS = 3        # fewer are a greeting
+OPENING_PAUSE = 1.0      # seconds of silence that end the first thing said
 
 FONTS = [
     "/System/Library/Fonts/Supplemental/Arial Bold.ttf",
@@ -47,6 +72,9 @@ FONTS = [
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
 ]
 WIDE_FONT = "/System/Library/Fonts/Supplemental/Arial Unicode.ttf"
+# (file, which of its fonts), used where they have every letter of the text
+NARROW_FONT = ("/System/Library/Fonts/Avenir Next Condensed.ttc", 8)   # the heaviest: for a few large words
+TITLE_FONT = ("/System/Library/Fonts/Avenir Next.ttc", 0)              # bold
 ARIAL_SCRIPTS = {"LATIN", "GREEK", "CYRILLIC", "HEBREW", "ARABIC"}   # other letters need WIDE_FONT
 MAX_SHOWN = 80           # characters; only a very long "word" reaches this
 LOOK = 1                 # raise when captions are drawn differently, so cached images are drawn again
@@ -101,12 +129,20 @@ def repetitive(text: str) -> bool:
     return len(words) >= 3 and len(set(words)) / len(words) <= REPEAT_MAX
 
 
-def usable(segment: dict) -> bool:
-    """Whether a Whisper segment (a dict with text and its confidence numbers) is believable speech."""
+def _sure(segment: dict, heard: int) -> bool:
+    """Whether Whisper was sure of the words of a segment, and heard enough of them in that half minute."""
+    return heard >= SURE_WORDS and segment.get("avg_logprob", 0.0) >= SURE_LOGPROB
+
+
+def usable(segment: dict, heard: int = 0) -> bool:
+    """
+    Whether a Whisper segment (a dict with text and its confidence numbers) is believable speech. heard is how many
+    words Whisper heard in the half minute it is from.
+    """
     text = segment.get("text", "").strip()
     if not any(c.isalpha() for c in text):
         return False
-    if segment.get("no_speech_prob", 0.0) > NO_SPEECH_MAX:
+    if segment.get("no_speech_prob", 0.0) > NO_SPEECH_MAX and not _sure(segment, heard):
         return False
     if segment.get("avg_logprob", 0.0) < LOGPROB_MIN:
         return False
@@ -140,11 +176,25 @@ def _whole_words(segment: dict) -> List[Word]:
     return out
 
 
+def _half_minute(segment: dict) -> Tuple:
+    """Whisper judges about half a minute at a time: the segments from one have the same numbers."""
+    return tuple(segment.get(key) for key in ("no_speech_prob", "avg_logprob", "compression_ratio"))
+
+
+def _heard_in_each(segments: Sequence[dict]) -> Counter:
+    """How many words there are in each half minute."""
+    heard: Counter = Counter()
+    for seg in segments:
+        heard[_half_minute(seg)] += len(seg.get("words") or seg.get("text", "").split())
+    return heard
+
+
 def words_of(segments: Sequence[dict]) -> List[Word]:
     """The words of the usable segments, in order. A segment without word timings becomes one word per segment."""
+    heard = _heard_in_each(segments)
     out: List[Word] = []
     for seg in segments:
-        if not usable(seg):
+        if not usable(seg, heard[_half_minute(seg)]):
             continue
         if seg.get("words"):
             out += _whole_words(seg)
@@ -172,7 +222,7 @@ def join_words(words: Sequence[str]) -> str:
     return out
 
 
-def wrap_words(words: Sequence[str], max_chars: int = MAX_CHARS,
+def wrap_words(words: Sequence[str], max_chars: int = FULL.chars,
                between: Callable[[str, str], str] = separator) -> List[List[str]]:
     """Breaks words into lines of about max_chars, balanced so two lines have similar lengths."""
     words = list(words)
@@ -191,15 +241,14 @@ def wrap_words(words: Sequence[str], max_chars: int = MAX_CHARS,
     return [words] if split is None else [words[:split], words[split:]]
 
 
-def wrap(text: str, max_chars: int = MAX_CHARS) -> List[str]:
+def wrap(text: str, max_chars: int = FULL.chars) -> List[str]:
     """wrap_words for text as it was typed (a title): it breaks at its spaces, which stay."""
     if len(text) <= max_chars or len(text.split()) < 2:
         return [text]
     return [" ".join(line) for line in wrap_words(text.split(), max_chars, lambda a, b: " ")]
 
 
-def group_words(words: Sequence[Word], max_chars: int = MAX_CHARS, max_lines: int = MAX_LINES,
-                max_seconds: float = MAX_SECONDS, max_gap: float = MAX_GAP) -> List[Caption]:
+def group_words(words: Sequence[Word], length: Length = FULL) -> List[Caption]:
     """Words into captions: a caption ends at a pause, at the end of a sentence, at another speaker, or when full."""
     captions: List[Caption] = []
     current: List[Word] = []
@@ -213,16 +262,63 @@ def group_words(words: Sequence[Word], max_chars: int = MAX_CHARS, max_lines: in
     for w in words:
         if current:
             joined = join_words([x.text for x in current] + [w.text])
-            too_long = len(joined) > max_chars * max_lines
-            too_slow = w.end - current[0].start > max_seconds
-            paused = w.start - current[-1].end > max_gap
+            too_long = len(joined) > length.chars * length.lines or len(current) == length.words
+            too_slow = w.end - current[0].start > length.seconds
+            paused = w.start - current[-1].end > length.gap
             sentence_over = current[-1].text.endswith((".", "?", "!")) and len(current) >= 2
+            if length.clauses:
+                sentence_over = (current[-1].text.endswith(SENTENCE_ENDS)
+                                 or current[-1].text.endswith(CLAUSE_ENDS) and len(current) >= 2)
             another = current[-1].speaker and w.speaker and w.speaker != current[-1].speaker
             if too_long or too_slow or paused or sentence_over or another:
                 flush()
         current.append(w)
     flush()
+    for caption, following in zip(captions, captions[1:]):
+        if 0 < following.start - caption.end <= length.hold:
+            caption.end = following.start
     return captions
+
+
+def without_stop(text: str) -> str:
+    """
+    Without the full stop or comma it ends with, as a caption of a few words and the opening title are shown. A question
+    keeps its mark, and "U.S." its stops.
+    """
+    if re.search(r"(?:^|\s)(?:[^\W\d_]\.){2,}$", text):
+        return text
+    return text.rstrip(".…" + "。" + "".join(CLAUSE_ENDS)) or text
+
+
+def opening(words: Sequence[Word]) -> str:
+    """
+    The first thing said, for the opening title: the first sentence that is more than a greeting, up to its last comma
+    or word that fits when it is long. openingText in src/core/captions.ts gives the same.
+    """
+    first: List[str] = []   # the first sentence of all, for when none is longer
+    said: List[str] = []
+    before: Optional[Word] = None
+    for w in words:
+        if before and (before.text.endswith(SENTENCE_ENDS) or w.start - before.end > OPENING_PAUSE
+                       or before.speaker and w.speaker and w.speaker != before.speaker):
+            if len(said) >= OPENING_WORDS:
+                break
+            first, said = first or said, []
+        said.append(w.text)
+        before = w
+    if len(said) < OPENING_WORDS:
+        said = first or said
+    fit = 0
+    for n in range(1, len(said) + 1):
+        if len(join_words(said[:n])) > OPENING_CHARS:
+            break
+        fit = n
+    if fit == len(said):
+        return without_stop(join_words(said))
+    for n in range(fit, OPENING_WORDS - 1, -1):
+        if said[n - 1].endswith(CLAUSE_ENDS):
+            return without_stop(join_words(said[:n]))
+    return join_words(said[:max(1, fit)])[:OPENING_CHARS] + "…"
 
 
 # ---------------------------------------------------------------- Whisper
@@ -233,15 +329,38 @@ def whisper_segments(path: Path, model_name: str, language: Optional[str], promp
         model = models.whisper(model_name)
     except ImportError:
         sys.exit("captions need faster-whisper: pip install -r assets/script/requirements.txt")
-    # hotwords, not initial_prompt: without conditioning on earlier text, initial_prompt only reaches the first 30 s
-    segments, info = model.transcribe(str(path), language=language, word_timestamps=True, vad_filter=True,
-                                      condition_on_previous_text=False, hotwords=prompt)
-    if language is None and info.language_probability < LANGUAGE_MIN:
-        return []   # Whisper could not even tell what language it is: there is no speech to caption
-    return [{"start": s.start, "end": s.end, "text": s.text, "language": info.language, "no_speech_prob": s.no_speech_prob,
-             "avg_logprob": s.avg_logprob, "compression_ratio": s.compression_ratio,
-             "words": [{"start": w.start, "end": w.end, "word": w.word} for w in (s.words or [])]}
-            for s in segments]
+
+    def hear(language: Optional[str]) -> List[dict]:
+        # hotwords, not initial_prompt: without conditioning on earlier text, initial_prompt only reaches the first 30 s
+        segments, info = model.transcribe(str(path), language=language, word_timestamps=True, vad_filter=True,
+                                          condition_on_previous_text=False, hotwords=prompt)
+        heard = [{"start": s.start, "end": s.end, "text": s.text, "language": info.language,
+                  "no_speech_prob": s.no_speech_prob, "avg_logprob": s.avg_logprob,
+                  "compression_ratio": s.compression_ratio,
+                  "words": [{"start": w.start, "end": w.end, "word": w.word} for w in (s.words or [])]}
+                 for s in segments]
+        if language is None and info.language_probability < LANGUAGE_MIN:   # noise, or someone with an accent
+            count = _heard_in_each(heard)
+            heard = [seg for seg in heard if _sure(seg, count[_half_minute(seg)])]
+        return heard
+
+    heard = hear(language)
+    if language is None and heard and heard[0]["language"] != "en":
+        said = [word.text for word in words_of(heard)]
+        if english.spoken(said):   # it goes by the sound, and takes English with an accent for something else
+            again = hear("en")
+            if _alike(said, [word.text for word in words_of(again)]):
+                return again
+    return heard
+
+
+def _alike(said: Sequence[str], again: Sequence[str]) -> bool:
+    """
+    Whether the same was heard again, but for a few words. Asked for English, Whisper translates what is in another
+    language, and is just as sure of it.
+    """
+    one, other = Counter(map(english.plain, said)), Counter(map(english.plain, again))
+    return sum((one & other).values()) >= ALIKE * sum(one.values())
 
 
 NO_MODEL = 3   # the child's exit status when there is no model to hear with
@@ -313,6 +432,33 @@ def reel_words(shots: Sequence[Shot], transcripts: Mapping[str, dict], fps: int)
 
 # ---------------------------------------------------------------- drawing
 
+@lru_cache(maxsize=None)
+def _probe(path: str, index: int) -> Optional[Tuple[ImageFont.FreeTypeFont, bytes]]:
+    """A font, small, and what it draws for a letter it does not have; None when it is not on this machine."""
+    try:
+        font = ImageFont.truetype(path, 20, index=index)
+    except OSError:
+        return None
+    return font, bytes(font.getmask("\U0010ffff"))
+
+
+def has_letters(text: str, face: Tuple[str, int]) -> bool:
+    """Whether a font is on this machine and has everything in the text."""
+    probe = _probe(*face)
+    return bool(probe) and all(c.isspace() or bytes(probe[0].getmask(c)) != probe[1] for c in set(text))
+
+
+def find_face(text: str, face: Tuple[str, int]) -> Callable[[int], ImageFont.FreeTypeFont]:
+    """
+    What gives the font for a text at any size: `face` when it is here and has every letter (one it lacks would be an
+    empty box), else the first of the usual ones that has, else the usual bold.
+    """
+    for path, index in [face, *((path, 0) for path in [*FONTS, WIDE_FONT])]:
+        if has_letters(text, (path, index)):
+            return lambda size: ImageFont.truetype(path, size, index=index)
+    return lambda size: find_font(size, needs_wide(text))
+
+
 def find_font(size: int, wide: bool = False) -> ImageFont.FreeTypeFont:
     """A bold font; `wide` puts one with Chinese, Japanese, Indian and other letters first."""
     for path in ([WIDE_FONT] if wide else []) + FONTS:
@@ -343,27 +489,29 @@ def _shown(group: Sequence[Word]) -> List[Tuple[str, int]]:
 
 
 def _draw(pieces: Sequence[Tuple[str, int]], lit: Optional[int], style: str, color: str, position: str,
-          short_side: int, width: int, height: int) -> Image.Image:
+          short_side: int, width: int, height: int, length: Length = FULL) -> Image.Image:
     """
-    A transparent image of one caption: at most two lines, shrunk until they fit. `lit` is the word drawn in
-    `color`; `position` says which edge of the image the text sits against.
+    A transparent image of one caption: at most as many lines as `length` has, shrunk until they fit. `lit` is the word
+    drawn in `color`; `position` says which edge of the image the text sits against.
     """
-    text = join_words([piece for piece, _ in pieces])
+    said = [piece for piece, _ in pieces]
+    text = join_words(said)
     lines = []
     rest = list(pieces)
-    for line in wrap_words([piece for piece, _ in pieces]):
+    for line in wrap_words(said) if length.lines > 1 else [said]:
         lines.append(rest[:len(line)])
         del rest[:len(line)]
     joined = [join_words([piece for piece, _ in line]) for line in lines]
-    wide = needs_wide(text)
+    face = partial(find_font, wide=needs_wide(text)) if length is FULL else find_face(text, NARROW_FONT)
 
-    size = max(24, round(short_side * 0.062))
-    pad = height // 10   # room for the outline or the box round the text
-    font = find_font(size, wide)
+    size = max(24, round(short_side * length.size))
+    pad = height // 10   # room for the outline or the box round the text, above and below it
+    beside, boxed = (pad, pad) if length is FULL else (short_side // 40, short_side // 50)   # and at its sides
+    font = face(size)
     widest = max(font.getlength(line) for line in joined)
-    while widest > width - 2 * pad and size > 1:
-        size = max(1, min(size - 1, int(size * (width - 2 * pad) / widest)))
-        font = find_font(size, wide)
+    while widest > width - 2 * beside and size > 1:
+        size = max(1, min(size - 1, int(size * (width - 2 * beside) / widest)))
+        font = face(size)
         widest = max(font.getlength(line) for line in joined)
 
     line_h = round(size * 1.25)
@@ -373,7 +521,7 @@ def _draw(pieces: Sequence[Tuple[str, int]], lit: Optional[int], style: str, col
     draw = ImageDraw.Draw(img)
     look = {"font": font}
     if style == "box":
-        side, above = min(size // 3, pad), size // 8
+        side, above = min(size // 3, boxed), size // 8
         draw.rounded_rectangle([(width - widest) / 2 - side, top - above,
                                 (width + widest) / 2 + side, top + block + above], radius=size // 4, fill=(0, 0, 0, 170))
     else:
@@ -398,11 +546,12 @@ def edges(fmt: Format) -> Tuple[float, float]:
     return (0.12, 0.2) if fmt.height > fmt.width else (0.08, 0.08)
 
 
-def band(fmt: Format, position: str) -> Tuple[int, int, int, int]:
+def band(fmt: Format, position: str, length: Length = FULL) -> Tuple[int, int, int, int]:
     """(width, height, x, y) of the strip of the frame that captions are drawn in."""
     margin = round(fmt.width * 0.05 / 2) * 2
     short_side = min(fmt.width, fmt.height)
-    height = round(max(24, short_side * 0.062) * 1.6) * 2   # two lines and their padding, whatever the caption says
+    # the most lines a caption has and their padding, whatever this one says
+    height = round(max(24, short_side * length.size) * (0.8 * length.lines)) * 2
     edge_top, edge_bottom = edges(fmt)
     y = {"top": fmt.height * edge_top, "middle": (fmt.height - height) / 2,
          "bottom": fmt.height * (1 - edge_bottom) - height}[position]
@@ -410,17 +559,17 @@ def band(fmt: Format, position: str) -> Tuple[int, int, int, int]:
 
 
 def caption_track(captions: Sequence[Caption], words: Sequence[Word], style: str, position: str, color: str,
-                  fmt: Format, folder: Path) -> Optional[Track]:
+                  fmt: Format, folder: Path, length: Length = FULL) -> Optional[Track]:
     """
     The captions as images in `folder`, placed on the reel's frames. `words` are those the captions were grouped
-    from; "highlight" gets an image for each, lit until the next one is said. An image is named by what it shows,
-    so the same caption is the same file from one render to the next.
+    from, by `length`; "highlight" gets an image for each, lit until the next one is said. An image is named by what it
+    shows, so the same caption is the same file from one render to the next.
     """
     if not captions:
         return None
     folder.mkdir(parents=True, exist_ok=True)
     short_side = min(fmt.width, fmt.height)
-    width, height, x, y = band(fmt, position)
+    width, height, x, y = band(fmt, position, length)
 
     remaining = iter(words)
     timed: List[Tuple[float, float, List[Tuple[str, int]], Optional[int]]] = []
@@ -429,6 +578,8 @@ def caption_track(captions: Sequence[Caption], words: Sequence[Word], style: str
         while join_words([w.text for w in group]) != caption.text:
             group.append(next(remaining))
         pieces = _shown(group)
+        if length is SHORT and pieces:
+            pieces[-1] = (without_stop(pieces[-1][0]), pieces[-1][1])
         if style != "highlight":
             timed.append((caption.start, caption.end, pieces, None))
             continue
@@ -444,10 +595,12 @@ def caption_track(captions: Sequence[Caption], words: Sequence[Word], style: str
         if stop <= first:
             continue
         made_of = (LOOK, pieces, lit, style, color if style == "highlight" else None, position, short_side, width, height)
+        if length is not FULL:
+            made_of += (length,)
         png = folder / f"caption-{hashlib.sha1(repr(made_of).encode('utf-8')).hexdigest()}.png"
         if not cached(png):
             with replacing(png) as part:
-                _draw(pieces, lit, style, color, position, short_side, width, height).save(part)
+                _draw(pieces, lit, style, color, position, short_side, width, height, length).save(part)
         items.append((first, stop - first, png))
     return Track(x, y, tuple(items))
 

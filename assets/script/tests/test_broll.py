@@ -14,7 +14,7 @@ sys.path.insert(0, str(SCRIPT_DIR))
 import layers  # noqa: E402
 import media  # noqa: E402
 import render  # noqa: E402
-from render import Backdrop, Format, Insert, Panel, Shot, Track, corner_box, render_picture  # noqa: E402
+from render import Backdrop, Format, Insert, Panel, Shot, Track, corner_box, popup_box, render_picture  # noqa: E402
 from test_background import made_up  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
@@ -127,6 +127,63 @@ def test_a_corner_picture_goes_over_a_full_one_and_text_over_both(tmp_path, blac
     assert 60 < frames[0][20, 20] < 80                        # the full one
     assert frames[0][y + height - 2, x + width - 2] > 200     # the corner one over it
     assert frames[0][y + 2, x + 2] < 30                       # the text over that
+
+
+TALL = Format(360, 640, 30)
+
+
+@pytest.mark.parametrize("spot", ["top", "low", "left", "right"])
+@pytest.mark.parametrize("name", ["w.png", "w.mp4"])
+def test_a_popup_sits_in_its_spot_with_round_corners(tmp_path, black, name, spot):
+    Image.new("RGB", (320, 180), "white").save(tmp_path / "w.png")
+    flat(tmp_path / "w.mp4", "white", seconds=1)
+    frames = drawn(tmp_path, [Shot(black, 0, 8)], [Insert(1, 6, tmp_path / name, 0, "popup", (), spot)], TALL)
+    x, y, width, height = popup_box(TALL, 320, 180, spot)
+    assert len(frames) == 8 and frames[0].max() < 50 and frames[7].max() < 50
+    for frame in frames[1:7]:
+        assert lit(frame) == (x, y, width, height)
+        for row, column in ((y, x), (y, x + width - 1), (y + height - 1, x), (y + height - 1, x + width - 1)):
+            assert frame[row, column] < 50
+        assert frame[y + 12, x + 12] > 200 and frame[y + height // 2, x + 1] > 200
+
+
+def test_a_popup_picture_has_a_shadow_as_wide_as_what_it_shows(tmp_path):
+    flat(tmp_path / "white.mp4", "white", seconds=1)
+    logo = Image.new("RGBA", (300, 200), (0, 0, 0, 0))
+    logo.paste((200, 200, 200, 255), (0, 0, 150, 200))
+    logo.save(tmp_path / "logo.png")
+    frame = drawn(tmp_path, [Shot(tmp_path / "white.mp4", 0, 2)],
+                  [Insert(0, 2, tmp_path / "logo.png", 0, "popup", (), "top")], TALL)[0]
+    x, y, width, height = popup_box(TALL, 300, 200, "top")
+    middle, under = y + height // 2, y + height + 3
+    assert frame[under, x + width // 4] < 225             # below the part that is there
+    assert frame[under, x + 3 * width // 4] > 230         # not below the part that can be seen through
+    assert frame[middle, x + 3 * width // 4] > 230
+    assert frame[y + height + 60, x + width // 4] > 230   # and only just below it
+
+
+def test_each_kind_goes_over_the_ones_below_it(tmp_path, black):
+    levels = {"behind": 50, "full": 90, "popup": 140, "corner": 220}
+    for name, grey in levels.items():
+        Image.new("RGB", (100, 100), (grey, grey, grey)).save(tmp_path / f"{name}.png")
+    kinds = ("corner", "popup", "full", "behind")
+    each = {kind: Insert(0, 2, tmp_path / f"{kind}.png", 0, kind, (), {"popup": "right", "behind": "large"}.get(kind, ""))
+            for kind in kinds}
+    x, y, width, height = corner_box(FMT, 100, 100)
+    left, top, across, down = popup_box(FMT, 100, 100, "right")
+    assert left < x < left + across and top < y < top + down   # they meet
+    frame = drawn(tmp_path, [Shot(black, 0, 2)], [each[kind] for kind in kinds])[0].astype(int)
+    seen = [frame[y + 6, x + width // 2], frame[top + down // 2, left + across // 2], frame[90, 20]]
+    assert np.abs(np.array(seen) - [16 + 219 * levels[kind] / 255 for kind in ("corner", "popup", "full")]).max() < 6
+
+
+def test_a_popup_in_another_spot_is_another_shot(tmp_path, black):
+    Image.new("RGB", (64, 64), "white").save(tmp_path / "a.png")
+    found = set()
+    for spot in ("top", "low"):
+        drawn(tmp_path, [Shot(black, 0, 2)], [Insert(0, 2, tmp_path / "a.png", 0, "popup", (), spot)], TALL)
+        found |= {p.name for p in (tmp_path / "cache").glob("shot-*")}
+    assert len(found) == 2
 
 
 @pytest.mark.parametrize("fit, whole", [("crop", False), ("blur", True)])
@@ -311,8 +368,10 @@ def test_a_colour_profile_leaves_see_through_parts_alone(tmp_path, profile):
 
 
 def test_an_hdr_video_is_brought_down_to_the_reels_colours(tmp_path, black):
-    ff("-f", "lavfi", "-i", "color=white:s=320x180:r=30:d=1", "-vf", "format=yuv420p10le", "-c:v", "libx264",
+    ff("-f", "lavfi", "-i", "color=white:s=320x180:r=30:d=1", "-vf",
+       "format=yuv420p10le,setparams=color_primaries=bt2020:color_trc=arib-std-b67:colorspace=bt2020nc", "-c:v", "libx264",
        "-color_primaries", "bt2020", "-color_trc", "arib-std-b67", "-colorspace", "bt2020nc", str(tmp_path / "hdr.mp4"))
+    assert "lut3d" in str(render._source(tmp_path / "hdr.mp4", tmp_path).colours)
     frame = drawn(tmp_path, [Shot(black, 0, 2)], [Insert(0, 2, tmp_path / "hdr.mp4", 0, "full")])[1]
     assert frame[90, 160] > 100
 

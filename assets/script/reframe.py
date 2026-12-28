@@ -25,8 +25,12 @@ MIN_FACE = 0.04           # a face must be at least this fraction of the picture
 MARGIN = 5                # seconds either side of a shot that its path also looks at, so cuts close together agree
 FACES_VERSION = 2         # raise when the way faces are found changes, so cached positions are looked for again
 
+LOOKS = 8                 # moments of a clip that are looked at to say where somebody's head is
+HAIR = 0.35               # of a face's height: how far the head goes on above what the detector calls a face
+
 Sample = Tuple[float, Optional[float]]   # (seconds into the cut, face centre x as a fraction of the picture width, or None)
 Detector = Callable[[np.ndarray], Optional[float]]
+Box = Tuple[float, float, float, float]   # left, top, right and bottom, as shares of the picture
 
 
 def needs_reframe(width: int, height: int, aspect: float = ASPECT) -> bool:
@@ -44,17 +48,69 @@ def crop_width(width: int, height: int, aspect: float = ASPECT) -> int:
 _cascade: Optional["cv2.CascadeClassifier"] = None
 
 
-def face_centre(gray: np.ndarray) -> Optional[float]:
-    """Centre x (0-1 of the width) of the biggest frontal face in a grey frame, or None."""
+def _biggest_face(gray: np.ndarray) -> Optional[Tuple[int, int, int, int]]:
+    """x, y, width and height, in pixels, of the biggest frontal face in a grey frame, or None."""
     global _cascade
     if _cascade is None:
         _cascade = cv2.CascadeClassifier(cv2.data.haarcascades + "haarcascade_frontalface_default.xml")
     h, w = gray.shape
     faces = _cascade.detectMultiScale(gray, scaleFactor=1.1, minNeighbors=5, minSize=(int(h * MIN_FACE),) * 2)
-    if len(faces) == 0:
+    return None if len(faces) == 0 else tuple(max(faces, key=lambda f: f[2] * f[3]))
+
+
+def face_centre(gray: np.ndarray) -> Optional[float]:
+    """Centre x (0-1 of the width) of the biggest frontal face in a grey frame, or None."""
+    face = _biggest_face(gray)
+    return None if face is None else float((face[0] + face[2] / 2) / gray.shape[1])
+
+
+def face_box(gray: np.ndarray) -> Optional[Box]:
+    """Where the biggest frontal face in a grey frame is, or None."""
+    face = _biggest_face(gray)
+    if face is None:
         return None
-    x, _, fw, _ = max(faces, key=lambda f: f[2] * f[3])
-    return float((x + fw / 2) / w)
+    (h, w), (x, y, across, down) = gray.shape, map(float, face)
+    return x / w, y / h, (x + across) / w, (y + down) / h
+
+
+def head_file(cache: Path, src: Path, start: float, seconds: float) -> Path:
+    """Where the place of a head in this part of a clip is kept."""
+    return cache / f"{cache_name('faces', src, FACES_VERSION, 'head', start, seconds)}.json"
+
+
+def head(path: Path, seconds: float, display: Tuple[int, int], detect: Callable[[np.ndarray], Optional[Box]] = face_box,
+         start: float = 0.0, cache: Optional[Path] = None) -> Optional[Box]:
+    """
+    Where the head of whoever talks usually is in these seconds of a clip, hair included: the middle of what is found at
+    a few moments all through them. None when no face is found, or only once, which may be a mistake. `cache` keeps it.
+    """
+    store = head_file(cache, path, start, seconds) if cache else None
+    if store and cached(store):
+        kept = json.loads(store.read_text(encoding="utf-8"))
+        return tuple(kept) if kept else None
+    found = _head(path, start, seconds, display, detect)
+    if store:
+        store.parent.mkdir(parents=True, exist_ok=True)
+        with replacing(store) as part:
+            part.write_text(json.dumps(found), encoding="utf-8")
+    return found
+
+
+def _head(path: Path, start: float, seconds: float, display: Tuple[int, int],
+          detect: Callable[[np.ndarray], Optional[Box]]) -> Optional[Box]:
+    width, height = DETECT_WIDTH, max(2, round(display[1] * DETECT_WIDTH / display[0] / 2) * 2)
+    found = []
+    for n in range(LOOKS):
+        out = subprocess.run(["ffmpeg", "-v", "error", "-ss", f"{start + seconds * (n + 0.5) / LOOKS:.3f}", "-i", str(path), "-an",
+                              "-frames:v", "1", "-vf", f"scale={width}:{height},format=gray", "-f", "rawvideo", "-"],
+                             capture_output=True).stdout
+        if len(out) == width * height:
+            found.append(detect(np.frombuffer(out, np.uint8).reshape(height, width)))
+    found = [face for face in found if face is not None]
+    if len(found) < 2:
+        return None
+    left, top, right, bottom = (float(side) for side in np.median(found, axis=0))
+    return left, max(0.0, top - HAIR * (bottom - top)), right, bottom
 
 
 def sample_faces(path: Path, start: float, end: Optional[float], display: Tuple[int, int],

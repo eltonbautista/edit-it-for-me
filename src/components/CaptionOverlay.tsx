@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { groupWords, separator, wrap } from '../core/captions'
+import { groupWords, separator, withoutStop, wrap } from '../core/captions'
 import type { CutPlayerApi } from '../hooks/useCutPlayer'
 import { useEditWords } from '../hooks/useEditWords'
 import { useProject } from '../state/useProject'
@@ -8,7 +8,8 @@ import { useProject } from '../state/useProject'
 export function CaptionOverlay({ onTick }: { onTick: CutPlayerApi['onTick'] }) {
   const { settings } = useProject().state
   const words = useEditWords()
-  const captions = useMemo(() => groupWords(words), [words])
+  const short = settings.captionLength === 'short'
+  const captions = useMemo(() => groupWords(words, settings.captionLength), [words, settings.captionLength])
   const [shown, setShown] = useState(-1)
   const [lit, setLit] = useState(0) // the word of it being said
   const box = useRef<HTMLDivElement>(null)
@@ -39,12 +40,14 @@ export function CaptionOverlay({ onTick }: { onTick: CutPlayerApi['onTick'] }) {
 
   if (!caption) return null
   const pieces = caption.words.flatMap((word, index) => word.text.split(' ').map((text) => ({ text, index })))
+  if (short) pieces[pieces.length - 1].text = withoutStop(pieces[pieces.length - 1].text)
   const rest = [...pieces]
-  const lines = wrap(pieces.map((piece) => piece.text)).map((line) => rest.splice(0, line.length))
+  const lines = short ? [pieces] : wrap(pieces.map((piece) => piece.text)).map((line) => rest.splice(0, line.length))
   const [across, down] = settings.aspect.split(':').map(Number)
+  const classes = ['caption', `caption--${settings.captionPosition}`, `caption--${settings.captionStyle}`, down > across && 'caption--tall', short && 'caption--short']
 
   return (
-    <div ref={box} className={`caption caption--${settings.captionPosition} caption--${settings.captionStyle}${down > across ? ' caption--tall' : ''}`}>
+    <div ref={box} className={classes.filter(Boolean).join(' ')}>
       <div className="caption__text">
         {lines.map((line, row) => (
           <div key={row} dir="auto">

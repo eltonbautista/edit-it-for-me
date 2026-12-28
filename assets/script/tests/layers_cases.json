@@ -16,9 +16,9 @@
     { "name": "layers are placed one by one", "shots": [["a.mp4", 0, 90]], "layers": [["t", "a.mp4", 1, 2], ["u", "b.mp4", 0, 1], ["v", "a.mp4", 0, 0.5]], "placed": [["t", 30, 30], ["v", 0, 15]] }
   ],
   "onScreen": {
-    "about": "Placed titles are [id, style, first frame, frames], in the order of layers.json. Of one style the latest to start is shown, and the one before it comes back.",
-    "placed": [["a", "lower-third", 0, 100], ["b", "lower-third", 20, 30], ["h", "headline", 10, 30], ["c", "lower-third", 20, 10]],
-    "at": [[0, ["a"]], [10, ["h", "a"]], [20, ["h", "c"]], [30, ["h", "b"]], [40, ["b"]], [50, ["a"]], [99, ["a"]], [100, []]]
+    "about": "Placed titles are [id, style, first frame, frames], in the order of layers.json. Of those that share a place (a headline and a hook do) the latest to start is shown, and the one before it comes back.",
+    "placed": [["a", "lower-third", 0, 100], ["b", "lower-third", 20, 30], ["h", "headline", 10, 30], ["c", "lower-third", 20, 10], ["k", "hook", 30, 5]],
+    "at": [[0, ["a"]], [10, ["h", "a"]], [20, ["h", "c"]], [30, ["k", "b"]], [35, ["h", "b"]], [40, ["b"]], [50, ["a"]], [99, ["a"]], [100, []]]
   },
   "wrap": [
     { "text": "Maria Lopez", "chars": 26, "lines": ["Maria Lopez"] },
@@ -33,7 +33,13 @@
     { "id": "5", "file": "a.mp4", "start": 0, "end": 1, "kind": "media", "media": "stills/A logo #2.PNG", "from": 12.5, "placement": "corner" },
     { "id": "6", "file": "a.mp4", "start": 0, "end": 1, "kind": "angle", "show": "cameras/B #2.MOV" },
     { "id": "7", "file": "a.mp4", "start": 0, "end": 1, "kind": "angle", "show": "split" },
-    { "id": "8", "file": "a.mp4", "start": 0, "end": 1, "kind": "angle", "show": "corner" }
+    { "id": "8", "file": "a.mp4", "start": 0, "end": 1, "kind": "angle", "show": "corner" },
+    { "id": "9", "file": "a.mp4", "start": 0, "end": 1, "kind": "title", "text": "How I edit", "style": "hook" },
+    { "id": "10", "file": "a.mp4", "start": 0, "end": 1, "kind": "media", "media": "b.png", "from": 0, "placement": "popup" },
+    { "id": "11", "file": "a.mp4", "start": 0, "end": 1, "kind": "media", "media": "b.png", "from": 0, "placement": "popup", "spot": "low", "card": null },
+    { "id": "12", "file": "a.mp4", "start": 0, "end": 1, "kind": "media", "media": "b.mp4", "from": 0, "placement": "behind", "spot": "large" },
+    { "id": "13", "file": "a.mp4", "start": 0, "end": 1, "kind": "media", "media": "graphics/number-1.png", "from": 0, "placement": "behind", "spot": null, "auto": true, "card": { "look": "number", "lines": ["87%", "of people"] } },
+    { "id": "14", "file": "a.mp4", "start": 0, "end": 1, "kind": "media", "media": "b.png", "from": 0, "placement": "full", "spot": "of no use here" }
   ],
   "invalid": [
     { "why": "not an object", "layer": "title" },
@@ -63,12 +69,73 @@
     { "why": "a camera change that shows nothing", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "angle" } },
     { "why": "a camera that is not a name", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "angle", "show": 1 } },
     { "why": "a camera outside the folder", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "angle", "show": "../b.mp4" } },
-    { "why": "a placement there is none of", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "media", "media": "b.mp4", "from": 0, "placement": "middle" } }
+    { "why": "a placement there is none of", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "media", "media": "b.mp4", "from": 0, "placement": "middle" } },
+    { "why": "a popup where only a speaker can be", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "media", "media": "b.png", "from": 0, "placement": "popup", "spot": "large" } },
+    { "why": "a speaker where only a popup can be", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "media", "media": "b.png", "from": 0, "placement": "behind", "spot": "low" } },
+    { "why": "a spot that is not a word", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "media", "media": "b.png", "from": 0, "placement": "popup", "spot": 1 } },
+    { "why": "a card that is not an object", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "media", "media": "b.png", "from": 0, "placement": "popup", "card": "87%" } },
+    { "why": "a card of a look there is none of", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "media", "media": "b.png", "from": 0, "placement": "popup", "card": { "look": "pie", "lines": ["a"] } } },
+    { "why": "a card without lines", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "media", "media": "b.png", "from": 0, "placement": "popup", "card": { "look": "words" } } },
+    { "why": "a card with no lines in it", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "media", "media": "b.png", "from": 0, "placement": "popup", "card": { "look": "words", "lines": [] } } },
+    { "why": "a card with nothing on it", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "media", "media": "b.png", "from": 0, "placement": "popup", "card": { "look": "words", "lines": [" ", ""] } } },
+    { "why": "a card with a line that is not text", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "media", "media": "b.png", "from": 0, "placement": "popup", "card": { "look": "words", "lines": [87] } } },
+    { "why": "a card with too many lines", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "media", "media": "b.png", "from": 0, "placement": "popup", "card": { "look": "list", "lines": ["1", "2", "3", "4", "5", "6", "7", "8", "9"] } } },
+    { "why": "a card with a line that is too long", "layer": { "id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "media", "media": "b.png", "from": 0, "placement": "popup", "card": { "look": "words", "lines": ["xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"] } } }
   ],
   "inserts": {
-    "about": "B-roll, already placed: [id, placement, seconds into the B-roll it starts, first reel frame, frames], in the order of layers.json. Of one placement the latest to start is shown, and the one before it comes back. drawn is [id, first reel frame, frames, first frame of the B-roll], full ones first; at 30 fps.",
-    "placed": [["a", "full", 0, 0, 90], ["c", "corner", 2, 10, 40], ["b", "full", 1.5, 30, 30], ["d", "corner", 0, 10, 20], ["e", "full", 0.5, 200, 30]],
-    "drawn": [["a", 0, 30, 0], ["b", 30, 30, 45], ["a", 60, 30, 60], ["e", 200, 30, 15], ["d", 10, 20, 0], ["c", 30, 20, 80]]
+    "about": "B-roll, already placed: [id, placement, seconds into the B-roll it starts, first reel frame, frames], in the order of layers.json. Of one placement the latest to start is shown, and the one before it comes back. drawn is [id, first reel frame, frames, first frame of the B-roll], lowest first: behind, full, popup, corner; at 30 fps.",
+    "placed": [["a", "full", 0, 0, 90], ["c", "corner", 2, 10, 40], ["b", "full", 1.5, 30, 30], ["d", "corner", 0, 10, 20], ["e", "full", 0.5, 200, 30], ["p", "popup", 0, 5, 40], ["g", "behind", 0, 60, 40], ["q", "popup", 1, 15, 10], ["h", "behind", 0, 80, 40]],
+    "drawn": [["g", 60, 20, 0], ["h", 80, 40, 0], ["a", 0, 30, 0], ["b", 30, 30, 45], ["a", 60, 30, 60], ["e", 200, 30, 15], ["p", 5, 10, 0], ["q", 15, 10, 30], ["p", 25, 20, 20], ["d", 10, 20, 0], ["c", 30, 20, 80]]
+  },
+  "popup": {
+    "about": "Where a popup goes, in the reel's pixels: fitted into the part of the frame its spot has, less the text that shares its time there: the captions (their position, and short for a few words at a time) the titles at the top, and the lower third when it reaches that far to the right. Where that would leave less than a tenth of the height, the text is not kept off. titles are [style, text, second line]; lowerThird is as in corner, and none when it is left out.",
+    "cases": [
+      { "name": "a wide picture above the head", "aspect": "9:16", "resolution": 1080, "media": [1920, 1080], "spot": "top", "captions": null, "short": false, "titles": [], "box": [86, 244, 908, 510] },
+      { "name": "a tall one is as high as there is room", "aspect": "9:16", "resolution": 1080, "media": [1080, 1920], "spot": "top", "captions": "bottom", "short": true, "titles": [], "box": [356, 174, 368, 652] },
+      { "name": "a small one grows three times at most", "aspect": "9:16", "resolution": 1080, "media": [100, 100], "spot": "top", "captions": "bottom", "short": false, "titles": [], "box": [390, 350, 300, 300] },
+      { "name": "under a headline", "aspect": "9:16", "resolution": 1080, "media": [1920, 1080], "spot": "top", "captions": "bottom", "short": false, "titles": [["headline", "My day", null]], "box": [144, 380, 792, 446] },
+      { "name": "under captions at the top and the headline under those", "aspect": "9:16", "resolution": 1080, "media": [1920, 1080], "spot": "top", "captions": "top", "short": false, "titles": [["headline", "My day", null]], "box": [344, 604, 394, 222] },
+      { "name": "under an opening title of two lines", "aspect": "9:16", "resolution": 1080, "media": [1080, 1080], "spot": "top", "captions": "bottom", "short": true, "titles": [["hook", "If you want to grow on social media this year", null]], "box": [352, 448, 378, 378] },
+      { "name": "over the chest, above the captions", "aspect": "9:16", "resolution": 1080, "media": [1600, 900], "spot": "low", "captions": "bottom", "short": true, "titles": [], "box": [168, 960, 746, 420] },
+      { "name": "over the chest, under short captions in the middle", "aspect": "9:16", "resolution": 1080, "media": [1600, 900], "spot": "low", "captions": "middle", "short": true, "titles": [], "box": [240, 1044, 600, 338] },
+      { "name": "at the right of a wide reel", "aspect": "16:9", "resolution": 1080, "media": [1080, 1080], "spot": "right", "captions": "bottom", "short": false, "titles": [], "box": [1158, 130, 640, 640] },
+      { "name": "a lower third that ends to its left is no matter", "aspect": "16:9", "resolution": 1080, "media": [1080, 1080], "spot": "right", "captions": "bottom", "short": false, "titles": [], "lowerThird": 300, "box": [1158, 130, 640, 640] },
+      { "name": "above a lower third it would meet", "aspect": "16:9", "resolution": 1080, "media": [1080, 1080], "spot": "left", "captions": "bottom", "short": false, "titles": [], "lowerThird": 300, "box": [262, 130, 358, 358] }
+    ]
+  },
+  "behind": {
+    "about": "Where a picture put behind whoever talks goes, in the reel's pixels, by the spot they stand at: into the part of the frame they leave free, over a blurred copy of itself. null: it fills the frame, being of the same shape, or there being no such part.",
+    "cases": [
+      { "name": "a wide picture is a card over the head", "aspect": "9:16", "resolution": 1080, "media": [1920, 1080], "spot": "right", "box": [66, 214, 950, 534] },
+      { "name": "it is there whichever side they are on", "aspect": "9:16", "resolution": 1080, "media": [1920, 1080], "spot": "middle", "box": [66, 214, 950, 534] },
+      { "name": "one of the frame's shape fills it", "aspect": "9:16", "resolution": 1080, "media": [1080, 1920], "spot": "right", "box": null },
+      { "name": "and so does one that is nearly", "aspect": "9:16", "resolution": 1080, "media": [1000, 1700], "spot": "left", "box": null },
+      { "name": "any does behind someone as large as without it", "aspect": "9:16", "resolution": 1080, "media": [1920, 1080], "spot": "large", "box": null },
+      { "name": "in a wide reel it is beside them", "aspect": "16:9", "resolution": 1080, "media": [1000, 1000], "spot": "left", "box": [986, 86, 756, 756] },
+      { "name": "on the other side", "aspect": "16:9", "resolution": 1080, "media": [1000, 1000], "spot": "right", "box": [178, 86, 756, 756] },
+      { "name": "and has no room when they are in the middle", "aspect": "16:9", "resolution": 1080, "media": [1000, 1000], "spot": "middle", "box": null },
+      { "name": "a small one grows three times at most", "aspect": "9:16", "resolution": 1080, "media": [100, 100], "spot": "right", "box": [390, 330, 300, 300] }
+    ]
+  },
+  "opening": {
+    "about": "The title over the first seconds of the reel, by the setting hook: null none, blank the first thing said. said are [start, end, text], frames how long the reel is; title is [text, first reel frame, frames], or null for none; at 30 fps.",
+    "cases": [
+      { "name": "the first thing said", "hook": "", "said": [[0, 0.4, "This"], [0.5, 0.9, "is"], [1, 1.4, "it."], [1.5, 1.9, "And"], [2, 2.4, "more."]], "frames": 900, "title": ["This is it", 0, 120] },
+      { "name": "spaces are the same as nothing", "hook": "  ", "said": [[0, 0.4, "Hi"]], "frames": 900, "title": ["Hi", 0, 120] },
+      { "name": "words of your own, for no longer than the reel", "hook": " How I  edit ", "said": [[0, 0.4, "This"]], "frames": 60, "title": ["How I edit", 0, 60] },
+      { "name": "turned off", "hook": null, "said": [[0, 0.4, "This"]], "frames": 900, "title": null },
+      { "name": "nothing is said", "hook": "", "said": [], "frames": 900, "title": null }
+    ]
+  },
+  "settled": {
+    "about": "What is left of the graphics that came by themselves: they wait for a title at the top to be over, and what a cut leaves only a blink of is not shown. placed are [id, what (hook, headline, lower-third, popup or behind), whether it came by itself, first reel frame, frames, seconds the layer is long]; settled are [id, first reel frame, frames]; at 30 fps.",
+    "cases": [
+      { "name": "under the opening title nothing shows but what the user put there", "placed": [["t", "hook", false, 0, 120, 4], ["mine", "popup", false, 10, 60, 2], ["a", "popup", true, 30, 60, 2], ["b", "popup", true, 80, 90, 3], ["c", "behind", true, 100, 45, 1.5], ["d", "popup", true, 200, 60, 2]], "settled": [["t", 0, 120], ["mine", 10, 60], ["b", 120, 50], ["d", 200, 60]] },
+      { "name": "a headline is one too, a lower third is not", "placed": [["h", "headline", false, 0, 60, 2], ["l", "lower-third", false, 100, 60, 2], ["a", "popup", true, 0, 90, 3], ["b", "popup", true, 100, 60, 2]], "settled": [["h", 0, 60], ["l", 100, 60], ["a", 60, 30], ["b", 100, 60]] },
+      { "name": "a blink that a cut leaves", "placed": [["a", "popup", true, 0, 10, 2]], "settled": [] },
+      { "name": "a line of a list that grows fast is short by itself", "placed": [["a", "popup", true, 0, 14, 0.4667]], "settled": [["a", 0, 14]] },
+      { "name": "a short one of the user's own", "placed": [["mine", "popup", false, 0, 10, 2]], "settled": [["mine", 0, 10]] }
+    ]
   },
   "corner": {
     "about": "Where a corner picture goes, in the reel's pixels: at most 30% of the frame's width and of its height, 4% of the width from the right and the bottom, raised clear of the captions and, when one of the reel's reaches that far to the right, the lower third. lowerThird is how wide the widest line of its text is in the reel's pixels, or null for none.",
@@ -88,6 +155,17 @@
       { "name": "a short lower third in a tall reel", "aspect": "9:16", "resolution": 1080, "media": [1080, 1920], "captions": null, "lowerThird": 300, "box": [712, 1300, 324, 576] },
       { "name": "a short lower third in a square reel", "aspect": "1:1", "resolution": 720, "media": [301, 201], "captions": null, "lowerThird": 200, "box": [474, 546, 216, 144] },
       { "name": "a short lower third in a 4:5 reel", "aspect": "4:5", "resolution": 2160, "media": [500, 500], "captions": null, "lowerThird": 300, "box": [1426, 1966, 648, 648] }
+    ]
+  },
+  "inks": {
+    "about": "What the words of a graphic are written in, for a highlight colour: `on` it, and in it on a dark graphic, `bright`, or in white where it could hardly be read.",
+    "cases": [
+      { "accent": "#FFD400", "on": "#15171C", "bright": "#FFD400" },
+      { "accent": "#ff8800", "on": "#15171C", "bright": "#ff8800" },
+      { "accent": "#C02020", "on": "#FFFFFF", "bright": "#C02020" },
+      { "accent": "#000080", "on": "#FFFFFF", "bright": "#FFFFFF" },
+      { "accent": "#111111", "on": "#FFFFFF", "bright": "#FFFFFF" },
+      { "accent": "#FFFFFF", "on": "#15171C", "bright": "#FFFFFF" }
     ]
   }
 }

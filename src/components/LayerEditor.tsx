@@ -1,12 +1,14 @@
-import { useState } from 'react'
+import { useId, useState } from 'react'
 import type { FormEvent, KeyboardEvent, ReactNode } from 'react'
+import { CARD_CHARS, CARD_LINES, CARD_LOOKS, cardLines, LINES_OF } from '../core/cards'
+import type { CardLayer } from '../core/cards'
 import { clipName, nameOf } from '../core/clipName'
-import { isPicture, TITLE_CHARS } from '../core/layers'
+import { isPicture, SPOTS, spotOf, TITLE_CHARS, usualSpot } from '../core/layers'
 import { cleanText } from '../core/script'
-import type { AngleLayer, CameraAngle, MediaLayer, TitleLayer } from '../core/types'
+import type { AngleLayer, CameraAngle, Card, MediaLayer, PopupSpot, SpeakerSpot, TitleLayer } from '../core/types'
 import { useProject } from '../state/useProject'
 
-/** What the title box, the B-roll box and the camera box are given. */
+/** What the title box, the B-roll box, the graphic box and the camera box are given. */
 interface BoxProps<L> {
   /** The layer as the box opens; a new title has no text yet, and new B-roll no file. */
   layer: L
@@ -37,8 +39,10 @@ function useDraft<L>(opened: L, onDraft: (draft: L) => void) {
 }
 
 /** The frame the boxes share: what it sits on, the fields, and Save, Cancel and Remove. Escape closes it. */
-function Box({ what, isNew, on, blocked, onSubmit, onClose, onRemove, children }: {
+function Box({ what, auto = false, isNew, on, blocked, onSubmit, onClose, onRemove, children }: {
   what: string
+  /** The render placed it. */
+  auto?: boolean
   isNew: boolean
   on: string
   blocked: boolean
@@ -63,6 +67,9 @@ function Box({ what, isNew, on, blocked, onSubmit, onClose, onRemove, children }
       <p className="layer-edit__on">
         <strong>{name}</strong> on {on}
       </p>
+      {auto && (
+        <p className="layer-edit__on">It came up by itself on what is said. Once you change it, it is yours and stays as you leave it.</p>
+      )}
       {versions && (
         <p className="layer-edit__on">This {what} belongs to the footage: it shows in every version that has these words.</p>
       )}
@@ -106,10 +113,49 @@ export function TitleEditor({ layer, draft: opened, autoFocus, onDraft, onSave, 
         <select value={style} onChange={(event) => change({ style: event.target.value as TitleLayer['style'] })}>
           <option value="lower-third">Lower third</option>
           <option value="headline">Headline</option>
+          <option value="hook">White box at the top</option>
         </select>
       </label>
     </Box>
   )
+}
+
+const SPOT_NAMES: Record<PopupSpot, string> & Record<SpeakerSpot, string> = {
+  top: 'Above the head', low: 'Under the chin', left: 'On the left', right: 'On the right', middle: 'In the middle', large: 'As large as without it',
+}
+
+/** Where B-roll or a graphic goes, and the spot when there is a choice of them. Another placement has other spots. */
+function PlacementFields({ draft, change }: { draft: MediaLayer; change(part: Partial<MediaLayer>): void }) {
+  const { placement } = draft
+  const { layers } = useProject().state
+  const move = (to: MediaLayer['placement']) => change({ placement: to, spot: usualSpot(layers, { ...draft, placement: to }) })
+  return (
+    <>
+      <label>
+        Placement
+        <select value={placement} onChange={(event) => move(event.target.value as MediaLayer['placement'])}>
+          <option value="full">Full frame</option>
+          <option value="popup">Popup</option>
+          <option value="behind">Behind whoever talks</option>
+          <option value="corner">Corner</option>
+        </select>
+      </label>
+      {(placement === 'popup' || placement === 'behind') && (
+        <label>
+          {placement === 'popup' ? 'Where' : 'They stand'}
+          <select value={spotOf(draft)!} onChange={(event) => change({ spot: event.target.value as PopupSpot | SpeakerSpot })}>
+            {SPOTS[placement].map((spot) => <option key={spot} value={spot}>{SPOT_NAMES[spot]}</option>)}
+          </select>
+        </label>
+      )}
+    </>
+  )
+}
+
+/** The layer where the box has it now. */
+function placedAs<L extends MediaLayer>(layer: L, draft: MediaLayer): L {
+  const spot = spotOf(draft)
+  return { ...layer, placement: draft.placement, ...(spot && { spot }) }
 }
 
 /** The form B-roll is chosen in, from the videos and pictures in the folder. */
@@ -124,11 +170,11 @@ export function MediaEditor({ layer, draft: opened, media, autoFocus, onDraft, o
 
   const save = () => {
     if (!chosen) return setRefused(true)
-    onSave({ ...layer, media: chosen, from: draft.from, placement: draft.placement })
+    onSave({ ...placedAs(layer, draft), media: chosen, from: draft.from })
   }
 
   return (
-    <Box what="B-roll" {...box} onSubmit={save}>
+    <Box what="B-roll" auto={layer.auto} {...box} onSubmit={save}>
       {media.length === 0 && !chosen ? (
         <p className="layer-edit__none">Put a video or picture in the folder first, then pick it here.</p>
       ) : (
@@ -141,13 +187,7 @@ export function MediaEditor({ layer, draft: opened, media, autoFocus, onDraft, o
           </select>
         </label>
       )}
-      <label>
-        Placement
-        <select value={draft.placement} onChange={(event) => change({ placement: event.target.value as MediaLayer['placement'] })}>
-          <option value="full">Full frame</option>
-          <option value="corner">Corner</option>
-        </select>
-      </label>
+      <PlacementFields draft={draft} change={change} />
       {chosen && !isPicture(chosen) && (
         <label>
           Start at (seconds in)
@@ -158,6 +198,47 @@ export function MediaEditor({ layer, draft: opened, media, autoFocus, onDraft, o
             }} />
         </label>
       )}
+    </Box>
+  )
+}
+
+/** The form a graphic is written in: what kind it is, and its words, a line for each part of it. */
+export function CardEditor({ layer, draft: opened, autoFocus, onDraft, onSave, ...box }: BoxProps<CardLayer>) {
+  const [draft, change] = useDraft(opened, onDraft)
+  const { look } = draft.card
+  // the draft holds the lines as typed; what is saved is cleaned
+  const text = draft.card.lines.join('\n')
+  const lines = cardLines(text, look)
+  const [refused, setRefused] = useState(false)
+  const tooMany = lines.length > CARD_LINES
+  const helpId = useId()
+  const changeCard = (part: Partial<Card>) => change({ card: { ...draft.card, ...part } })
+
+  const save = () => {
+    if (lines.length === 0 || tooMany) return setRefused(true)
+    onSave({ ...placedAs(layer, draft), card: { ...layer.card, look, lines } })
+  }
+
+  return (
+    <Box what="graphic" auto={layer.auto} {...box} onSubmit={save}>
+      <label>
+        Kind
+        <select value={look} onChange={(event) => changeCard({ look: event.target.value as Card['look'] })}>
+          {CARD_LOOKS.map((each) => <option key={each} value={each}>{LINES_OF[each].name}</option>)}
+        </select>
+      </label>
+      <PlacementFields draft={draft} change={change} />
+      <label className="layer-edit__files">
+        Words
+        <textarea rows={4} autoFocus={autoFocus} maxLength={CARD_LINES * (CARD_CHARS + 1)} value={text}
+          aria-invalid={tooMany || (refused && lines.length === 0)} aria-describedby={helpId}
+          onChange={(event) => changeCard({ lines: event.target.value.split('\n') })} />
+      </label>
+      <p className="layer-edit__none" id={helpId}>
+        {LINES_OF[look].lines}
+        {layer.auto && ' If something was heard wrong, correct the word in the script instead: the next render changes every graphic it is in.'}
+      </p>
+      {tooMany && <p className="layer-edit__none" role="alert">A graphic has {CARD_LINES} lines at most.</p>}
     </Box>
   )
 }

@@ -80,4 +80,8 @@ describe('the same cases as script.py', () => {
   it('gives a short the same options', () => {
     expect(shortSettings(DEFAULT_SETTINGS)).toEqual({ ...DEFAULT_SETTINGS, ...keep.shortSettings })
   })
+
+  it.each(keep.shortHooks as [string | null, string | null][])('opens a short with its own first words, not the title %j of the main video', (main, hook) => {
+    expect(shortSettings({ ...DEFAULT_SETTINGS, hook: main }).hook).toBe(hook)
+  })
 })
