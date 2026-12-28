@@ -25,6 +25,16 @@ is written twice, in Python and in `src/core/`, and pinned by the shared cases i
 - `.venv/bin/python -m pytest assets/script/tests -v` test the scripts (one-time: `python3 -m venv .venv && .venv/bin/pip install -r assets/script/requirements.txt`)
 - `python3 assets/script/reel.py FOLDER [--watch] [--look above|behind]` make the reel and the shorts: first cut if none, beat sync, transcribe, pick cameras, place graphics, reframe, render, captions, narration, mix (`--look` sets the creator look and keeps it in the settings)
 
+## Testing
+
+1. While building, run only the tests a change can break: `test_<script>.py` for each script you changed (where there is
+   none, the tests that import it) and the tests of the scripts that use it. For example
+   `.venv/bin/python -m pytest assets/script/tests/test_popups.py`. That takes seconds, the whole Python set 6 minutes.
+   `npm test` takes 20 seconds, so run it whole. A change to a `*_cases.json` needs both.
+2. Run everything once a feature is finished, before the review by Gemini, and again if its findings led to changes: the
+   whole Python set, `npm test`, `npm run lint`, `npm run build` and `npm run e2e`. A small fix needs everything once.
+   Never call work done on the tests of the changed files alone.
+
 ## Constraints
 
 - React + Vite + TypeScript with `"strict": true`; Chromium-based browsers only (File System Access API).
