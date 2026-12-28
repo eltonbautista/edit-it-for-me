@@ -1,5 +1,6 @@
+import shared from '../../assets/script/tests/settings_cases.json'
 import { DEFAULT_SETTINGS } from '../core/types'
-import { parseSettings, parseStyle, parseSummary } from './parse'
+import { parseSettings, parseStatus, parseStyle, parseSummary } from './parse'
 
 describe('parseSummary', () => {
   const clip = {
@@ -56,6 +57,50 @@ describe('parseSettings', () => {
   })
 })
 
+describe('parseSettings: speakers', () => {
+  it('works it out unless a number is given', () => {
+    expect(parseSettings('{}').speakers).toBeNull()
+    expect(parseSettings('{"speakers":null}').speakers).toBeNull()
+    expect(parseSettings('{"speakers":3}').speakers).toBe(3)
+  })
+
+  it.each(['0', '-1', '2.5', '"2"', 'true'])('refuses %s', (bad) => {
+    expect(() => parseSettings(`{"speakers":${bad}}`)).toThrow('"speakers"')
+  })
+})
+
+describe('parseSettings: shape, size, first cut and language', () => {
+  it('reads them', () => {
+    const chosen = { aspect: '4:5', resolution: 2160, fps: 24, firstCut: 'highlights', language: 'fr' } as const
+    expect(parseSettings(JSON.stringify(chosen))).toEqual({ ...DEFAULT_SETTINGS, ...chosen })
+  })
+
+  it.each(['{"aspect":"3:2"}', '{"resolution":480}', '{"resolution":"1080"}', '{"fps":29.97}', '{"firstCut":"all"}', '{"language":5}'])(
+    'refuses %s by name',
+    (text) => {
+      expect(() => parseSettings(text)).toThrow(`"${text.split('"')[1]}"`)
+    },
+  )
+})
+
+describe('parseStatus', () => {
+  const status = { state: 'working', message: 'Rendering 3 cuts...', updated: 1700000000000 }
+
+  it('reads what reel.py writes', () => {
+    expect(parseStatus(JSON.stringify(status))).toEqual(status)
+  })
+
+  it.each([
+    ['broken JSON', '{"state":"wor'],
+    ['not an object', '[]'],
+    ['an unknown state', JSON.stringify({ ...status, state: 'asleep' })],
+    ['a missing message', '{"state":"idle","updated":1}'],
+    ['a time that is not a number', JSON.stringify({ ...status, updated: 'now' })],
+  ])('counts %s as no status', (_name, text) => {
+    expect(parseStatus(text)).toBeNull()
+  })
+})
+
 describe('parseStyle', () => {
   const good = {
     source: 'https://x.y/v', title: 'A reel', duration: 20, width: 1080, height: 1920, shots: [2, 3],
@@ -76,5 +121,87 @@ describe('parseStyle', () => {
     expect(() => parseStyle(JSON.stringify({ ...good, pace: { ...good.pace, trend: 'wobbly' } }))).toThrow(/style\.json/)
     expect(() => parseStyle(JSON.stringify({ ...good, shots: [1, 'x'] }))).toThrow(/style\.json/)
     expect(() => parseStyle('nope')).toThrow(/style\.json is not valid JSON/)
+  })
+})
+
+describe('parseSettings: caption look', () => {
+  it('reads style, position and colour', () => {
+    const chosen = { captionStyle: 'box', captionPosition: 'top', captionColor: '#00ff9A' } as const
+    expect(parseSettings(JSON.stringify(chosen))).toMatchObject(chosen)
+  })
+
+  it.each(['{"captionStyle":"neon"}', '{"captionPosition":"left"}', '{"captionColor":"yellow"}', '{"captionColor":"#FFD40"}', '{"captionColor":5}'])(
+    'refuses %s',
+    (text) => expect(() => parseSettings(text)).toThrow(/invalid value/),
+  )
+})
+
+describe('parseSettings: Studio Sound', () => {
+  it('is off unless the file says otherwise', () => {
+    expect(parseSettings('{}').studioSound).toBe(false)
+    expect(parseSettings('{"studioSound":true}').studioSound).toBe(true)
+  })
+
+  it('refuses anything but true or false', () => {
+    expect(() => parseSettings('{"studioSound":"yes"}')).toThrow('"studioSound"')
+  })
+})
+
+describe('parseSettings: cameras', () => {
+  it('has none, and lays them out by itself, unless said', () => {
+    expect(parseSettings('{}').angles).toEqual([])
+    expect(parseSettings('{}').angleLayout).toBe('auto')
+  })
+
+  it('reads the cameras in order, with no speaker as null', () => {
+    const text = '{"angles":[{"file":"a.mp4","speaker":"Speaker 1"},{"file":"cams/b.mp4"}],"angleLayout":"corner"}'
+    expect(parseSettings(text).angles).toEqual([
+      { file: 'a.mp4', speaker: 'Speaker 1' },
+      { file: 'cams/b.mp4', speaker: null },
+    ])
+    expect(parseSettings(text).angleLayout).toBe('corner')
+  })
+
+  it.each([
+    '{"file":"a.mp4"}',
+    '["a.mp4"]',
+    '[{}]',
+    '[{"file":""}]',
+    '[{"file":"a\\u0000.mp4"}]',
+    '[{"file":"\\ud800.mp4"}]',
+    `[{"file":"${'x'.repeat(501)}"}]`,
+    '[{"file":"a.mp4","speaker":2}]',
+    '[{"file":"1"},{"file":"2"},{"file":"3"},{"file":"4"},{"file":"5"}]',
+    '[{"file":"a.mp4"},{"file":"./a.mp4"}]',
+  ])('refuses %s', (angles) => {
+    expect(() => parseSettings(`{"angles":${angles}}`)).toThrow('"angles"')
+  })
+
+  it('refuses a layout there is none of', () => {
+    expect(() => parseSettings('{"angleLayout":"grid"}')).toThrow('"angleLayout"')
+  })
+})
+
+describe('parseSettings: background', () => {
+  it.each([null, 'blur', '#20c040', 'room.jpg', 'sets/The Room.PNG'])('reads %s', (background) => {
+    expect(parseSettings(JSON.stringify({ background })).background).toBe(background)
+  })
+
+  it.each(['', '#123', 'red', 'movie.mp4', 'a\u0000.png', '.png', 5, true])('refuses %s', (background) => {
+    expect(() => parseSettings(JSON.stringify({ background }))).toThrow(/"background"/)
+  })
+})
+
+describe('parseSummary: a clip without its lists', () => {
+  it('gives it empty ones, so the notes have something to read', () => {
+    const summary = parseSummary('{"version":1,"clips":[{"file":"a.mp4"},{"file":"b.mp4","transcript":[null],"scenes":"x"}]}')
+    expect(summary.clips.map((clip) => [clip.transcript, clip.scenes])).toEqual([[[], []], [[], []]])
+  })
+})
+
+describe('parseSettings: as reel.py does', () => {
+  it.each(shared.cases)('$settings', ({ settings, ok }) => {
+    if (ok) expect(() => parseSettings(settings)).not.toThrow()
+    else expect(() => parseSettings(settings)).toThrow(/reel\.settings\.json/)
   })
 })

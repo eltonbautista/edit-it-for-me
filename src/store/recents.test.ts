@@ -33,9 +33,12 @@ describe('recent folders', () => {
     expect(await names()).toEqual(['a', 'c', 'b'])
   })
 
-  it('forgets a folder by name', async () => {
+  it('forgets the folder asked for', async () => {
     for (const n of ['a', 'b', 'c']) await saveRecent(handle(n))
-    await forgetRecent('b')
+    const [, b] = await listRecents()
+    await forgetRecent(b.id)
     expect(await names()).toEqual(['c', 'a'])
+    await saveRecent(handle('other'))
+    expect(await names()).toEqual(['other', 'c', 'a'])
   })
 })

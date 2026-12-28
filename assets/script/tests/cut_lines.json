@@ -1,0 +1,16 @@
+{
+  "about": "cuts.txt as the app (src/core/cutsFile.ts) and reel_maker.py read it. Read by test_settings.py and src/core/cutsFile.test.ts. cuts is [file, start, end] with file as both find it, or null when refused. Where they differ, \"reel\" says what reel_maker.py does: the app may refuse what reel_maker reads, never the other way (but for a byte-order mark, which the app takes away when it writes).",
+  "cases": [
+    {"name": "comments, blank lines and Windows line ends", "text": "# note\r\n\r\na.mp4 1 2\r\n", "cuts": [["a.mp4", 1, 2]]},
+    {"name": "spaces in a name, minutes and end", "text": "my clip  2.mp4 0:03.5 1:00:01\nb.mp4 2 end\n", "cuts": [["my clip  2.mp4", 3.5, 3601], ["b.mp4", 2, null]]},
+    {"name": "a name that starts with #", "text": "./#1 take.mp4 1 2\n", "cuts": [["#1 take.mp4", 1, 2]]},
+    {"name": "a name that starts with a space", "text": "./ a.mp4 1 2\n", "cuts": [[" a.mp4", 1, 2]]},
+    {"name": "too few parts", "text": "a.mp4 1\n", "cuts": null},
+    {"name": "a time that is none", "text": "a.mp4 one 2\n", "cuts": null},
+    {"name": "a byte-order mark", "text": "\ufeffa.mp4 1 2\n", "cuts": [["a.mp4", 1, 2]], "reel": null},
+    {"name": "a line separator inside a comment", "text": "# one\u2028two\na.mp4 1 2\n", "cuts": null},
+    {"name": "a line separator between cuts", "text": "a.mp4 1 2\u2028b.mp4 3 4\n", "cuts": null, "reel": [["a.mp4", 1, 2], ["b.mp4", 3, 4]]},
+    {"name": "old Mac line ends", "text": "a.mp4 1 2\rb.mp4 3 4\r", "cuts": null, "reel": [["a.mp4", 1, 2], ["b.mp4", 3, 4]]},
+    {"name": "a form feed", "text": "a.mp4 1 2\f\n", "cuts": null, "reel": [["a.mp4", 1, 2]]}
+  ]
+}

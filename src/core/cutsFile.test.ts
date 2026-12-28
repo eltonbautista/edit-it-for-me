@@ -1,3 +1,5 @@
+import shared from '../../assets/script/tests/cut_lines.json'
+import { nameOf } from './clipName'
 import { parseCuts, serializeCuts } from './cutsFile'
 import type { CutsDoc } from './types'
 
@@ -153,5 +155,32 @@ describe('keeping the file as Claude wrote it', () => {
   it('moves a cut together with its comments', () => {
     const { doc } = parseCuts('# A\na.mov 1 2\n# B\nb.mov 3 4\n')
     expect(serializeCuts({ ...doc, cuts: [doc.cuts[1], doc.cuts[0]] })).toBe('# B\nb.mov 3 4\n# A\na.mov 1 2\n')
+  })
+})
+
+it('writes a time finer than hundredths in full, so changing one edge of a line leaves the other where it was', () => {
+  const { doc } = parseCuts('a.mp4 8.502 9.191\n')
+  const written = serializeCuts({ ...doc, cuts: [{ ...doc.cuts[0], end: 12 }] })
+  expect(written).toBe('a.mp4 0:08.502 0:12.00\n')
+  expect(parseCuts(written).doc.cuts[0].start).toBe(8.502)
+})
+
+describe('cut lines, as reel_maker.py reads them too', () => {
+  it.each(shared.cases)('$name', ({ text, cuts }) => {
+    const { doc, errors } = parseCuts(text)
+    if (cuts === null) expect(errors).not.toEqual([])
+    else expect([errors, doc.cuts.map((cut) => [nameOf(cut.file), cut.start, cut.end])]).toEqual([[], cuts])
+  })
+
+  it.each(['#1 take.mp4', ' a.mp4', 'my  clip.mp4', 'café #2.mp4'])('writes %j so that it reads back as the same clip', (file) => {
+    const written = serializeCuts({ cuts: [{ id: '1', file, start: 1, end: 2 }], trailingComments: [] })
+    const { doc, errors } = parseCuts(written)
+    expect([errors, doc.cuts.map((cut) => cut.file)]).toEqual([[], [file]])
+    expect(serializeCuts(doc)).toBe(written)
+  })
+
+  it('writes no byte-order mark back', () => {
+    const { doc } = parseCuts('\ufeffa.mp4 1 2\n')
+    expect(serializeCuts(doc)).toBe('a.mp4 1 2\n')
   })
 })

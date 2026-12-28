@@ -21,9 +21,20 @@ import argparse
 import json
 import sys
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Tuple
+from typing import Callable, Dict, List, Optional
 
-from reel_maker import HDR_TRANSFERS, VIDEO_EXTS, run
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import reel  # noqa: E402
+
+if __name__ == "__main__":
+    reel.use_project_python(__file__)   # before the imports below, which need what is in .venv
+
+import layers  # noqa: E402
+import media  # noqa: E402
+import models  # noqa: E402
+import settings  # noqa: E402
+from reel_maker import HDR_TRANSFERS, run  # noqa: E402
+from render import display_size, replacing  # noqa: E402
 
 SUMMARY_VERSION = 1
 CACHE_NAME = ".summary-cache.json"
@@ -32,15 +43,6 @@ Transcriber = Callable[[Path], List[dict]]
 
 
 # ---------------------------------------------------------------- probing
-
-def display_size(stream: dict) -> Tuple[int, int]:
-    """Width and height as the clip is shown: phone clips stored sideways carry a rotation flag."""
-    width, height = int(stream["width"]), int(stream["height"])
-    for side_data in stream.get("side_data_list", []):
-        if "rotation" in side_data and abs(int(side_data["rotation"])) % 180 == 90:
-            return height, width
-    return width, height
-
 
 def probe_clip(path: Path) -> dict:
     out = run(["ffprobe", "-v", "error",
@@ -54,7 +56,7 @@ def probe_clip(path: Path) -> dict:
         raise RuntimeError(f"{path.name} has no video stream")
     width, height = display_size(video)
     return {
-        "duration": round(float(data["format"].get("duration", 0)), 2),
+        "duration": round(float(data["format"].get("duration") or media.length(path)), 2),
         "width": width,
         "height": height,
         "hdr": video.get("color_transfer") in HDR_TRANSFERS,
@@ -80,11 +82,12 @@ def make_whisper_transcriber(model_name: str) -> Transcriber:
     def transcribe(path: Path) -> List[dict]:
         if "model" not in holder:
             try:
-                from faster_whisper import WhisperModel
+                holder["model"] = models.whisper(model_name)
             except ImportError:
                 sys.exit("faster-whisper is not installed. Run: pip install faster-whisper "
                          "(or pass --no-transcript to skip transcripts).")
-            holder["model"] = WhisperModel(model_name, compute_type="int8")
+            except models.NoModel as err:
+                sys.exit(f"{err} (or pass --no-transcript to skip transcripts).")
         segments, _ = holder["model"].transcribe(str(path))  # type: ignore[attr-defined]
         return [{"start": round(s.start, 2), "end": round(s.end, 2), "text": s.text.strip()}
                 for s in segments]
@@ -133,6 +136,8 @@ def cache_key(path: Path) -> str:
 
 
 def load_cache(folder: Path) -> dict:
+    if (folder / CACHE_NAME).is_symlink():
+        return {}
     try:
         return json.loads((folder / CACHE_NAME).read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -140,12 +145,28 @@ def load_cache(folder: Path) -> dict:
 
 
 def save_cache(folder: Path, cache: dict) -> None:
-    (folder / CACHE_NAME).write_text(json.dumps(cache), encoding="utf-8")
+    with replacing(folder / CACHE_NAME) as part:
+        part.write_text(json.dumps(cache), encoding="utf-8")
+
+
+def clips_of(folder: Path) -> List[Path]:
+    """
+    The footage, as reel.py sees it: not renders, nor what the settings or layers.json name as something else. A file
+    of those that can't be read is warned about and left out of the reckoning.
+    """
+    def read(load, without):
+        try:
+            return load(folder)
+        except (SystemExit, OSError, ValueError) as err:
+            print(f"warning: {err}", file=sys.stderr)
+            return without
+
+    s = read(settings.load, settings.DEFAULTS)
+    return media.footage(folder, layers.not_footage(s, read(layers.load, [])))
 
 
 def run_summary(folder: Path, scene_threshold: float, transcribe: Optional[Transcriber]) -> List[dict]:
-    paths = sorted(f for f in folder.iterdir()
-                   if f.is_file() and f.suffix.lower() in VIDEO_EXTS and not f.name.startswith("."))
+    paths = media.playable(clips_of(folder), lambda note: print(settings.shown(note)))
     if not paths:
         sys.exit(f"No video clips found in {folder}")
 
@@ -154,23 +175,24 @@ def run_summary(folder: Path, scene_threshold: float, transcribe: Optional[Trans
         key = cache_key(path)
         entry = cache.get(key)
         # A cached clip is reused only if it was made with the same threshold and transcript choice.
-        if entry and entry.get("threshold") == scene_threshold and entry.get("transcribed") == (transcribe is not None):
+        if (entry and entry.get("threshold") == scene_threshold and entry.get("transcribed") == (transcribe is not None)
+                and entry["clip"]["duration"]):   # 0: made before a recording's length could be read
             clip = entry["clip"]
         else:
             try:
                 clip = summarize_clip(path, scene_threshold, transcribe)
             except RuntimeError as err:
-                print(f"warning: skipping {path.name}: {err}", file=sys.stderr)
+                print(settings.shown(f"warning: skipping {path.name}: {err}"), file=sys.stderr)
                 continue
         fresh[key] = {"threshold": scene_threshold, "transcribed": transcribe is not None, "clip": clip}
         clips.append(clip)
-        print(f"[{i}/{len(paths)}] {path.name}")
+        print(settings.shown(f"[{i}/{len(paths)}] {path.name}"))
 
     save_cache(folder, fresh)
-    (folder / "summary.json").write_text(
-        json.dumps({"version": SUMMARY_VERSION, "clips": clips}, indent=2, ensure_ascii=False) + "\n",
-        encoding="utf-8")
-    (folder / "summary.txt").write_text(format_summary_txt(clips) + "\n", encoding="utf-8")
+    summary = json.dumps({"version": SUMMARY_VERSION, "clips": clips}, indent=2, ensure_ascii=False)
+    for name, text in (("summary.json", summary), ("summary.txt", format_summary_txt(clips))):
+        with replacing(folder / name) as part:
+            part.write_text(text + "\n", encoding="utf-8")
     return clips
 
 
@@ -185,6 +207,7 @@ def main() -> None:
 
     if not args.folder.is_dir():
         sys.exit(f"{args.folder} is not a folder")
+    args.folder = args.folder.resolve()   # full paths, so no file's name is taken for a network address
     transcribe = None if args.no_transcript else make_whisper_transcriber(args.model)
     clips = run_summary(args.folder, args.scene_threshold, transcribe)
     print(f"Done: {len(clips)} clip(s) -> {args.folder / 'summary.txt'}")

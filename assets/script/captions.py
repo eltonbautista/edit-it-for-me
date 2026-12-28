@@ -1,28 +1,33 @@
 #!/usr/bin/env python3
 """
-captions.py - transcribe what is said with Whisper and burn it into the video as subtitles.
+captions.py - what is said, as captions on the reel; and the Whisper that hears it.
 
 Whisper happily "hears" words in wind and engine noise, so every segment is checked before it is used: Whisper's
 own confidence numbers, whether the text is mostly one writing system, and whether it has real letters at all.
-What survives is grouped into short two-line captions, drawn as images (this ffmpeg has no text filters) and
-overlaid on the picture. The sound is untouched.
+The transcripts keep what survives. reel_words() picks the words the reel plays, group_words() makes short two-line
+captions of them, and caption_track() draws those as images (this ffmpeg has no text filters) for render.py.
 
-Usage:
-  python3 captions.py reel.mp4 -o reel_captioned.mp4 [--language en] [--model small]
+Run as a program it is only the child process of make_transcriber().
 """
 import argparse
+import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import tempfile
 import unicodedata
 from collections import Counter
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Dict, List, Optional, Sequence
+from typing import Callable, Dict, List, Mapping, Optional, Sequence, Tuple
 
-from PIL import Image, ImageDraw, ImageFont
+from PIL import Image, ImageDraw, ImageFont, features
+
+import models
+from settings import printable
+from render import Format, Shot, Track, cached, round_half_up, replacing
 
 NO_SPEECH_MAX = 0.6      # Whisper's own "this is not speech" probability
 LOGPROB_MIN = -1.0       # Whisper's average confidence in its words
@@ -41,7 +46,10 @@ FONTS = [
     "/Library/Fonts/Arial Bold.ttf",
     "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
 ]
-BATCH = 40               # captions overlaid per ffmpeg pass
+WIDE_FONT = "/System/Library/Fonts/Supplemental/Arial Unicode.ttf"
+ARIAL_SCRIPTS = {"LATIN", "GREEK", "CYRILLIC", "HEBREW", "ARABIC"}   # other letters need WIDE_FONT
+MAX_SHOWN = 80           # characters; only a very long "word" reaches this
+LOOK = 1                 # raise when captions are drawn differently, so cached images are drawn again
 
 
 @dataclass
@@ -49,6 +57,7 @@ class Word:
     start: float
     end: float
     text: str
+    speaker: Optional[str] = None   # who says it, when the transcript names them
 
 
 @dataclass
@@ -56,6 +65,7 @@ class Caption:
     start: float
     end: float
     text: str
+    words: Tuple[str, ...] = field(default=(), compare=False)   # what text was joined from: where it may wrap
 
 
 Transcriber = Callable[[Path], List[dict]]
@@ -108,15 +118,36 @@ def usable(segment: dict) -> bool:
     return script_mix(text) == 0.0
 
 
+# written without spaces between words, so there Whisper gives no word a leading one
+UNSPACED_SCRIPTS = {"CJK", "THAI", "LAO", "MYANMAR", "KHMER", "TIBETAN"}
+
+
+def _whole_words(segment: dict) -> List[Word]:
+    """
+    A segment's timed words. Whisper starts each with a space, and gives the rest of "o'clock" or "well-known" as a
+    word without one, which is joined to the word before.
+    """
+    spaced = not any(_script(c) in UNSPACED_SCRIPTS for c in segment["text"] if c.isalpha())
+    out: List[Word] = []
+    for w in segment["words"]:
+        text = w["word"].strip()
+        if not text:
+            continue
+        if spaced and out and not w["word"][0].isspace():
+            out[-1] = Word(out[-1].start, w["end"], out[-1].text + text)
+        else:
+            out.append(Word(w["start"], w["end"], text))
+    return out
+
+
 def words_of(segments: Sequence[dict]) -> List[Word]:
     """The words of the usable segments, in order. A segment without word timings becomes one word per segment."""
     out: List[Word] = []
     for seg in segments:
         if not usable(seg):
             continue
-        timed = seg.get("words") or []
-        if timed:
-            out += [Word(w["start"], w["end"], w["word"].strip()) for w in timed if w["word"].strip()]
+        if seg.get("words"):
+            out += _whole_words(seg)
         else:
             out.append(Word(seg["start"], seg["end"], seg["text"].strip()))
     return out
@@ -124,39 +155,70 @@ def words_of(segments: Sequence[dict]) -> List[Word]:
 
 # ---------------------------------------------------------------- caption text
 
-def wrap(text: str, max_chars: int = MAX_CHARS) -> List[str]:
-    """Breaks text into lines of about max_chars, balanced so two lines have similar lengths."""
-    words = text.split()
-    if len(text) <= max_chars or len(words) < 2:
-        return [text]
-    best, best_gap = [text], len(text)
+# the scripts written without spaces between words; the same ranges as joinWords in src/core/captions.ts
+_UNSPACED = re.compile("[\u0e00-\u109f\u1780-\u17ff\u3000-\u30ff\u31f0-\u31ff\u3400-\u4dbf\u4e00-\u9fff"
+                       "\uf900-\ufaff\uff00-\uff9f\U00020000-\U0003ffff]")
+
+
+def separator(left: str, right: str) -> str:
+    """What goes between two words: nothing where both sides of the join are written without spaces."""
+    return "" if _UNSPACED.match(left[-1:]) and _UNSPACED.match(right[:1]) else " "
+
+
+def join_words(words: Sequence[str]) -> str:
+    out = ""
+    for word in words:
+        out += (separator(out, word) if out else "") + word
+    return out
+
+
+def wrap_words(words: Sequence[str], max_chars: int = MAX_CHARS,
+               between: Callable[[str, str], str] = separator) -> List[List[str]]:
+    """Breaks words into lines of about max_chars, balanced so two lines have similar lengths."""
+    words = list(words)
+    gaps = [len(between(a, b)) for a, b in zip(words, words[1:])]
+    total = sum(map(len, words)) + sum(gaps)
+    if total <= max_chars or len(words) < 2:
+        return [words]
+    split, best_gap = None, total
+    first = len(words[0])   # the length of the first line; counted, not joined, so an enormous text is still quick
     for i in range(1, len(words)):
-        a, b = " ".join(words[:i]), " ".join(words[i:])
-        gap = abs(len(a) - len(b))
-        if max(len(a), len(b)) <= max_chars * 1.25 and gap < best_gap:
-            best, best_gap = [a, b], gap
-    return best
+        second = total - first - gaps[i - 1]
+        gap = abs(first - second)
+        if max(first, second) <= max_chars * 1.25 and gap < best_gap:
+            split, best_gap = i, gap
+        first += gaps[i - 1] + len(words[i])
+    return [words] if split is None else [words[:split], words[split:]]
+
+
+def wrap(text: str, max_chars: int = MAX_CHARS) -> List[str]:
+    """wrap_words for text as it was typed (a title): it breaks at its spaces, which stay."""
+    if len(text) <= max_chars or len(text.split()) < 2:
+        return [text]
+    return [" ".join(line) for line in wrap_words(text.split(), max_chars, lambda a, b: " ")]
 
 
 def group_words(words: Sequence[Word], max_chars: int = MAX_CHARS, max_lines: int = MAX_LINES,
                 max_seconds: float = MAX_SECONDS, max_gap: float = MAX_GAP) -> List[Caption]:
-    """Words into captions: a caption ends at a pause, at the end of a sentence, or when it is full."""
+    """Words into captions: a caption ends at a pause, at the end of a sentence, at another speaker, or when full."""
     captions: List[Caption] = []
     current: List[Word] = []
 
     def flush() -> None:
         if current:
-            captions.append(Caption(current[0].start, current[-1].end, " ".join(w.text for w in current)))
+            said = tuple(w.text for w in current)
+            captions.append(Caption(current[0].start, current[-1].end, join_words(said), said))
             current.clear()
 
     for w in words:
         if current:
-            joined = " ".join(x.text for x in current) + " " + w.text
+            joined = join_words([x.text for x in current] + [w.text])
             too_long = len(joined) > max_chars * max_lines
             too_slow = w.end - current[0].start > max_seconds
             paused = w.start - current[-1].end > max_gap
             sentence_over = current[-1].text.endswith((".", "?", "!")) and len(current) >= 2
-            if too_long or too_slow or paused or sentence_over:
+            another = current[-1].speaker and w.speaker and w.speaker != current[-1].speaker
+            if too_long or too_slow or paused or sentence_over or another:
                 flush()
         current.append(w)
     flush()
@@ -165,52 +227,95 @@ def group_words(words: Sequence[Word], max_chars: int = MAX_CHARS, max_lines: in
 
 # ---------------------------------------------------------------- Whisper
 
-def whisper_segments(path: Path, model_name: str, language: Optional[str]) -> List[dict]:
+def whisper_segments(path: Path, model_name: str, language: Optional[str], prompt: Optional[str] = None) -> List[dict]:
     """Runs Whisper (faster-whisper, on this machine) in THIS process. make_transcriber() runs it in a child instead."""
     try:
-        from faster_whisper import WhisperModel
+        model = models.whisper(model_name)
     except ImportError:
         sys.exit("captions need faster-whisper: pip install -r assets/script/requirements.txt")
-    try:
-        model = WhisperModel(model_name, compute_type="int8", local_files_only=True)
-    except Exception:
-        print(f"Downloading the Whisper '{model_name}' model (once; it is kept for next time)...", file=sys.stderr)
-        model = WhisperModel(model_name, compute_type="int8")
+    # hotwords, not initial_prompt: without conditioning on earlier text, initial_prompt only reaches the first 30 s
     segments, info = model.transcribe(str(path), language=language, word_timestamps=True, vad_filter=True,
-                                      condition_on_previous_text=False)
+                                      condition_on_previous_text=False, hotwords=prompt)
     if language is None and info.language_probability < LANGUAGE_MIN:
         return []   # Whisper could not even tell what language it is: there is no speech to caption
-    return [{"start": s.start, "end": s.end, "text": s.text, "no_speech_prob": s.no_speech_prob,
+    return [{"start": s.start, "end": s.end, "text": s.text, "language": info.language, "no_speech_prob": s.no_speech_prob,
              "avg_logprob": s.avg_logprob, "compression_ratio": s.compression_ratio,
              "words": [{"start": w.start, "end": w.end, "word": w.word} for w in (s.words or [])]}
             for s in segments]
 
 
-def make_transcriber(model_name: str = "small", language: Optional[str] = None) -> Transcriber:
+NO_MODEL = 3   # the child's exit status when there is no model to hear with
+_no_model: Dict[str, str] = {}   # why, for each model this run could not get: it is asked for once
+
+
+def make_transcriber(model_name: str = "small", language: Optional[str] = None,
+                     prompt: Optional[str] = None) -> Transcriber:
     """
     Whisper in a child process. OpenCV (used by reframe.py and junk.py) and Whisper's audio library each bundle
     the same macOS framework, and loading both in one process can crash it, so they never share one.
     """
     def transcribe(path: Path) -> List[dict]:
-        cmd = [sys.executable, str(Path(__file__).resolve()), "--segments-json", str(path), "--model", model_name]
+        if model_name in _no_model:
+            raise RuntimeError(_no_model[model_name])
+        cmd = [sys.executable, str(Path(__file__).resolve()), str(path), "--model", model_name]
         if language:
             cmd += ["--language", language]
+        if prompt:
+            cmd += ["--prompt", prompt]
         env = dict(os.environ, PYTHONWARNINGS="ignore", CT2_VERBOSE="0")
-        result = subprocess.run(cmd, capture_output=True, text=True, env=env)
-        if result.returncode:
-            raise RuntimeError(f"Whisper failed:\n{result.stderr.strip()[-800:]}")
-        for line in result.stderr.splitlines():
-            if line.startswith("Downloading"):
-                print(line)
-        return json.loads(result.stdout)
+        errors = []
+        with tempfile.TemporaryFile("w+") as out:
+            with subprocess.Popen(cmd, stdout=out, stderr=subprocess.PIPE, text=True, env=env) as child:
+                try:
+                    for line in child.stderr:
+                        if line.startswith("Downloading"):
+                            print(line, end="", flush=True)   # as it starts, not when it is over
+                        errors.append(line)
+                except BaseException:   # Ctrl+C: the child goes too
+                    child.kill()
+                    raise
+            said = "".join(errors).strip()
+            if child.returncode == NO_MODEL:
+                _no_model[model_name] = f"{said.splitlines()[-1]}. {models.AGAIN}"
+                raise RuntimeError(_no_model[model_name])
+            if child.returncode:
+                raise RuntimeError(f"Whisper failed:\n{said[-800:]}")
+            out.seek(0)
+            return json.loads(out.read())
 
     return transcribe
 
 
+# ---------------------------------------------------------------- the words of the reel
+
+def reel_words(shots: Sequence[Shot], transcripts: Mapping[str, dict], fps: int) -> List[Word]:
+    """
+    The words the reel says, in its order and timed from its start. `transcripts` is keyed by str(shot.src). A word
+    counts in the shot that holds its middle, so one that was cut out is not captioned.
+    """
+    words: List[Word] = []
+    offset = 0
+    for shot in shots:
+        start, end, at = shot.start / fps, (shot.start + shot.frames) / fps, offset / fps
+        heard = []
+        for word in transcripts.get(str(shot.src), {}).get("words", []):
+            if not start <= (word["start"] + word["end"]) / 2 < end:
+                continue
+            text = printable(word["text"])
+            if text:
+                who = word.get("speaker")
+                heard.append(Word(at + max(word["start"], start) - start, at + min(word["end"], end) - start, text,
+                                  who if isinstance(who, str) else None))
+        words += sorted(heard, key=lambda w: w.start)
+        offset += shot.frames
+    return words
+
+
 # ---------------------------------------------------------------- drawing
 
-def find_font(size: int) -> ImageFont.FreeTypeFont:
-    for path in FONTS:
+def find_font(size: int, wide: bool = False) -> ImageFont.FreeTypeFont:
+    """A bold font; `wide` puts one with Chinese, Japanese, Indian and other letters first."""
+    for path in ([WIDE_FONT] if wide else []) + FONTS:
         if Path(path).exists():
             try:
                 return ImageFont.truetype(path, size)
@@ -219,85 +324,148 @@ def find_font(size: int) -> ImageFont.FreeTypeFont:
     return ImageFont.load_default(size)
 
 
-def render_png(text: str, path: Path, picture_width: int) -> Image.Image:
-    """A transparent image holding the caption (white, thick dark outline), sized for a picture this wide."""
-    size = max(24, round(picture_width * 0.062))
-    font = find_font(size)
-    stroke = max(3, size // 9)
-    lines = wrap(text)
-    probe = ImageDraw.Draw(Image.new("RGBA", (1, 1)))
-    boxes = [probe.textbbox((0, 0), line, font=font, stroke_width=stroke) for line in lines]
-    line_h = max(b[3] - b[1] for b in boxes) + size // 5
-    width = max(b[2] - b[0] for b in boxes) + 2 * stroke + 8
-    img = Image.new("RGBA", (width, line_h * len(lines) + 2 * stroke), (0, 0, 0, 0))
+def needs_wide(text: str) -> bool:
+    """Whether the text has letters that the usual bold fonts lack."""
+    return any(c.isalpha() and _script(c) not in ARIAL_SCRIPTS for c in text)
+
+
+def _shown(group: Sequence[Word]) -> List[Tuple[str, int]]:
+    """The pieces of text to draw, each with the word it belongs to. Text no caption should hold is cut short."""
+    pieces: List[Tuple[str, int]] = []
+    room = MAX_SHOWN
+    for index, word in enumerate(group):
+        for piece in word.text.split():
+            if len(piece) >= room:
+                return pieces + [(piece[:max(0, room - 1)] + "…", index)]
+            pieces.append((piece, index))
+            room -= len(piece) + 1
+    return pieces
+
+
+def _draw(pieces: Sequence[Tuple[str, int]], lit: Optional[int], style: str, color: str, position: str,
+          short_side: int, width: int, height: int) -> Image.Image:
+    """
+    A transparent image of one caption: at most two lines, shrunk until they fit. `lit` is the word drawn in
+    `color`; `position` says which edge of the image the text sits against.
+    """
+    text = join_words([piece for piece, _ in pieces])
+    lines = []
+    rest = list(pieces)
+    for line in wrap_words([piece for piece, _ in pieces]):
+        lines.append(rest[:len(line)])
+        del rest[:len(line)]
+    joined = [join_words([piece for piece, _ in line]) for line in lines]
+    wide = needs_wide(text)
+
+    size = max(24, round(short_side * 0.062))
+    pad = height // 10   # room for the outline or the box round the text
+    font = find_font(size, wide)
+    widest = max(font.getlength(line) for line in joined)
+    while widest > width - 2 * pad and size > 1:
+        size = max(1, min(size - 1, int(size * (width - 2 * pad) / widest)))
+        font = find_font(size, wide)
+        widest = max(font.getlength(line) for line in joined)
+
+    line_h = round(size * 1.25)
+    block = line_h * len(lines)
+    top = {"top": pad, "middle": (height - block) // 2, "bottom": height - pad - block}[position]
+    img = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     draw = ImageDraw.Draw(img)
-    for i, (line, box) in enumerate(zip(lines, boxes)):
-        x = (width - (box[2] - box[0])) // 2 - box[0]
-        draw.text((x, i * line_h + stroke - box[1] + stroke), line, font=font, fill="white",
-                  stroke_width=stroke, stroke_fill=(0, 0, 0, 255))
-    img.save(path)
+    look = {"font": font}
+    if style == "box":
+        side, above = min(size // 3, pad), size // 8
+        draw.rounded_rectangle([(width - widest) / 2 - side, top - above,
+                                (width + widest) / 2 + side, top + block + above], radius=size // 4, fill=(0, 0, 0, 170))
+    else:
+        look.update(stroke_width=max(3, size // 9), stroke_fill=(0, 0, 0, 255))
+
+    for row, (line, words) in enumerate(zip(joined, lines)):
+        x, y = (width - font.getlength(line)) / 2, top + row * line_h
+        if style != "highlight":
+            draw.text((x, y), line, fill="white", **look)
+            continue
+        # word by word, so one can have its own colour; where Pillow shapes right-to-left text, so does the order
+        first_strong = next((d for d in map(unicodedata.bidirectional, line) if d in ("L", "R", "AL")), "L")
+        order = list(reversed(words) if first_strong != "L" and features.check("raqm") else words)
+        for (piece, index), following in zip(order, order[1:] + [("", 0)]):
+            draw.text((x, y), piece, fill=color if index == lit else "white", **look)
+            x += font.getlength(piece + separator(piece, following[0]))
     return img
 
 
-def burn(video: Path, captions: Sequence[Caption], output: Path, picture: Sequence[int],
-         lift: float = 0.2) -> None:
-    """Writes `output`: `video` with the captions overlaid (in the lower part, `lift` of the height above the bottom)."""
+def edges(fmt: Format) -> Tuple[float, float]:
+    """How far from the top and the bottom text keeps, as shares of the height: phone apps cover the edges."""
+    return (0.12, 0.2) if fmt.height > fmt.width else (0.08, 0.08)
+
+
+def band(fmt: Format, position: str) -> Tuple[int, int, int, int]:
+    """(width, height, x, y) of the strip of the frame that captions are drawn in."""
+    margin = round(fmt.width * 0.05 / 2) * 2
+    short_side = min(fmt.width, fmt.height)
+    height = round(max(24, short_side * 0.062) * 1.6) * 2   # two lines and their padding, whatever the caption says
+    edge_top, edge_bottom = edges(fmt)
+    y = {"top": fmt.height * edge_top, "middle": (fmt.height - height) / 2,
+         "bottom": fmt.height * (1 - edge_bottom) - height}[position]
+    return fmt.width - 2 * margin, height, margin, round(y / 2) * 2
+
+
+def caption_track(captions: Sequence[Caption], words: Sequence[Word], style: str, position: str, color: str,
+                  fmt: Format, folder: Path) -> Optional[Track]:
+    """
+    The captions as images in `folder`, placed on the reel's frames. `words` are those the captions were grouped
+    from; "highlight" gets an image for each, lit until the next one is said. An image is named by what it shows,
+    so the same caption is the same file from one render to the next.
+    """
     if not captions:
-        if video != output:
-            output.write_bytes(video.read_bytes())
-        return
-    pw, ph = picture
-    with tempfile.TemporaryDirectory() as tmp:
-        current = video
-        for b, first in enumerate(range(0, len(captions), BATCH)):
-            batch = captions[first:first + BATCH]
-            pngs = []
-            for i, cap in enumerate(batch):
-                png = Path(tmp) / f"c{b}_{i:03d}.png"
-                pngs.append((render_png(cap.text, png, pw), png))
-            cmd = ["ffmpeg", "-y", "-v", "error", "-i", str(current)]
-            for _, png in pngs:
-                cmd += ["-i", str(png)]
-            chain, last = [], "0:v"
-            for i, ((img, _), cap) in enumerate(zip(pngs, batch), 1):
-                y = int(ph * (1 - lift)) - img.height
-                chain.append(f"[{last}][{i}:v]overlay=x=(W-w)/2:y={y}:enable='between(t,{cap.start:.3f},{cap.end:.3f})'[o{i}]")
-                last = f"o{i}"
-            final = output if first + BATCH >= len(captions) else Path(tmp) / f"pass{b}.mp4"
-            cmd += ["-filter_complex", ";".join(chain), "-map", f"[{last}]", "-map", "0:a?", "-c:v", "libx264",
-                    "-preset", "veryfast", "-crf", "18", "-pix_fmt", "yuv420p", "-c:a", "copy", str(final)]
-            result = subprocess.run(cmd, capture_output=True, text=True)
-            if result.returncode:
-                raise RuntimeError(f"burning captions failed:\n{result.stderr.strip()[-600:]}")
-            current = final
+        return None
+    folder.mkdir(parents=True, exist_ok=True)
+    short_side = min(fmt.width, fmt.height)
+    width, height, x, y = band(fmt, position)
 
+    remaining = iter(words)
+    timed: List[Tuple[float, float, List[Tuple[str, int]], Optional[int]]] = []
+    for caption in captions:
+        group = [next(remaining)]
+        while join_words([w.text for w in group]) != caption.text:
+            group.append(next(remaining))
+        pieces = _shown(group)
+        if style != "highlight":
+            timed.append((caption.start, caption.end, pieces, None))
+            continue
+        starts = [caption.start] + [w.start for w in group[1:]]
+        timed += [(start, end, pieces, i) for i, (start, end) in enumerate(zip(starts, starts[1:] + [caption.end]))]
 
-def caption_video(video: Path, output: Path, picture: Sequence[int], transcribe: Transcriber) -> List[Caption]:
-    """Transcribes `video`'s sound and burns the believable speech into a copy at `output`. Returns the captions."""
-    captions = group_words(words_of(transcribe(video)))
-    burn(video, captions, output, picture)
-    return captions
+    firsts = [round_half_up(start * fmt.fps) for start, *_ in timed]
+    items: List[Tuple[int, int, Path]] = []
+    for (start, end, pieces, lit), first, following in zip(timed, firsts, firsts[1:] + [None]):
+        stop = max(first + 1, round_half_up(end * fmt.fps))
+        if following is not None:
+            stop = min(stop, following)   # one caption at a time
+        if stop <= first:
+            continue
+        made_of = (LOOK, pieces, lit, style, color if style == "highlight" else None, position, short_side, width, height)
+        png = folder / f"caption-{hashlib.sha1(repr(made_of).encode('utf-8')).hexdigest()}.png"
+        if not cached(png):
+            with replacing(png) as part:
+                _draw(pieces, lit, style, color, position, short_side, width, height).save(part)
+        items.append((first, stop - first, png))
+    return Track(x, y, tuple(items))
 
 
 def main(argv: Optional[Sequence[str]] = None) -> None:
-    p = argparse.ArgumentParser(description="Burn Whisper captions into a video.")
-    p.add_argument("video", type=Path)
-    p.add_argument("-o", "--output", type=Path, help="default: VIDEO_captioned.mp4 next to it")
-    p.add_argument("--language", help="e.g. en (default: Whisper decides, and no captions if it is unsure)")
-    p.add_argument("--model", default="small", help="Whisper model size (default small)")
-    p.add_argument("--segments-json", action="store_true", help=argparse.SUPPRESS)   # used by make_transcriber
+    """The child process of make_transcriber(): prints what Whisper hears in one file, as JSON."""
+    p = argparse.ArgumentParser(description="Print Whisper's segments for a sound or video file as JSON.")
+    p.add_argument("audio", type=Path)
+    p.add_argument("--language")
+    p.add_argument("--model", default="small")
+    p.add_argument("--prompt")
     args = p.parse_args(argv)
-    if args.segments_json:
-        print(json.dumps(whisper_segments(args.video, args.model, args.language)))
-        return
-    if not args.video.exists():
-        sys.exit(f"{args.video} not found")
-    out = args.output or args.video.with_name(args.video.stem + "_captioned.mp4")
-    size = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height",
-                           "-of", "csv=p=0", str(args.video)], check=True, capture_output=True, text=True).stdout.strip()
-    pw, ph = (int(v) for v in size.split(","))
-    captions = caption_video(args.video, out, (pw, ph), make_transcriber(args.model, args.language))
-    print(f"{len(captions)} caption(s) -> {out}" if captions else f"No believable speech found: copied to {out} unchanged")
+    try:
+        heard = whisper_segments(args.audio, args.model, args.language, args.prompt)
+    except models.NoModel as err:
+        print(err, file=sys.stderr)
+        sys.exit(NO_MODEL)
+    print(json.dumps(heard))
 
 
 if __name__ == "__main__":

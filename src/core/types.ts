@@ -42,9 +42,16 @@ export interface ReelSettings {
   musicVolume: number
   duck: boolean
   normalize: boolean
+  /** Clean up voices in the render. */
+  studioSound: boolean
   maxLength: number | null
-  /** Burn Whisper subtitles into the video. */
+  /** Burn captions, drawn from the transcripts, into the video. */
   captions: boolean
+  /** White with a dark outline, white on a box, or outlined with the word being said in `captionColor`. */
+  captionStyle: 'outline' | 'box' | 'highlight'
+  captionPosition: 'bottom' | 'middle' | 'top'
+  /** The highlight colour, like "#FFD400". */
+  captionColor: string
   /** Snap each cut to the music's beat (only with music). */
   beatSync: boolean
   /** Follow faces when a landscape clip is cropped to vertical. */
@@ -63,6 +70,36 @@ export interface ReelSettings {
   reference: string | null
   /** Reshape the cuts' lengths to the reference's rhythm (only with a reference). */
   matchPacing: boolean
+  /** Shape of the reel. */
+  aspect: '9:16' | '16:9' | '1:1' | '4:5'
+  /** Length of the reel's short side, in pixels. */
+  resolution: 720 | 1080 | 2160
+  fps: 24 | 25 | 30 | 60
+  /** What the first cuts.txt holds: every clip whole, or suggested highlights. */
+  firstCut: 'everything' | 'highlights'
+  /** The language spoken in the clips, like "en"; null lets the transcriber decide. */
+  language: string | null
+  /** How many people speak; null works it out, 1 turns speaker detection off. Used when a clip is first transcribed. */
+  speakers: number | null
+  /**
+   * Cameras on one conversation, at most four. The first is the main one: cuts.txt cuts it, and its sound and
+   * transcript are used. Fewer than two means just the clips themselves.
+   */
+  angles: CameraAngle[]
+  /** How the cameras share the frame: the one of whoever talks, both, a small second one, or a mix ("auto"). */
+  angleLayout: 'auto' | 'speaker' | 'split' | 'corner'
+  /**
+   * What goes behind the people in the footage: null keeps it, "blur", a "#RRGGBB" colour, or a picture in the folder.
+   * Only the render shows it.
+   */
+  background: string | null
+}
+
+export interface CameraAngle {
+  /** A video in the project folder. */
+  file: string
+  /** Who this camera shows, by their name in the main one's transcript. */
+  speaker: string | null
 }
 
 /** The defaults reel.py uses for any option not in reel.settings.json. Keep in step with assets/script/settings.py. */
@@ -75,8 +112,12 @@ export const DEFAULT_SETTINGS: ReelSettings = {
   musicVolume: 0.5,
   duck: true,
   normalize: true,
+  studioSound: false,
   maxLength: null,
   captions: false,
+  captionStyle: 'outline',
+  captionPosition: 'bottom',
+  captionColor: '#FFD400',
   beatSync: true,
   reframe: true,
   musicStart: 0,
@@ -86,9 +127,26 @@ export const DEFAULT_SETTINGS: ReelSettings = {
   voiceoverStart: 0,
   reference: null,
   matchPacing: true,
+  aspect: '9:16',
+  resolution: 1080,
+  fps: 30,
+  firstCut: 'everything',
+  language: null,
+  speakers: null,
+  angles: [],
+  angleLayout: 'auto',
+  background: null,
 }
 
-export interface ClipSummary {
+/** status.json, written by reel.py: what the render is doing now. */
+export interface RenderStatus {
+  state: 'working' | 'idle' | 'failed'
+  message: string
+  /** When it was last written, in ms since 1970. */
+  updated: number
+}
+
+interface ClipSummary {
   file: string
   duration: number
   width: number
@@ -98,6 +156,69 @@ export interface ClipSummary {
   scenes: number[]
   transcript: { start: number; end: number; text: string }[]
 }
+
+/** One spoken word, timed in seconds from the clip's start. */
+export interface Word {
+  start: number
+  end: number
+  text: string
+  speaker: string | null
+}
+
+/** transcripts/<clip>.json, made by transcribe.py; after that the app keeps the user's corrections in it. */
+export interface Transcript {
+  version: 1
+  /** The clip's path from the project folder (see clipName). */
+  clip: string
+  /** The clip's size in bytes when it was transcribed: another size means the transcript is stale. */
+  size: number
+  /** The language chosen for the clip, else the one Whisper heard; null when neither. */
+  language: string | null
+  words: Word[]
+  /** Loudness for the waveform, 0..100, twenty a second. */
+  peaks: number[]
+}
+
+/**
+ * One thing laid over the reel (layers.json). It sits on a moment of a clip, `start` to `end` seconds into `file`, so
+ * it follows that footage around the edit. A layer read from the file keeps any fields it has beyond these.
+ */
+export interface LayerBase {
+  id: string
+  file: string
+  start: number
+  end: number
+  kind: string
+}
+
+/** A title or lower third. */
+export interface TitleLayer extends LayerBase {
+  kind: 'title'
+  text: string
+  /** The second line; a file may leave it out. */
+  subtitle: string | null
+  style: 'lower-third' | 'headline'
+}
+
+/** B-roll: a video or a still picture shown over the moment, while the voice carries on. */
+export interface MediaLayer extends LayerBase {
+  kind: 'media'
+  /** The video or picture, as a path from the project folder. */
+  media: string
+  /** Where in the B-roll it starts, in seconds; a picture has no use for it. */
+  from: number
+  placement: 'full' | 'corner'
+}
+
+/** A camera the user asked for over the moment, when there are several (settings.angles). */
+export interface AngleLayer extends LayerBase {
+  kind: 'angle'
+  /** A camera's file name, "split" or "corner". */
+  show: string
+}
+
+/** A title, B-roll, a camera change, or a layer of a kind this version does not draw, which is kept as it is. */
+export type Layer = TitleLayer | MediaLayer | AngleLayer | LayerBase
 
 /** summary.json, written by summarize.py */
 export interface Summary {

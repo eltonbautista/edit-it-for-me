@@ -25,6 +25,11 @@ describe('ShotRow', () => {
     expect(screen.getByText('25.0s')).toBeInTheDocument()
   })
 
+  it("counts only up to the clip's end", () => {
+    show({ cut: { id: 'x', file: 'a.mp4', start: 5, end: 500 } }, loadedState('a.mp4 5 500\n', { durations: { 'a.mp4': 30 } }))
+    expect(screen.getByText('25.0s')).toBeInTheDocument()
+  })
+
   it('trims when the In box is edited and left', async () => {
     const { dispatch } = show()
     const input = screen.getByLabelText('In')
@@ -56,6 +61,15 @@ describe('ShotRow', () => {
   it('dispatches nothing when the time did not change', async () => {
     const { dispatch } = show()
     await userEvent.click(screen.getByLabelText('In'))
+    await userEvent.tab()
+    expect(dispatch).not.toHaveBeenCalled()
+  })
+
+  it('leaves a time with thousandths alone when its boxes are only passed through', async () => {
+    const fine = loadedState('a.mp4 1.033 4.567\n', { durations: { 'a.mp4': 30 } })
+    const { dispatch } = renderWithProject(<ShotRow cut={fine.doc.cuts[0]} index={0} total={1} warnings={[]} />, fine)
+    await userEvent.click(screen.getByLabelText('In'))
+    await userEvent.tab()
     await userEvent.tab()
     expect(dispatch).not.toHaveBeenCalled()
   })
@@ -103,7 +117,7 @@ describe('ShotRow', () => {
     it('stores its own index when dragging starts', () => {
       show({ index: 1, total: 3 })
       const setData = vi.fn()
-      fireEvent.dragStart(screen.getByRole('listitem'), { dataTransfer: { setData } })
+      fireEvent.dragStart(screen.getByRole('button', { name: 'Move cut 2' }), { dataTransfer: { setData } })
       expect(setData).toHaveBeenCalledWith('application/x-edit-it-cut', '1')
     })
 
@@ -115,7 +129,47 @@ describe('ShotRow', () => {
 
     it('cannot be dragged while read-only', () => {
       show({}, { ...state, readOnly: true })
-      expect(screen.getByRole('listitem')).toHaveAttribute('draggable', 'false')
+      expect(screen.getByRole('button', { name: 'Move cut 1' })).toHaveAttribute('draggable', 'false')
+    })
+  })
+
+  describe('by keyboard', () => {
+    it('drags by the grip only, so text in the time boxes can be selected', () => {
+      show()
+      expect(screen.getByRole('listitem')).not.toHaveAttribute('draggable')
+    })
+
+    it.each([['{ArrowUp}', 0], ['{ArrowDown}', 2]])('moves the row with %s on its grip', async (key, to) => {
+      const { dispatch } = show({ index: 1, total: 3 })
+      screen.getByRole('button', { name: 'Move cut 2' }).focus()
+      await userEvent.keyboard(key)
+      expect(dispatch).toHaveBeenCalledWith({ type: 'edit', edit: { op: 'move', from: 1, to } })
+    })
+
+    it('selects the row with its name', async () => {
+      const { dispatch } = show()
+      screen.getByRole('button', { name: 'Select cut 1, river.mp4' }).focus()
+      await userEvent.keyboard('{Enter}')
+      expect(dispatch).toHaveBeenCalledWith({ type: 'select', id: cut.id })
+    })
+
+    it('walks the menu with the arrows and leaves it with Escape, back on its button', async () => {
+      show()
+      const toggle = screen.getByRole('button', { name: 'Actions for cut 1' })
+      await userEvent.click(toggle)
+      expect(screen.getByRole('menuitem', { name: 'Split' })).toHaveFocus()
+      await userEvent.keyboard('{ArrowUp}')
+      expect(screen.getByRole('menuitem', { name: 'Delete' })).toHaveFocus()
+      await userEvent.keyboard('{Escape}')
+      expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+      expect(toggle).toHaveFocus()
+    })
+
+    it('keeps the focus on the row after a menu action', async () => {
+      show()
+      await userEvent.click(screen.getByRole('button', { name: 'Actions for cut 1' }))
+      await userEvent.click(screen.getByRole('menuitem', { name: 'Duplicate' }))
+      expect(screen.getByRole('button', { name: 'Actions for cut 1' })).toHaveFocus()
     })
   })
 

@@ -1,6 +1,7 @@
 import { act, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { DEFAULT_SETTINGS } from '../core/types'
+import { ProjectContext } from '../state/useProject'
 import { MemoryStore } from '../store/MemoryStore'
 import { loadedState, renderWithProject } from '../test/renderWithProject'
 import { REFERENCE_POLL_MS, ReferenceBox } from './ReferenceBox'
@@ -42,6 +43,17 @@ describe('ReferenceBox', () => {
     expect(dispatch).not.toHaveBeenCalled()
     await userEvent.type(box, '2{Enter}')
     expect(dispatch).toHaveBeenLastCalledWith(changed({ reference: 'ref.mp42' }))
+  })
+
+  it('follows a reference set outside the app, and writes nothing when only passed through', async () => {
+    const { rerender, api, dispatch } = show()
+    const box = screen.getByLabelText('Reference link or file name')
+    await userEvent.click(box)
+    const state = loadedState(null, { settings: withReference('ref.mp4') })
+    rerender(<ProjectContext.Provider value={{ ...api, state }}><ReferenceBox /></ProjectContext.Provider>)
+    expect(box).toHaveValue('ref.mp4')
+    await userEvent.tab()
+    expect(dispatch).not.toHaveBeenCalled()
   })
 
   it('tells you what to do while the render command has not measured it yet', async () => {

@@ -1,3 +1,5 @@
+import { lookup } from '../core/lookup'
+import { readLength } from '../hooks/readLength'
 import { useClipUrl } from '../hooks/useClipUrl'
 import { useProject } from '../state/useProject'
 import { mmss } from './mmss'
@@ -6,7 +8,7 @@ import { mmss } from './mmss'
 function ClipTile({ file, selected, onSelect }: { file: string; selected: boolean; onSelect: (file: string) => void }) {
   const { state, dispatch } = useProject()
   const url = useClipUrl(file)
-  const duration: number | undefined = state.durations[file]
+  const duration = lookup(state.durations, file)
   const failed = state.unplayable.includes(file)
 
   return (
@@ -17,8 +19,7 @@ function ClipTile({ file, selected, onSelect }: { file: string; selected: boolea
           preload="metadata"
           muted
           onLoadedMetadata={(event) => {
-            const length = event.currentTarget.duration
-            if (duration === undefined && Number.isFinite(length)) dispatch({ type: 'durationFound', file, duration: length })
+            if (duration === undefined) readLength(event.currentTarget, (length) => dispatch({ type: 'durationFound', file, duration: length }))
           }}
           onError={() => dispatch({ type: 'previewFailed', file })}
         />

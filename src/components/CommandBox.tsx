@@ -53,16 +53,27 @@ export function CommandBox() {
   const folder = folderPath.trim()
   const script = scriptPath.trim() || DEFAULT_SCRIPT_PATH || undefined
   const where = { folder: folder || state.storeName, findByName: folder === '', script }
+  const watching = buildCommand({ ...where, watch: true })
+  const once = buildCommand(where)
 
   return (
     <section className="cmd">
       <div className="aside__head">Make the reel</div>
-      <CopyLine
-        label="Keep rendering while I edit"
-        hint="Run it once and leave it: it renders again whenever you change the cuts, the options, narration.txt or the clips, and this page shows each new reel."
-        command={buildCommand({ ...where, watch: true })}
-      />
-      <CopyLine label="Render once" hint="Renders the reel and stops." command={buildCommand(where)} />
+      {watching === null || once === null ? (
+        <p className="cmd__error">
+          No command: the folder or script path has characters in it that can't be typed, so a terminal could run part of
+          it as a command of its own. Rename the folder, then open it again.
+        </p>
+      ) : (
+        <>
+          <CopyLine
+            label="Keep rendering while I edit"
+            hint="Run it once and leave it: it renders again whenever you change the cuts, the options, narration.txt or the clips, and this page shows each new reel."
+            command={watching}
+          />
+          <CopyLine label="Render once" hint="Renders the reel and stops." command={once} />
+        </>
+      )}
       <label className="cmd__field">
         <span>Folder path (optional)</span>
         <input
@@ -83,7 +94,7 @@ export function CommandBox() {
       </label>
       {folder === '' && (
         <p className="cmd__hint">
-          The command looks for a folder named {state.storeName} under your home folder. If you have several with that name, paste the one you want above.
+          The command looks for a folder named {state.storeName} under your home folder. If several have that name it lists them and renders nothing: paste the one you want above.
         </p>
       )}
       {folder !== '' && folderName(folder) !== state.storeName && (

@@ -1,7 +1,9 @@
 import { useMemo } from 'react'
 import { totalLength, validateCuts } from '../core/cutOps'
+import { nameOf } from '../core/clipName'
 import { newId } from '../core/id'
 import { useProject } from '../state/useProject'
+import { versionFiles } from '../store/ProjectStore'
 import { LengthMeter } from './LengthMeter'
 import { ShotRow } from './ShotRow'
 
@@ -23,11 +25,11 @@ export function ShotList() {
         <LengthMeter total={total} max={settings.maxLength} />
       </header>
       {count === 0 ? (
-        <p className="board__empty">No cuts yet. Ask Claude to write cuts.txt from the summary, or add one yourself.</p>
+        <p className="board__empty">No cuts yet. Ask Claude to write {versionFiles(state.version).cuts} from the summary, or add one yourself.</p>
       ) : (
         <ul className="board__list">
           {doc.cuts.map((cut, index) => (
-            <ShotRow key={cut.id} cut={cut} index={index} total={count} warnings={warnings.filter((w) => w.cutId === cut.id)} previewFailed={state.unplayable.includes(cut.file)} />
+            <ShotRow key={cut.id} cut={cut} index={index} total={count} warnings={warnings.filter((w) => w.cutId === cut.id)} previewFailed={state.unplayable.includes(nameOf(cut.file))} />
           ))}
         </ul>
       )}

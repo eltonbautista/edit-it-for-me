@@ -13,6 +13,7 @@ import pytest
 SCRIPT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPT_DIR))
 
+import fetch  # noqa: E402
 import style  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
@@ -185,7 +186,7 @@ def test_a_link_that_cannot_be_fetched_says_what_to_do_instead(tmp_path):
     assert "login required" in profile["error"] and "error" in json.loads((tmp_path / "style.json").read_text())
 
 
-def test_a_failed_link_is_tried_again_next_time(on_beat_reference, tmp_path):
+def test_a_failed_link_is_tried_again_by_the_next_run(on_beat_reference, tmp_path):
     def blocked(link, into):
         raise RuntimeError("blocked")
 
@@ -195,11 +196,13 @@ def test_a_failed_link_is_tried_again_next_time(on_beat_reference, tmp_path):
 
     link = "https://example.com/v"
     assert "error" in style.ensure(tmp_path, link, lambda _: None, fetch=blocked)
+    style._failed.clear()   # the command, run again (test_reference_fetch.py has what one run does)
     assert "error" not in style.ensure(tmp_path, link, lambda _: None, fetch=works)
 
 
-def test_a_direct_video_link_is_really_downloaded_by_yt_dlp(on_beat_reference, tmp_path):
+def test_a_direct_video_link_is_really_downloaded_by_yt_dlp(on_beat_reference, tmp_path, monkeypatch):
     pytest.importorskip("yt_dlp")
+    monkeypatch.setenv(fetch.ALLOW_LOCAL, "1")   # the server is this machine
     served = tmp_path / "served"
     served.mkdir()
     shutil.copy(on_beat_reference, served / "clip.mp4")
@@ -216,8 +219,9 @@ def test_a_direct_video_link_is_really_downloaded_by_yt_dlp(on_beat_reference, t
         server.shutdown()
 
 
-def test_a_dead_link_is_a_plain_message(tmp_path):
+def test_a_dead_link_is_a_plain_message(tmp_path, monkeypatch):
     pytest.importorskip("yt_dlp")
+    monkeypatch.setenv(fetch.ALLOW_LOCAL, "1")   # the server is this machine
     with pytest.raises(RuntimeError, match="Could not fetch that link.*name the file instead"):
         style.download("http://127.0.0.1:9/nothing.mp4", tmp_path)
 

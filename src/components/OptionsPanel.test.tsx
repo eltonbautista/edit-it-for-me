@@ -1,10 +1,13 @@
-import { screen } from '@testing-library/react'
+import { fireEvent, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { DEFAULT_SETTINGS } from '../core/types'
 import { loadedState, renderWithProject } from '../test/renderWithProject'
 import { OptionsPanel } from './OptionsPanel'
 
-const show = (settings = DEFAULT_SETTINGS) => renderWithProject(<OptionsPanel />, loadedState(null, { settings }))
+/** Every group's options at once, as with all of them open. */
+const AllOptions = () => (['cleanup', 'look', 'sound', 'export'] as const).map((part) => <OptionsPanel key={part} part={part} />)
+
+const show = (settings = DEFAULT_SETTINGS) => renderWithProject(<AllOptions />, loadedState(null, { settings }))
 const changed = (patch: object) => ({ type: 'setSettings', settings: { ...DEFAULT_SETTINGS, ...patch } })
 
 describe('OptionsPanel', () => {
@@ -83,12 +86,38 @@ describe('OptionsPanel', () => {
     expect(dispatch).toHaveBeenLastCalledWith(changed({ music: 'song.mp3', normalize: false }))
   })
 
+  it('turns Studio Sound on, and says it is heard after rendering', async () => {
+    const { dispatch } = show()
+    const box = screen.getByRole('checkbox', { name: 'Studio Sound' })
+    expect(box).not.toBeChecked()
+    expect(box).toHaveAccessibleDescription('Cleans up voices. You hear it after rendering, not in the preview.')
+    await userEvent.click(box)
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ studioSound: true }))
+  })
+
   it('turns captions and face-following on and off', async () => {
     const { dispatch } = show()
     await userEvent.click(screen.getByRole('checkbox', { name: 'Burn in captions' }))
     expect(dispatch).toHaveBeenLastCalledWith(changed({ captions: true }))
     await userEvent.click(screen.getByRole('checkbox', { name: 'Keep faces in frame' }))
     expect(dispatch).toHaveBeenLastCalledWith(changed({ reframe: false }))
+  })
+
+  it('shows the caption style, position and colour only with captions on', () => {
+    show()
+    for (const label of ['Caption style', 'Caption position', 'Highlight colour']) {
+      expect(screen.queryByLabelText(label)).not.toBeInTheDocument()
+    }
+  })
+
+  it('chooses how captions look', async () => {
+    const { dispatch } = show({ ...DEFAULT_SETTINGS, captions: true })
+    await userEvent.selectOptions(screen.getByLabelText('Caption style'), 'highlight')
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ captions: true, captionStyle: 'highlight' }))
+    await userEvent.selectOptions(screen.getByLabelText('Caption position'), 'top')
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ captions: true, captionPosition: 'top' }))
+    fireEvent.change(screen.getByLabelText('Highlight colour'), { target: { value: '#00ff00' } })
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ captions: true, captionColor: '#00ff00' }))
   })
 
   it('shows the beat options only once there is music, and edits them', async () => {
@@ -161,6 +190,69 @@ describe('OptionsPanel', () => {
     expect(dispatch).toHaveBeenLastCalledWith(changed({ voiceover: 'me.m4a' }))
   })
 
+  it.each([
+    ['Shape', '16:9', { aspect: '16:9' }],
+    ['Size', '2160', { resolution: 2160 }],
+    ['Frame rate', '24', { fps: 24 }],
+    ['First cut', 'highlights', { firstCut: 'highlights' }],
+  ])('chooses the %s', async (label, value, patch) => {
+    const { dispatch } = show()
+    await userEvent.selectOptions(screen.getByLabelText(label), value)
+    expect(dispatch).toHaveBeenLastCalledWith(changed(patch))
+  })
+
+  it('sets how many people speak, or turns finding them off', async () => {
+    const { dispatch } = show()
+    const speakers = screen.getByLabelText('Speakers')
+    expect(speakers).toHaveDisplayValue('Work it out')
+    await userEvent.selectOptions(speakers, 'Off')
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ speakers: 1 }))
+    await userEvent.selectOptions(speakers, '3')
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ speakers: 3 }))
+    expect(screen.getByText('Used when a clip is first transcribed.')).toBeInTheDocument()
+  })
+
+  it('goes back to working it out, and keeps an unusual number from the file', async () => {
+    const { dispatch } = show({ ...DEFAULT_SETTINGS, speakers: 12 })
+    expect(screen.getByLabelText('Speakers')).toHaveDisplayValue('12')
+    await userEvent.selectOptions(screen.getByLabelText('Speakers'), 'Work it out')
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ speakers: null }))
+  })
+
+  it('names the spoken language, and goes back to automatic when emptied', async () => {
+    const { dispatch } = show()
+    await userEvent.type(screen.getByLabelText('Language'), 'fr')
+    await userEvent.tab()
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ language: 'fr' }))
+  })
+
+  it('saves a language code in lower case', async () => {
+    const { dispatch } = show()
+    await userEvent.type(screen.getByLabelText('Language'), 'EN')
+    await userEvent.tab()
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ language: 'en' }))
+  })
+
+  it('does not save a language written as a word, and says how to write it', async () => {
+    const { dispatch } = show()
+    await userEvent.type(screen.getByLabelText('Language'), 'English')
+    await userEvent.tab()
+    expect(dispatch).not.toHaveBeenCalled()
+    expect(screen.getByRole('alert')).toHaveTextContent('short code such as en')
+  })
+
+  it('points out a bad language already in the settings file', () => {
+    show({ ...DEFAULT_SETTINGS, language: 'English' })
+    expect(screen.getByRole('alert')).toHaveTextContent('short code such as en')
+  })
+
+  it('clears a language that was set', async () => {
+    const { dispatch } = show({ ...DEFAULT_SETTINGS, language: 'fr' })
+    await userEvent.clear(screen.getByLabelText('Language'))
+    await userEvent.tab()
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ language: null }))
+  })
+
   it('sets the voiceover start, never before the beginning', async () => {
     const { dispatch } = show({ ...DEFAULT_SETTINGS, voiceover: 'me.m4a' })
     const start = screen.getByLabelText('Voiceover starts at (s)')
@@ -170,3 +262,91 @@ describe('OptionsPanel', () => {
     expect(dispatch).toHaveBeenLastCalledWith(changed({ voiceover: 'me.m4a', voiceoverStart: 2.5 }))
   })
 })
+
+describe('OptionsPanel: boxes', () => {
+  it.each(['Music file', 'Narration voice', 'Voiceover file'])('saves %s on Enter, keeping the focus', async (label) => {
+    const { dispatch } = show()
+    const field = screen.getByLabelText(label)
+    await userEvent.type(field, 'x{Enter}')
+    expect(dispatch).toHaveBeenCalledTimes(1)
+    expect(field).toHaveFocus()
+  })
+
+  it.each([
+    ['Silence threshold (dB)', '5', { silenceDb: 0 }],
+    ['Shortest pause (s)', '-1', { minSilence: 0 }],
+    ['Music volume', '-0.5', { musicVolume: 0 }],
+  ])('keeps %s within its bounds', async (label, typed, patch) => {
+    const settings = { ...DEFAULT_SETTINGS, removeSilence: true, music: 'song.mp3' }
+    const { dispatch } = show(settings)
+    await userEvent.clear(screen.getByLabelText(label))
+    await userEvent.type(screen.getByLabelText(label), `${typed}{Enter}`)
+    expect(dispatch).toHaveBeenLastCalledWith({ type: 'setSettings', settings: { ...settings, ...patch } })
+  })
+
+  it('does not round song times written by hand when the box is only passed through', async () => {
+    const { dispatch } = show({ ...DEFAULT_SETTINGS, music: 'song.mp3', cutTimes: [1.2345] })
+    await userEvent.click(screen.getByLabelText('Cut at song times'))
+    await userEvent.tab()
+    expect(dispatch).not.toHaveBeenCalled()
+  })
+})
+
+describe('OptionsPanel: background', () => {
+  const box = () => screen.getByRole('combobox', { name: 'Background' })
+  const withMedia = (media: string[], background: string | null = null) =>
+    renderWithProject(<AllOptions />, loadedState(null, { media, settings: { ...DEFAULT_SETTINGS, background } }))
+
+  it('offers to keep, blur or colour it, and the pictures in the folder but not its videos', () => {
+    withMedia(['broll.mp4', 'room.png'])
+    expect([...box().querySelectorAll('option')].map((o) => o.textContent)).toEqual(['Keep it', 'Blur it', 'A colour', 'room.png'])
+    expect(box()).toHaveValue('')
+    expect(box()).toHaveAccessibleDescription(/after rendering.*hair/i)
+  })
+
+  it('turns on the blur, a colour or a picture, and off again', async () => {
+    const { dispatch } = withMedia(['room.png'])
+    await userEvent.selectOptions(box(), 'blur')
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ background: 'blur' }))
+    await userEvent.selectOptions(box(), 'A colour')
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ background: '#1f3a5f' }))
+    await userEvent.selectOptions(box(), 'room.png')
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ background: 'room.png' }))
+  })
+
+  it('shows the colour box only for a colour', () => {
+    withMedia([], 'blur')
+    expect(screen.queryByLabelText('Background colour')).not.toBeInTheDocument()
+  })
+
+  it('changes the colour', () => {
+    const { dispatch } = withMedia([], '#20C040')
+    expect(box()).toHaveValue('#20C040')
+    fireEvent.change(screen.getByLabelText('Background colour'), { target: { value: '#ff0000' } })
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ background: '#ff0000' }))
+  })
+
+  it('turns it off', async () => {
+    const { dispatch } = withMedia([], 'blur')
+    await userEvent.selectOptions(box(), '')
+    expect(dispatch).toHaveBeenLastCalledWith(changed({ background: null }))
+  })
+
+  it('takes a picture whose name starts with # for a picture', () => {
+    withMedia(['#1 room.png'], '#1 room.png')
+    expect(box()).toHaveValue('#1 room.png')
+    expect(screen.queryByLabelText('Background colour')).not.toBeInTheDocument()
+  })
+
+  it('keeps showing a picture that is no longer in the folder', () => {
+    withMedia([], 'gone.png')
+    expect(box()).toHaveValue('gone.png')
+    expect(screen.getByRole('option', { name: 'gone.png (missing)' })).toBeInTheDocument()
+  })
+
+  it('says how to get a picture when the folder has none', () => {
+    withMedia(['broll.mp4'])
+    expect(box()).toHaveAccessibleDescription(/put it in the folder/)
+  })
+})
+

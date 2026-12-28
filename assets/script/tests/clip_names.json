@@ -1,0 +1,14 @@
+{
+  "about": "A clip's name, however cuts.txt writes it, or null when it is not a file in the folder. Read by test_transcribe.py and src/core/clipName.test.ts. Cases are [written, name].",
+  "cases": [
+    ["a.mp4", "a.mp4"],
+    ["./a.mp4", "a.mp4"],
+    ["sub//./b.mp4", "sub/b.mp4"],
+    ["sub/../a.mp4", "a.mp4"],
+    ["it's #1 caf\u00e9.mp4", "it's #1 caf\u00e9.mp4"],
+    ["./#1 take.mp4", "#1 take.mp4"],
+    ["../a.mp4", null],
+    ["sub/../../a.mp4", null],
+    ["/Users/x/a.mp4", null]
+  ]
+}

@@ -18,15 +18,24 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Dict, List, Optional, Sequence, Tuple
 
-import numpy as np
-
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import reel  # noqa: E402
+
+if __name__ == "__main__":
+    reel.use_project_python(__file__)   # before the imports below, which need what is in .venv
+
+import numpy as np  # noqa: E402
+
 import junk as junk_mod  # noqa: E402
+import layers  # noqa: E402
+import media  # noqa: E402
+import settings  # noqa: E402
 import summarize  # noqa: E402
-from reel_maker import VIDEO_EXTS, Segment, probe, speech_ranges  # noqa: E402
+from reel_maker import Segment, probe, speech_ranges  # noqa: E402
+from render import replacing  # noqa: E402
 
 CACHE_NAME = ".analysis-cache.json"
-CACHE_VERSION = 1
+CACHE_VERSION = 2
 MIN_LENGTH = 1.5
 MAX_LENGTH = 6.0
 SCENE_THRESHOLD = 0.4
@@ -194,6 +203,8 @@ def analyze_clip(path: Path) -> Analysis:
 
 
 def _load_cache(folder: Path) -> Dict[str, dict]:
+    if (folder / CACHE_NAME).is_symlink():
+        return {}
     try:
         data = json.loads((folder / CACHE_NAME).read_text(encoding="utf-8"))
         return data if data.get("version") == CACHE_VERSION else {}
@@ -203,9 +214,7 @@ def _load_cache(folder: Path) -> Dict[str, dict]:
 
 def analyze_folder(folder: Path, say=print, exclude: Sequence[str] = ()) -> List[Analysis]:
     """Analyses of every clip in the folder (cached by file size and modified time, so a second run is instant)."""
-    paths = sorted(f for f in folder.iterdir()
-                   if f.is_file() and f.suffix.lower() in VIDEO_EXTS and not f.name.startswith(".")
-                   and f.name != "reel.mp4" and not f.name.startswith("reel_") and f.name not in exclude)
+    paths = media.playable(media.footage(folder, exclude), lambda note: say(settings.shown(note)))
     if not paths:
         raise SystemExit(f"No video clips found in {folder}")
     cache = _load_cache(folder)
@@ -216,17 +225,18 @@ def analyze_folder(folder: Path, say=print, exclude: Sequence[str] = ()) -> List
         if key in cache.get("clips", {}):
             entry = cache["clips"][key]
         else:
-            say(f"[{i}/{len(paths)}] looking at {path.name}")
+            say(settings.shown(f"[{i}/{len(paths)}] looking at {path.name}"))
             try:
                 entry = asdict(analyze_clip(path))
             except RuntimeError as err:
-                print(f"warning: skipping {path.name}: {err}", file=sys.stderr)
+                print(settings.shown(f"warning: skipping {path.name}: {err}"), file=sys.stderr)
                 continue
         fresh[key] = entry
         entry = dict(entry)
         entry["speech"] = [tuple(r) for r in entry["speech"]]
         out.append(Analysis(**entry))
-    (folder / CACHE_NAME).write_text(json.dumps({"version": CACHE_VERSION, "clips": fresh}), encoding="utf-8")
+    with replacing(folder / CACHE_NAME) as part:
+        part.write_text(json.dumps({"version": CACHE_VERSION, "clips": fresh}), encoding="utf-8")
     return out
 
 
@@ -245,7 +255,9 @@ def main(argv: Optional[List[str]] = None) -> None:
     args = p.parse_args(argv)
     if not args.folder.is_dir():
         sys.exit(f"{args.folder} is not a folder")
-    result = suggest_folder(args.folder, args.target)
+    args.folder = args.folder.resolve()   # full paths, so no file's name is taken for a network address
+    others = layers.not_footage(settings.load(args.folder), layers.load(args.folder))
+    result = suggest_folder(args.folder, args.target, exclude=others)
     if not result.picks:
         sys.exit("Nothing to suggest: every part of every clip was flagged. Lower the bar or pick cuts by hand.")
     text = format_cuts(result)
@@ -255,7 +267,8 @@ def main(argv: Optional[List[str]] = None) -> None:
     out = args.folder / "cuts.txt"
     if out.exists() and not args.force:
         sys.exit(f"{out} already exists: nothing written (use --force to replace it)")
-    out.write_text(text, encoding="utf-8")
+    with replacing(out) as part:
+        part.write_text(text, encoding="utf-8")
     total = sum(p.end - p.start for p in result.picks)
     print(f"Wrote {out}: {len(result.picks)} cuts, {total:.0f} s")
 

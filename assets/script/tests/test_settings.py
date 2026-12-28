@@ -1,3 +1,4 @@
+import json
 import re
 import sys
 from pathlib import Path
@@ -7,6 +8,7 @@ import pytest
 SCRIPT_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(SCRIPT_DIR))
 
+import reel_maker  # noqa: E402
 import settings  # noqa: E402
 
 
@@ -92,3 +94,156 @@ def test_reference_and_match_pacing_defaults_and_validation(tmp_path):
     (tmp_path / "reel.settings.json").write_text('{"reference": 5}')
     with pytest.raises(SystemExit, match="reference"):
         settings.load(tmp_path)
+
+
+def test_shape_size_first_cut_and_language_defaults():
+    got = {key: settings.DEFAULTS[key] for key in ("aspect", "resolution", "fps", "firstCut", "language")}
+    assert got == {"aspect": "9:16", "resolution": 1080, "fps": 30, "firstCut": "everything", "language": None}
+
+
+def test_shape_size_first_cut_and_language_are_read(tmp_path):
+    (tmp_path / "reel.settings.json").write_text(
+        '{"aspect": "4:5", "resolution": 2160, "fps": 24, "firstCut": "highlights", "language": "fr"}')
+    got = settings.load(tmp_path)
+    assert (got["aspect"], got["resolution"], got["fps"], got["firstCut"], got["language"]) == ("4:5", 2160, 24, "highlights", "fr")
+
+
+@pytest.mark.parametrize("bad", ['{"aspect": "3:2"}', '{"resolution": 480}', '{"resolution": "1080"}', '{"fps": 29.97}',
+                                 '{"firstCut": "all"}', '{"language": 5}'])
+def test_bad_shape_size_first_cut_and_language_are_refused(tmp_path, bad):
+    (tmp_path / "reel.settings.json").write_text(bad)
+    with pytest.raises(SystemExit, match=bad.split('"')[1]):
+        settings.load(tmp_path)
+
+
+def test_caption_look_defaults_and_is_read(tmp_path):
+    keys = ("captionStyle", "captionPosition", "captionColor")
+    assert [settings.DEFAULTS[key] for key in keys] == ["outline", "bottom", "#FFD400"]
+    (tmp_path / "reel.settings.json").write_text(
+        '{"captionStyle": "box", "captionPosition": "top", "captionColor": "#00ff9A"}')
+    assert [settings.load(tmp_path)[key] for key in keys] == ["box", "top", "#00ff9A"]
+
+
+@pytest.mark.parametrize("bad", ['{"captionStyle": "neon"}', '{"captionPosition": "left"}', '{"captionColor": "yellow"}',
+                                 '{"captionColor": "#FFD40"}', '{"captionColor": "#FFD400\\n"}', '{"captionColor": 5}'])
+def test_a_bad_caption_look_is_refused(tmp_path, bad):
+    (tmp_path / "reel.settings.json").write_text(bad)
+    with pytest.raises(SystemExit, match=bad.split('"')[1]):
+        settings.load(tmp_path)
+
+
+def test_inside_gives_the_path_of_a_file_in_the_folder(tmp_path):
+    assert settings.inside(tmp_path, "sub/a b.mp4", "cuts.txt line 1") == tmp_path / "sub" / "a b.mp4"
+
+
+@pytest.mark.parametrize("name", ["..", "../a.mp4", "/etc/hosts", ".", "sub/../../a.mp4"])
+def test_inside_stops_at_anything_outside_the_folder_and_says_where(tmp_path, name):
+    with pytest.raises(SystemExit, match="cuts.txt line 4: .*outside the project folder"):
+        settings.inside(tmp_path, name, "cuts.txt line 4")
+
+
+@pytest.mark.parametrize("bad", ['{"maxLength": NaN}', '{"maxLength": 1e999}', '{"maxLength": -5}', '{"maxLength": 0.001}',
+                                 '{"musicVolume": NaN}', '{"silenceDb": Infinity}', '{"cutTimes": [1e999]}',
+                                 '{"voiceoverStart": 1' + "0" * 400 + "}"])
+def test_numbers_no_render_can_use_are_refused(bad):
+    with pytest.raises(SystemExit, match="has an invalid value"):
+        settings.parse(bad)
+
+
+def test_no_length_limit_can_still_be_written_as_zero():
+    assert settings.parse('{"maxLength": 0}')["maxLength"] == 0
+
+
+def test_a_file_nested_too_deep_is_not_valid_json():
+    with pytest.raises(SystemExit, match="is not valid JSON"):
+        settings.parse("[" * 100000)
+
+
+def test_a_language_code_is_read_in_any_case():
+    assert settings.parse('{"language": " EN "}')["language"] == "en"
+    assert settings.parse('{"language": ""}')["language"] is None
+
+
+@pytest.mark.parametrize("bad", ["English", "e", "en-US"])
+def test_a_language_written_as_a_word_says_how_to_write_it(bad):
+    with pytest.raises(SystemExit, match='"language" has an invalid value: write a short code such as "en"'):
+        settings.parse(json.dumps({"language": bad}))
+
+
+def test_speakers_is_worked_out_unless_said(tmp_path):
+    assert settings.DEFAULTS["speakers"] is None
+    for value in (None, 1, 3):
+        assert settings.parse(json.dumps({"speakers": value}))["speakers"] == value
+
+
+@pytest.mark.parametrize("bad", ["0", "-2", "2.5", '"2"', "true"])
+def test_a_bad_number_of_speakers_is_refused(bad):
+    with pytest.raises(SystemExit, match='"speakers" has an invalid value'):
+        settings.parse('{"speakers": %s}' % bad)
+
+
+def test_no_cameras_and_an_automatic_layout_by_default():
+    assert settings.DEFAULTS["angles"] == [] and settings.DEFAULTS["angleLayout"] == "auto"
+
+
+def test_cameras_and_their_layout_are_read():
+    text = ('{"angles": [{"file": "a.mp4", "speaker": "Speaker 1"}, {"file": "cams/b.mp4", "speaker": null}, '
+            '{"file": "c.mp4"}], "angleLayout": "split"}')
+    got = settings.parse(text)
+    assert [a["file"] for a in got["angles"]] == ["a.mp4", "cams/b.mp4", "c.mp4"] and got["angleLayout"] == "split"
+
+
+@pytest.mark.parametrize("angles", [
+    {"file": "a.mp4"}, ["a.mp4"], [{}], [{"file": 3}], [{"file": ""}], [{"file": "a\0.mp4"}], [{"file": "\ud800.mp4"}],
+    [{"file": "x" * 501}], [{"file": "a.mp4", "speaker": 2}], [{"file": f"{n}.mp4"} for n in range(5)],
+    [{"file": "a.mp4"}, {"file": "b.mp4"}, {"file": "b.mp4"}], [{"file": "a.mp4"}, {"file": "./a.mp4"}],
+])
+def test_bad_cameras_are_refused(angles):
+    with pytest.raises(SystemExit, match='"angles" has an invalid value'):
+        settings.parse(json.dumps({"angles": angles}))
+
+
+def test_a_layout_there_is_none_of_is_refused():
+    with pytest.raises(SystemExit, match='"angleLayout"'):
+        settings.parse('{"angleLayout": "grid"}')
+
+
+@pytest.mark.parametrize("name", ["n" * 300 + ".png", "sub/" + "é" * 300 + ".mp4", "loop/a.mp4"])
+def test_a_name_the_system_refuses_is_said_plainly(tmp_path, name):
+    (tmp_path / "loop").symlink_to("loop")
+    (tmp_path / "sub").mkdir()
+    with pytest.raises(SystemExit, match="^layers.json: .* can't be used as a file name"):
+        settings.inside(tmp_path, name, "layers.json")
+
+
+HERE = Path(__file__).parent
+
+
+def cases(name):
+    return json.loads((HERE / name).read_text(encoding="utf-8"))["cases"]
+
+
+@pytest.mark.parametrize("case", cases("settings_cases.json"), ids=lambda case: case["settings"])
+def test_takes_and_refuses_what_the_app_does(case):
+    if not case["ok"]:
+        with pytest.raises(SystemExit):
+            settings.parse(case["settings"])
+        return
+    got = settings.parse(case["settings"])
+    assert all(type(got[key]) is int for key in ("resolution", "fps"))
+    assert got["speakers"] is None or type(got["speakers"]) is int
+
+
+@pytest.mark.parametrize("case", cases("cut_lines.json"), ids=lambda case: case["name"])
+def test_reel_maker_reads_cuts_as_the_app_writes_them(tmp_path, monkeypatch, case):
+    wanted = case.get("reel", case["cuts"])
+    for name, _, _ in wanted or []:
+        (tmp_path / name).touch()
+    (tmp_path / "cuts.txt").write_bytes(case["text"].encode("utf-8"))
+    monkeypatch.setattr(reel_maker, "probe", lambda path: reel_maker.ClipInfo(10000, True, False))
+    if wanted is None:
+        with pytest.raises(SystemExit):
+            reel_maker.load_segments(tmp_path, tmp_path / "cuts.txt", tmp_path / "reel.mp4")
+        return
+    got = reel_maker.load_segments(tmp_path, tmp_path / "cuts.txt", tmp_path / "reel.mp4")
+    assert [[s.src.relative_to(tmp_path).as_posix(), s.start, s.end] for s in got] == wanted

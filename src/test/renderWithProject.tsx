@@ -17,7 +17,10 @@ export function loadedState(cutsText: string | null, overrides: Partial<ProjectS
 /** Renders `ui` with a fixed project state and a spy for dispatch, no store or timers involved. */
 export function renderWithProject(ui: ReactElement, state: ProjectState, store: ProjectStore | null = null) {
   const dispatch = vi.fn<(action: ProjectAction) => void>()
-  const api = { state, dispatch, store, openFolder: vi.fn(async () => {}), reopenRecent: vi.fn(async () => {}) }
+  const api = {
+    state, dispatch, store, openFolder: vi.fn(async () => {}), reopenRecent: vi.fn(async () => {}), openVersion: vi.fn(async () => {}),
+    focusVersionRef: { current: false },
+  }
   const result = render(<ProjectContext.Provider value={api}>{ui}</ProjectContext.Provider>)
   return { ...result, dispatch, api }
 }

@@ -14,9 +14,10 @@ export function parseTime(text: string): number | null {
 }
 
 /** Seconds -> "m:ss.cc", e.g. 3.2 -> "0:03.20". Rounds to hundredths first so 59.999 gives "1:00.00". */
-export function formatTime(seconds: number): string {
-  const centis = Math.round(seconds * 100)
-  const minutes = Math.floor(centis / 6000)
-  const rest = (centis % 6000) / 100
-  return `${minutes}:${rest.toFixed(2).padStart(5, '0')}`
+export function formatTime(seconds: number, decimals = 2): string {
+  const second = 10 ** decimals
+  const units = Math.round(seconds * second)
+  const minutes = Math.floor(units / (60 * second))
+  const rest = (units % (60 * second)) / second
+  return `${minutes}:${rest.toFixed(decimals).padStart(decimals + 3, '0')}`
 }

@@ -1,9 +1,10 @@
+import { nameOf } from '../core/clipName'
 import type { Cut, Summary } from '../core/types'
 import { mmss } from './mmss'
 
 /** What was said, and where the picture changes, inside this cut: the reason Claude picked it. */
 export function SummaryNotes({ cut, summary }: { cut: Cut; summary: Summary | null }) {
-  const clip = summary?.clips.find((c) => c.file === cut.file)
+  const clip = summary?.clips.find((c) => nameOf(c.file) === nameOf(cut.file))
   if (!clip) return null
   const end = cut.end ?? Infinity
   const inside = (seconds: number) => seconds >= cut.start && seconds < end

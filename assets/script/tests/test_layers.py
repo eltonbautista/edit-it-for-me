@@ -1,0 +1,231 @@
+import json
+import os
+import shutil
+import subprocess
+import sys
+from types import SimpleNamespace
+from pathlib import Path
+
+import numpy as np
+import pytest
+from PIL import Image
+
+SCRIPT_DIR = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(SCRIPT_DIR))
+
+import captions  # noqa: E402
+import layers  # noqa: E402
+import media  # noqa: E402
+from render import Insert, Shot, corner_box, output_format, render_picture  # noqa: E402
+
+# shared with src/core/layers.test.ts, so the app's preview places titles as the render does
+CASES = json.loads((Path(__file__).parent / "layers_cases.json").read_text(encoding="utf-8"))
+SHAPES = ("9:16", "16:9", "1:1", "4:5")
+LONG = "What we learned after three years of measuring the tides at Kampot harbour with a very patient team"
+
+
+def layer(id="t", start=0.0, end=1.0, text="Maria Lopez", style="lower-third", subtitle=None, file="a.mp4"):
+    return {"id": id, "file": file, "start": start, "end": end, "kind": "title", "text": text, "subtitle": subtitle,
+            "style": style}
+
+
+def write(folder: Path, found) -> None:
+    (folder / "layers.json").write_text(json.dumps({"version": 1, "layers": found}), encoding="utf-8")
+
+
+@pytest.mark.parametrize("case", CASES["place"], ids=lambda case: case["name"])
+def test_shared_placement_cases(case):
+    shots = [Shot(Path(name), start, frames) for name, start, frames in case["shots"]]
+    found = [layer(id, start, end, file=name) for id, name, start, end in case["layers"]]
+    assert [[p.layer["id"], p.start, p.frames] for p in layers.place(found, shots, 30)] == case["placed"]
+
+
+def test_shared_cases_for_which_title_is_on_screen():
+    case = CASES["onScreen"]
+    placed = [layers.Placed(layer(id, style=style), start, frames) for id, style, start, frames in case["placed"]]
+    found = [(start, start + length, p.layer["id"]) for style in layers.STYLES
+             for start, length, p in layers.in_turn([p for p in placed if p.layer["style"] == style])]
+    for frame, ids in case["at"]:
+        assert [id for start, end, id in found if start <= frame < end] == ids, frame
+
+
+def broll(id="m", start=0.0, end=1.0, name="b.mp4", offset=0, placement="full", file="a.mp4"):
+    return {"id": id, "file": file, "start": start, "end": end, "kind": "media", "media": name, "from": offset,
+            "placement": placement}
+
+
+def test_shared_cases_for_which_broll_is_drawn(tmp_path):
+    case = CASES["inserts"]
+    placed = [layers.Placed(broll(id, name=f"{id}.mp4", offset=offset, placement=placement), start, frames)
+              for id, placement, offset, start, frames in case["placed"]]
+    found = layers.inserts(placed, output_format("16:9", 720, 30), tmp_path, None)
+    assert [[i.src.stem, i.start, i.frames, i.src_start] for i in found] == case["drawn"]
+
+
+@pytest.mark.parametrize("case", CASES["corner"]["cases"], ids=lambda case: case["name"])
+def test_shared_cases_for_the_corner_picture(tmp_path, monkeypatch, case):
+    fmt = output_format(case["aspect"], case["resolution"], 30)
+    placed = [layers.Placed(broll(placement="corner"), 0, 30)]
+    if case["lowerThird"] is not None:   # the width of its text is given, whatever the fonts here are
+        placed.append(layers.Placed(layer(), 0, 30))
+        font = SimpleNamespace(getlength=lambda line: case["lowerThird"])
+        monkeypatch.setattr(captions, "find_font", lambda size, wide=False: font)
+    avoid = layers.inserts(placed, fmt, tmp_path, case["captions"])[0].avoid
+    x, y, width, height = corner_box(fmt, *case["media"], avoid)
+    assert [x, y, width, height] == case["box"]
+    assert 0 <= x < x + width <= fmt.width and 0 <= y < y + height <= fmt.height
+    for top, bottom, right in avoid:
+        assert y + height <= top or y >= bottom or x >= right
+
+
+@pytest.mark.parametrize("case", CASES["wrap"], ids=lambda case: case["text"][:20])
+def test_shared_wrapping_cases(case):
+    assert layers.wrap(case["text"], case["chars"]) == case["lines"]
+
+
+def test_no_file_is_no_layers(tmp_path):
+    assert layers.load(tmp_path) == []
+
+
+def test_what_the_file_holds_is_given_back_whole(tmp_path):
+    write(tmp_path, CASES["valid"])
+    assert layers.load(tmp_path) == CASES["valid"]
+
+
+@pytest.mark.parametrize("case", CASES["invalid"], ids=lambda case: case["why"])
+def test_a_bad_layer_stops_the_render_and_says_which(tmp_path, case):
+    write(tmp_path, [CASES["valid"][0] | {"id": "ok"}, case["layer"]])
+    with pytest.raises(SystemExit, match=r"layers\.json.*layer 2"):
+        layers.load(tmp_path)
+
+
+@pytest.mark.parametrize("text", ["{", "[]", '{"version":2,"layers":[]}', '{"version":1}', "[" * 100000,
+                                  '{"version":1,"layers":[%s]}' % ",".join(["{}"] * 501), " " * 1_000_001],
+                         ids=["broken", "a list", "another version", "no layers", "nested", "too many", "too big"])
+def test_a_bad_file_stops_the_render_and_is_left_alone(tmp_path, text):
+    (tmp_path / "layers.json").write_text(text, encoding="utf-8")
+    with pytest.raises(SystemExit, match=r"layers\.json"):
+        layers.load(tmp_path)
+    assert (tmp_path / "layers.json").read_text(encoding="utf-8") == text
+
+
+def test_the_same_id_twice_is_refused(tmp_path):
+    write(tmp_path, [layer("x"), layer("x")])
+    with pytest.raises(SystemExit, match="layer 2"):
+        layers.load(tmp_path)
+
+
+def test_a_linked_clip_that_leads_out_of_the_folder_is_refused(tmp_path):
+    folder = tmp_path / "project"
+    folder.mkdir()
+    (tmp_path / "outside.mp4").write_bytes(b"x")
+    (folder / "a.mp4").symlink_to(tmp_path / "outside.mp4")
+    write(folder, [layer()])
+    with pytest.raises(SystemExit, match="outside the project folder"):
+        layers.load(folder)
+
+
+def placed(*found):
+    return [layers.Placed(each, round(each["start"] * 30), round((each["end"] - each["start"]) * 30)) for each in found]
+
+
+def box(png: Path, track):
+    """Where on the frame a title image has something in it: left, top, right, bottom."""
+    left, top, right, bottom = Image.open(png).getchannel("A").getbbox()
+    return track.x + left, track.y + top, track.x + right, track.y + bottom
+
+
+@pytest.mark.parametrize("resolution", [720, 1080, 2160])
+@pytest.mark.parametrize("aspect", SHAPES)
+def test_long_titles_stay_inside_the_frame_and_off_the_captions_and_each_other(tmp_path, aspect, resolution):
+    fmt = output_format(aspect, resolution, 30)
+    both = placed(layer("l", text=LONG, subtitle=LONG, style="lower-third"),
+                  layer("h", text=LONG, subtitle=LONG, style="headline"))
+    for position in ("bottom", "middle", "top", None):
+        tracks = layers.title_tracks(both, fmt, "#FFD400", tmp_path, position)
+        boxes = [box(track.items[0][2], track) for track in tracks]
+        for left, top, right, bottom in boxes:
+            assert 0 <= left < right <= fmt.width and 0 <= top < bottom <= fmt.height
+        headline, third = boxes[layers.STYLES.index("headline")], boxes[layers.STYLES.index("lower-third")]
+        assert headline[3] <= third[1]
+        if position:
+            _, height, _, y = captions.band(fmt, position)
+            for _, top, _, bottom in boxes:
+                assert bottom <= y or top >= y + height, (position, top, bottom, y, height)
+
+
+@pytest.mark.parametrize("text", ["Maria", LONG])
+@pytest.mark.parametrize("aspect", SHAPES)
+def test_a_corner_picture_never_covers_the_captions_or_a_lower_third(tmp_path, aspect, text):
+    fmt = output_format(aspect, 720, 30)
+    both = placed(layer(text=text))
+    for position in ("bottom", "middle", "top", None):
+        x, y, width, height = corner_box(fmt, 640, 360, layers.keep_off(both, fmt, position))
+        track = layers.title_tracks(both, fmt, "#FFD400", tmp_path, position)[0]
+        left, top, right, bottom = box(track.items[0][2], track)
+        assert x >= right or y >= bottom or y + height <= top, position
+        if position:
+            _, strip, _, at = captions.band(fmt, position)
+            assert y >= at + strip or y + height <= at, position
+
+
+def test_a_short_lower_third_does_not_move_the_corner_picture_off_the_bottom():
+    fmt = output_format("16:9", 720, 30)
+    bottom = corner_box(fmt, 640, 360)
+    assert corner_box(fmt, 640, 360, layers.keep_off(placed(layer(text="Maria")), fmt, None)) == bottom
+    assert corner_box(fmt, 640, 360, layers.keep_off(placed(layer(text=LONG)), fmt, None))[1] < bottom[1]
+
+
+@pytest.mark.parametrize("text", ["Party 🎉🎉", "研究主任 王小明", "مرحبا", "𝔘𝔫𝔦𝔠𝔬𝔡𝔢 \ue000", "x" * 100, "a\x07b\ud800c"])
+def test_odd_text_is_drawn_without_trouble(tmp_path, text):
+    fmt = output_format("9:16", 720, 30)
+    tracks = layers.title_tracks(placed(layer(text=text, subtitle=text)), fmt, "#FFD400", tmp_path, None)
+    left, top, right, bottom = box(tracks[0].items[0][2], tracks[0])
+    assert 0 <= left and right <= fmt.width and bottom <= fmt.height
+
+
+def test_without_any_of_the_fonts_it_still_draws(tmp_path, monkeypatch):
+    monkeypatch.setattr(captions, "FONTS", [])
+    monkeypatch.setattr(captions, "WIDE_FONT", "/nowhere")
+    tracks = layers.title_tracks(placed(layer()), output_format("9:16", 720, 30), "#FFD400", tmp_path, None)
+    assert Image.open(tracks[0].items[0][2]).getchannel("A").getbbox()
+
+
+def test_an_image_is_named_by_what_it_shows(tmp_path):
+    fmt = output_format("16:9", 720, 30)
+    first = layers.title_tracks(placed(layer()), fmt, "#FFD400", tmp_path, None)[0].items[0][2]
+    again = layers.title_tracks(placed(layer("other")), fmt, "#FFD400", tmp_path, None)[0].items[0][2]
+    changed = layers.title_tracks(placed(layer(text="Maria L.")), fmt, "#FFD400", tmp_path, None)[0].items[0][2]
+    recoloured = layers.title_tracks(placed(layer()), fmt, "#00FF00", tmp_path, None)[0].items[0][2]
+    assert first == again and first != changed and first != recoloured
+
+
+def test_no_titles_give_no_tracks(tmp_path):
+    fmt = output_format("16:9", 720, 30)
+    other = {"id": "1", "file": "a.mp4", "start": 0, "end": 1, "kind": "broll"}
+    assert layers.title_tracks([layers.Placed(other, 0, 30)], fmt, "#FFD400", tmp_path, None) == []
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
+def test_a_title_is_visible_on_exactly_its_frames(tmp_path):
+    clip = tmp_path / "a.mp4"
+    subprocess.run(["ffmpeg", "-y", "-v", "error", "-f", "lavfi", "-i", "color=black:s=320x180:r=30:d=2",
+                    "-c:v", "libx264", "-pix_fmt", "yuv420p", str(clip)], check=True)
+    fmt = output_format("16:9", 720, 30)
+    tracks = layers.title_tracks([layers.Placed(layer(), 7, 11)], fmt, "#FFD400", tmp_path / "cache", None)
+    picture = render_picture([Shot(clip, 0, 40)], fmt, "crop", tmp_path / "cache", tracks=tracks, say=lambda _: None)
+    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", str(picture), "-vf", "extractplanes=y", "-f", "rawvideo",
+                          "-pix_fmt", "gray", "-"], check=True, capture_output=True).stdout
+    frames = np.frombuffer(raw, np.uint8).reshape(-1, 720, 1280)
+    assert [n for n, frame in enumerate(frames) if frame.max() > 100] == list(range(7, 18))
+
+
+def test_camera_changes_are_never_two_at_once_and_those_that_name_no_camera_are_left_out():
+    def placed(show, start, frames, kind="angle"):
+        return layers.Placed({"kind": kind, "show": show}, start, frames)
+
+    found = layers.camera_changes(
+        [placed("./b.mp4", 0, 100), placed("split", 20, 30), placed("gone.mp4", 30, 100), placed("x", 0, 9, "title")],
+        {"b.mp4": 1, "split": -1})
+
+    assert found == [(0, 20, 1), (20, 30, -1), (50, 50, 1)]

@@ -1,20 +1,11 @@
-import { useEffect, useState } from 'react'
-import { listRecents } from '../store/recents'
-import type { Recent } from '../store/recents'
+import { useRecents } from '../hooks/useRecents'
 import { useProject } from '../state/useProject'
+import { RecentFolder } from './RecentFolder'
 
 export function Welcome() {
   const { openFolder, reopenRecent } = useProject()
-  const [recents, setRecents] = useState<Recent[]>([])
   const canOpen = typeof window.showDirectoryPicker === 'function'
-
-  useEffect(() => {
-    let cancelled = false
-    listRecents().then((list) => !cancelled && setRecents(list)).catch(() => {})
-    return () => {
-      cancelled = true
-    }
-  }, [])
+  const { recents, removed, remove } = useRecents()
 
   return (
     <div className="welcome">
@@ -28,11 +19,12 @@ export function Welcome() {
       {canOpen && recents.length > 0 && (
         <div className="welcome__recents">
           <p>Recent</p>
-          {recents.map((recent, i) => (
-            <button key={`${i}-${recent.name}`} type="button" className="btn" onClick={() => void reopenRecent(recent)}>{recent.name}</button>
+          {recents.map((recent) => (
+            <RecentFolder key={recent.id} recent={recent} className="btn" onOpen={(one) => void reopenRecent(one)} onRemove={(one) => void remove(one)} />
           ))}
         </div>
       )}
+      {removed !== '' && <p role="status">{removed}</p>}
     </div>
   )
 }
